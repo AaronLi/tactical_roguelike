@@ -228,7 +228,7 @@ headless avoids the background-tab throttling that slows a hidden browser window
 
 ## Results
 
-See [RESULTS.md](RESULTS.md) for the first baseline run.
+See [RESULTS.md](RESULTS.md) for the first baseline run (and why the next body is MuJoCo).
 
 ## Where to go next
 
