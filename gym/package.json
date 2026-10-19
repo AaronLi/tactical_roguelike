@@ -1,0 +1,6 @@
+{
+  "name": "breach-protocol-body-gym",
+  "private": true,
+  "description": "Headless runner for the suspects' body physics (training gym). The game itself has no build step.",
+  "dependencies": { "three": "0.149.0" }
+}

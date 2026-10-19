@@ -33,3 +33,8 @@ assets/wasm/
 
 # tools/rig_parity_steps.mjs recordings: made locally before a change to js/rig.ts, compared after
 reports/rig-parity/
+
+# training gym
+gym/.venv/
+gym/runs/
+__pycache__/
