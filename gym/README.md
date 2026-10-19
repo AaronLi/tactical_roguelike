@@ -221,6 +221,8 @@ headless avoids the background-tab throttling that slows a hidden browser window
 
 - `node gym/test/parity.js`: the game's physics against the original, to the bit.
 - `node gym/test/policy.js`: the game's attach/control path with an all-zero network gives exactly the hand-tuned body.
+- `node gym/test/skyhook.js`: whether the body stands on its legs. Today it doesn't: the muscles pull each joint
+  toward a world-space target, so a pose lifted 0.5 m into the air hovers there. The test exits 1 until that changes.
 - `node gym/test/kick.js`: one shot's muzzle rise and recovery, formula against physical aim, by strength.
 - `python -m bodygym.check_export runs/<name>`: the exported weights in JS against torch.
 
