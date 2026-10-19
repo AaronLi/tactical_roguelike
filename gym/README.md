@@ -187,6 +187,7 @@ torch, and checks they agree.
 ## Tests
 
 - `node gym/test/parity.js`: the game's physics against the original, to the bit.
+- `node gym/test/policy.js`: the game's attach/control path with an all-zero network gives exactly the hand-tuned body.
 - `node gym/test/kick.js`: one shot's muzzle rise and recovery, formula against physical aim, by strength.
 - `python -m bodygym.check_export runs/<name>`: the exported weights in JS against torch.
 

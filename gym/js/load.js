@@ -15,6 +15,7 @@ const THREE = require('three');
 function shim(g) {
   g.window = g;
   g.THREE = THREE;
+  if (!g.atob) g.atob = globalThis.atob;
   if (!g.location) g.location = { search: '' };
   if (!g.document) g.document = { createElement: () => ({ getContext: () => null, width: 0, height: 0 }) };
 }
