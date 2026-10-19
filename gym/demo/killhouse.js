@@ -44,10 +44,16 @@
       route: [[13.5, 10], [12, 10], [10.5, 10]], targets: [[6.5, 8.5, 2.4], [6.5, 11.5, 4.6], [8, 12.4, 6.8]], len: 13 },
     { title: 'One-handed (35%): learned', sub: 'Glock 19 · soft vest · the off hand props them up', ctl: 'learned', str: 0.35, wpn: 'g19', vest: 'soft', helmet: 'nohelm',
       route: [[13.5, 10], [12, 10], [10.5, 10]], targets: [[6.5, 8.5, 2.4], [6.5, 11.5, 4.6], [8, 12.4, 6.8]], len: 13 },
+    { title: 'Firing from cover', sub: 'MP5 · soft vest · crouched behind a barricade: up to fire, down between targets', ctl: 'learned', str: 0.85, wpn: 'mp5', vest: 'soft', helmet: 'nohelm',
+      route: [[17.5, 12.2], [17.5, 11.1]], face: [36, 10], cover: true, targets: [[16.5, 3.5, 2.6], [19.5, 4.5, 6.0], [21, 6.75, 9.4]], len: 14 },
+    { title: 'Peeking round a corner', sub: 'M4 · ceramic plates · leaning out past the door frame to see and shoot, back in between', ctl: 'learned', str: 0.8, wpn: 'm4', vest: 'ceramic', helmet: 'riflehelm',
+      route: [[13.5, 3.5], [14.15, 5.15]], face: [40, 11.3], peek: 1, targets: [[19.5, 6.8, 2.6], [21.5, 7.5, 6.0], [20.5, 7, 9.4]], len: 14 },
+    { title: 'Under fire: today\'s game', sub: 'AK-47 · steel plates · strength 75% · hit by rounds and shoved while shooting', ctl: 'formula', str: 0.75, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[2.5, 3], [5, 3], [8, 3]], targets: [[10.5, 1.5, 2.2], [10.5, 4.5, 4.6], [7, 1.2, 7.4]], hits: 1.1, shoves: [4.0, 8.2], len: 13 },
+    { title: 'Under fire: learned', sub: 'AK-47 · steel plates · strength 75% · hit by rounds and shoved while shooting', ctl: 'learned', str: 0.75, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[2.5, 3], [5, 3], [8, 3]], targets: [[10.5, 1.5, 2.2], [10.5, 4.5, 4.6], [7, 1.2, 7.4]], hits: 1.1, shoves: [4.0, 8.2], len: 13 },
     { title: 'Bleeding out: collapse', sub: 'Pump shotgun · steel plates · strength draining 50% → 10%', ctl: 'learned', str: 0.5, bleed: 0.042, wpn: 'pump', vest: 'steel', helmet: 'ach',
       route: [[6.5, 10], [5, 10], [3.5, 10]], targets: [[1.5, 8.5, 2.0], [1.5, 11.8, 5.0], [4, 12.1, 8.0]], len: 14 },
-    { title: 'Leaning out of a doorway', sub: 'M4 · plate carrier · strength 80%', ctl: 'learned', str: 0.8, wpn: 'm4', vest: 'ceramic', helmet: 'riflehelm', lean: 0.9,
-      route: [[13.5, 8.6], [14.4, 9.65]], targets: [[21, 10.3, 2.0], [20, 11, 4.0], [22, 9.9, 6.0]], len: 12 },
   ];
 
   // ---------------------------------------------------------------- the engine, set up as the game does
@@ -67,9 +73,25 @@
     G.R.resize = () => {};
     G.R.scene.fog.near = 14; G.R.scene.fog.far = 70;
     G.R.setLevel(map);
+    addBarricade({ cx: 36, cz: 22, hx: 1.1, hz: 0.12, y0: 0, h: 1.2 });
     G.R.hemi.intensity = 0.55;
     // (the case and cabinet the generator always puts in a level: out of the way)
     for (const k of ['weaponCase', 'case']) if (map[k]) map[k].x = map[k].z = -100;
+  }
+
+  // a plywood barricade, put in the map as furniture is (map.props on the cells it covers: the level's collision,
+  // rays and sight all go by those, and so do the body's contacts)
+  function addBarricade(b) {
+    const TS = G.Level.TS;
+    for (let tz = Math.floor((b.cz - b.hz) / TS); tz <= Math.floor((b.cz + b.hz) / TS); tz++) for (let tx = Math.floor((b.cx - b.hx) / TS); tx <= Math.floor((b.cx + b.hx) / TS); tx++) {
+      const i = tz * map.W + tx;
+      if (map.t[i] !== 0) continue;
+      map.t[i] = 2; map.props.set(i, { name: 'barricade', boxes: [b] });
+    }
+    const mesh = new T.Mesh(new T.BoxGeometry(b.hx * 2, b.h, b.hz * 2), new T.MeshLambertMaterial({ color: 0x9c8462 }));
+    mesh.position.set(b.cx, b.h / 2, b.cz);
+    const cap = new T.Mesh(new T.BoxGeometry(b.hx * 2 + 0.04, 0.04, b.hz * 2 + 0.06), new T.MeshLambertMaterial({ color: 0x6e5a40 })); cap.position.set(b.cx, b.h, b.cz);
+    G.R.levelRoot.add(mesh, cap);
   }
 
   // ---------------------------------------------------------------- pop-up targets
@@ -139,7 +161,9 @@
       if (seg.bleed) str = Math.max(0.1, seg.str - seg.bleed * t);
       for (const q of tgs) if (q.state === 'down' && t >= q.delay) q.state = 'up';
       // what's to shoot: the nearest standing target in sight
-      const head = new T.Vector3(pos.x, 1.5, pos.z);
+      // (sight from the simulated head: crouched behind cover, or leaned back in, they can't see past it)
+      const head = rig.rd ? rig.rd.P[7].clone() : new T.Vector3(pos.x, 1.5, pos.z);
+      const anyUp = tgs.some((q) => q.state === 'up');
       const live = tgs.filter((q) => q.state === 'up' && q.up > 0.5 && G.Level.los(map, head.x, head.y, head.z, q.aim.x, q.aim.y, q.aim.z));
       if (!cur || cur.state !== 'up' || engT > 7) { cur = live.sort((a, b) => a.aim.distanceTo(pos) - b.aim.distanceTo(pos))[0] || null; engT = 0; }
       // walking the route when there's nothing to shoot (slower when weak; not at all once down)
@@ -149,11 +173,35 @@
         const d = goal.clone().sub(pos).setY(0), dl = d.length(), sp = 1.25 * (str < 0.6 ? 0.4 + 0.6 * U.clamp(str / 0.6, 0, 1) : 1);
         if (dl < 0.08) wi++; else { pos.addScaledVector(d, Math.min(1, sp * DT / dl)); yaw += U.angDiff(yaw, Math.atan2(-d.x, -d.z)) * Math.min(1, DT * 6); moving = true; }
       }
-      if (cur) { engT += DT; yaw += U.angDiff(yaw, Math.atan2(-(cur.aim.x - pos.x), -(cur.aim.z - pos.z))) * Math.min(1, DT * 5); }
-      lean += ((seg.lean && !moving && wi >= route.length ? seg.lean : 0) - lean) * Math.min(1, DT * 6);
+      // facing: what they're shooting at; or a target they know has come up (they heard it) but can't see yet; or
+      // where they're holding (cover, a corner)
+      const atHold = wi >= route.length;
+      const known = cur || (anyUp && atHold ? tgs.filter((q) => q.state === 'up').sort((a, b) => a.aim.distanceTo(pos) - b.aim.distanceTo(pos))[0] : null);
+      const faceAt = known ? known.aim : atHold && seg.face ? new T.Vector3(seg.face[0], 0, seg.face[1]) : null;
+      if (cur) engT += DT;
+      if (faceAt) yaw += U.angDiff(yaw, Math.atan2(-(faceAt.x - pos.x), -(faceAt.z - pos.z))) * Math.min(1, DT * 5);
+      // behind cover: down until there's something to shoot, then up over it; at a corner: leaned out to look and
+      // shoot while targets are up, back in when they're down
+      const crouch = str < 0.4 || (seg.cover && atHold && !anyUp);
+      lean += ((seg.peek && atHold && anyUp ? seg.peek : 0) - lean) * Math.min(1, DT * 6);
+      // under fire: rounds strike them (the game's own hit: the upper body knocked the way the round went), and
+      // twice a hard shove from the side
+      if (seg.hits && t > 1.5 && Math.random() < DT / seg.hits) {
+        const a = yaw + (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.6), from = new T.Vector3(pos.x - Math.sin(a) * 8, 1.3, pos.z - Math.cos(a) * 8);
+        const dir = new T.Vector3(pos.x, 1.3, pos.z).sub(from).normalize();
+        rig.hit(dir);
+        if (rig.rd) G.R.impact(rig.rd.P[3].clone(), null, 'blood');
+        st.event = { text: 'HIT', t: 0.6 };
+      }
+      if (seg.shoves) for (const ts of seg.shoves) if (t - DT < ts && t >= ts && rig.rd) {
+        const sd = ts === seg.shoves[0] ? 1 : -1, d = new T.Vector3(Math.cos(yaw) * sd, 0, -Math.sin(yaw) * sd);
+        for (const [i, w] of [[0, 0.6], [1, 0.5], [2, 0.5], [3, 1], [4, 1], [5, 1], [6, 1.1], [7, 1.2], [8, 0.8], [9, 0.8], [10, 0.7], [11, 0.7]]) rig.rd.prev[i].addScaledVector(d, -0.032 * w);
+        st.event = { text: 'SHOVED', t: 0.8 };
+      }
+      if (st.event && (st.event.t -= DT) <= 0) st.event = null;
       const aimAt = cur ? cur.aim.clone() : null;
       const pitch = aimAt ? Math.atan2(aimAt.y - 1.4 * rig.scale, Math.max(1, Math.hypot(aimAt.x - pos.x, aimAt.z - pos.z))) : 0;
-      rig.update(DT, { pos: pos.clone(), yaw, pitch, crouch: str < 0.4, alert: true, lean: str < 0.4 ? 0 : lean, str, aimAt });
+      rig.update(DT, { pos: pos.clone(), yaw, pitch, crouch, alert: true, lean: str < 0.4 ? 0 : lean, str, aimAt });
       // the host's firing (js/server.js onTarget, kickOf, kickBack)
       const mm = U.clamp(str / 0.6, 0, 1);
       kick *= Math.exp(-(str >= 0.4 ? 7 : 4) * (0.4 + 0.6 * mm) * DT);
@@ -163,9 +211,11 @@
         const e = G.BodyPolicy.aimError(rig.pol).angle / D2R;
         st.err = e; if (rig.pol.gunAimW > 0.5) { st.errSum += e; st.errN++; }
         const facing = Math.abs(U.angDiff(yaw, Math.atan2(-(cur.aim.x - pos.x), -(cur.aim.z - pos.z)))) < 0.16;
-        const on = facing && kick < 2.5 && e < 6 + (1 - mm) * 45 * 1.1;
+        // (and the muzzle clear of whatever they're behind: nobody fires into their own cover coming up from it)
+        const clear = G.Level.los(map, rig.pol.muzzle.x, rig.pol.muzzle.y, rig.pol.muzzle.z, cur.aim.x, cur.aim.y, cur.aim.z);
+        const on = clear && facing && kick < 2.5 && e < 6 + (1 - mm) * 45 * 1.1;
         onWait = on ? 0 : onWait + DT;
-        if (cool <= 0 && (on || onWait > 0.8) && rig.pol.gunAimW > 0.3) fire();
+        if (cool <= 0 && (on || (clear && onWait > 0.8)) && rig.pol.gunAimW > 0.3) fire();
       }
       targetsUpdate(tgs, DT);
       G.R.update(DT);
@@ -262,6 +312,11 @@
     ctx.fillText(`aim error ${isNaN(e) ? '-' : e.toFixed(1) + '°'}   mean ${isNaN(avg) ? '-' : avg.toFixed(1) + '°'}`, x + 14, y + 130);
     ctx.fillText(`hits ${s.st.hits} / ${s.st.shots} shots${s.st.shots ? `  (${Math.round(100 * s.st.hits / s.st.shots)}%)` : ''}`, x + 14, y + 152);
     void kg;
+    if (s.st.event) {
+      ctx.font = '800 44px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(255,${s.st.event.text === 'HIT' ? 70 : 170},60,${Math.min(1, s.st.event.t * 2.5)})`;
+      ctx.fillText(s.st.event.text, W / 2, 90); ctx.textAlign = 'left';
+    }
     if (fade < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - fade})`; ctx.fillRect(0, 0, W, H); }
   }
 

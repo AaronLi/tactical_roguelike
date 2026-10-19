@@ -190,14 +190,21 @@ torch, and checks they agree.
 level builder (`js/level.js`, on a custom plan), the renderer (`js/render.js`), the rig, body and controller, and
 the gun models. The suspect walks the route, targets flip up, and they shoot with the host's firing rule from the
 simulated muzzle along the simulated bore (shown as a red laser), so the hits are what the body's aim earned.
-Eight segments:
+Eleven segments:
 
 1. full strength with an AK and plates
 2. a PKM with assault armour
 3–4. weakened at 55%, today's controller and then the learned one
 5–6. one-handed at 35% with a pistol, today's and learned
-7. bleeding out into a collapse
-8. leaning out of a doorway
+7. firing from cover: crouched behind a barricade, standing to fire over it and dropping back between targets
+8. peeking round a corner: leaning out past a door frame to fire and back in. Sight is from the simulated head, so
+   they only see once it's actually out.
+9–10. under fire: rounds hitting them (the game's `rig.hit`) and two hard shoves while they shoot, today's and
+   learned
+11. bleeding out into a collapse
+
+The barricade is a real prop (`map.props`), so bodies collide with it and rounds and sight stop at it. On top of the
+host's rule, a shot also needs the muzzle to have a clear line, so nobody fires into their own cover coming up.
 
 ```bash
 node gym/demo/record.js --render                       # gym/runs/video/killhouse.mp4 (headless Edge or Chrome)
