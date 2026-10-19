@@ -217,6 +217,98 @@ needs to be on the PATH), so the video is frame-exact at 30 fps however long eac
 headless avoids the background-tab throttling that slows a hidden browser window to about one frame a second.
 `?w=` picks the weights (default `/gym/runs/base/bodypolicy.json`).
 
+## The MuJoCo body
+
+The particle body hangs from its muscles (`node gym/test/skyhook.js`), so the next body is MuJoCo: rigid bodies, joints
+and joint motors, with nothing holding it up but its feet. The same body runs everywhere:
+
+- **in the game and in Node:** MuJoCo's WebAssembly build (`@mujoco/mujoco`)
+- **in training on the GPU:** MuJoCo Warp
+
+All three are pinned to 3.15.0.
+
+### The body (`js/mjbody.js`, `js/mjsuspect.js`)
+
+- **It mirrors the rig's bones one to one,** in the game's own frame (y up). So retargeting is direct. Ball joints (spine,
+  chest, neck, shoulders, hips) take the bones' local quaternions as they are. Hinges (elbows, knees) take the bones'
+  angle. The bones are posed back from the bodies' world orientations.
+- **It adds wrists** (the gun hand turns the last few degrees onto the target) **and feet with a heel and a toe.**
+- **Every joint's motor** pulls toward its target and holds the body against gravity (MuJoCo's bias forces), within a
+  torque limit set by strength and limb damage. A broken leg's knee gives way under load; a broken arm hangs.
+- **Damping** is MuJoCo's own, so the integrator handles it implicitly. Computed by hand, between the light pelvis and
+  the stiff hips, it shakes itself apart at this step size.
+- **The gun** is a body fixed in the right hand where the animation holds it. The off hand holds the forend through a
+  connect constraint while the suspect has the strength to two-hand it; without, it braces on the floor or the knee.
+- **Weight:** the gun's is in the model; armour's is a force on the chest and head.
+- **Recoil and hits** are impulses on the gun and the chest.
+- **Two helpers act on the hips,** and only while something is touching the ground. *Follow* moves the body sideways
+  and turns it to keep it with the host's position and facing, within what friction allows (the host decides where
+  suspects are). *Assist* holds it up and upright; it's a training wheel, eased to nothing during training and penalised.
+- **Steps** are a fixed 1/240 s: four a frame at 60 fps, eight per controller decision at 30 Hz.
+- **Cost:** about 0.2 ms per suspect per frame in WebAssembly.
+
+### The controller (`js/mjpolicy.js`)
+
+The observation has 209 numbers, in the body's yaw frame or a body's own frame:
+
+- the pelvis's height, which way is up for it, its velocity and spin
+- every joint's angle and speed, and how far each is from its target
+- the animated hips' pose relative to the pelvis
+- the hands, feet and head; which feet are down
+- the gun: bore, the way to the target, distance, aim error, time since the last shot
+- strength, the ten limbs' health, gun and armour, the helper, two-handedness, aim and brace weights
+- the animation's crouch, lean and speed
+- its own last action
+
+The action has 37 numbers: 33 joint-target offsets (a ball joint's as a turn of up to 0.35 rad, a hinge's up to 0.35
+rad) and 4 muscle-group stiffnesses (0.5× to 2× the spring, never past the torque limit). It's the spec the GPU gym
+mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
+
+### Training on the GPU (`bodygym/mjgpu.py`, `bodygym/ppo_mj.py`)
+
+- **Pose clips** (`gym/js/clips.js`, `python -m bodygym.clips`). The animation is Three.js, so the GPU can't run it. The
+  real rig is played through randomised episodes (strength tiers, bleeding out, walking, crouching, leaning, moving
+  targets, five weapon classes) and recorded as joint targets at 30 Hz. The animation doesn't depend on the body's state,
+  so playing the clips back is exact. 10,000 episodes take seconds.
+- **The GPU gym** is a torch mirror of `js/mjsuspect.js` on MuJoCo Warp: motors, helpers, gear, the host's firing rule,
+  recoil, hits and shoves, limb damage, rewards and per-tier metrics. Each controller step's eight physics steps (torch
+  and Warp together) are recorded as one CUDA graph per weapon class. About 120k controller steps a second with 20,000
+  bodies on an RTX 5080.
+- **PPO** runs entirely on the GPU, with a 512×256 network and about 655k samples per update. The curriculum is the
+  helper: full assist, then 0.7, 0.45, 0.25, 0.1 and 0, advancing when strong and weak bodies mostly stay up.
+- **The reward:**
+  - aim (as the particle body's, the slope reaching 180°)
+  - following the animation (joints, and the hips' height and orientation)
+  - standing, blended across the collapse point with no cliff
+  - falls with the strength to stand: −10
+  - hard landings when collapsing
+  - helper use
+  - effort and smoothness
+
+```bash
+python -m bodygym.clips --episodes 2000                      # pose clips (runs/clips/)
+python -m bodygym.ppo_mj --name mj --minutes 120             # GPU training (runs/mj/)
+python test/mjparity.py                                      # GPU observation == JS
+```
+
+### Fine-tuning on the real build (`gym/js/mjenv.js`)
+
+The GPU gym approximates a little: it judges contact by height and has a flat floor. So the GPU-trained network is
+fine-tuned on the exact game: the real rig and animation, the WebAssembly build, real contacts with a room's boxes,
+and no helper. It runs through the same Node workers as the particle gym.
+
+```bash
+python -m bodygym.ppo --body mj --init runs/mj/latest.pt --name mjft --minutes 30
+python -m bodygym.evaluate runs/mjft --body mj --md runs/mjft/eval.md
+```
+
+### In the game
+
+Copy `runs/<name>/mjpolicy.json` to `assets/mjpolicy.json`, then open the game with `?bodypolicy=mj`. MuJoCo loads from
+jsDelivr, pinned. Armed suspects who are fighting then get the MuJoCo body with the learned controller; everyone else,
+and every suspect without the flag, is as before. `node gym/demo/record.js --render --query "reel=mjl"` renders the
+killhouse with it (`&mjw=` picks the weights).
+
 ## Tests
 
 - `node gym/test/parity.js`: the game's physics against the original, to the bit.
@@ -225,6 +317,9 @@ headless avoids the background-tab throttling that slows a hidden browser window
   toward a world-space target, so a pose lifted 0.5 m into the air hovers there. The test exits 1 until that changes.
 - `node gym/test/kick.js`: one shot's muzzle rise and recovery, formula against physical aim, by strength.
 - `python -m bodygym.check_export runs/<name>`: the exported weights in JS against torch.
+- `node gym/test/mjsuspect.js`: the MuJoCo body on the real rig: how closely it holds the animated pose, its aim, and
+  what it does lifted, shoved, weak, crouched and with a broken leg (hand-tuned motors, with and without the helper).
+- `python test/mjparity.py`: the GPU gym's observation against the game's, on the same states.
 
 ## Results
 
