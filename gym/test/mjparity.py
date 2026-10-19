@@ -1,0 +1,46 @@
+"""The MuJoCo body's observation: the GPU gym (bodygym/mjgpu.py) against the game's (js/mjpolicy.js), on the same states.
+A suspect is run in Node on the WebAssembly build (gym/test/mjparity_dump.js); its states go into a GPU batch, and the
+two observations must agree, number by number.
+    python test/mjparity.py
+"""
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+import torch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+from bodygym.mjgpu import MjGpuEnv, LIMBS  # noqa: E402
+import mujoco_warp as mjw  # noqa: E402
+
+dump = json.loads(subprocess.run(['node', os.path.join(HERE, 'mjparity_dump.js')], capture_output=True, text=True, check=True, cwd=os.path.join(HERE, '..', '..')).stdout)
+S = dump['states']
+n = len(S)
+env = MjGpuEnv(per_class=n, classes=('rifle',), graphs=False, guns={'rifle': dump['gun']})
+b = env.batches[0]
+dv = env.dev
+T = lambda x: torch.tensor(np.array(x, dtype=np.float32), device=dv)
+b.qpos[:] = T([s['qpos'] for s in S]); b.qvel[:] = T([s['qvel'] for s in S])
+mjw.forward(b.m, b.d)
+b.target = T([s['target'] for s in S]).reshape(n, env.NJ, 4)
+b.limbs[:] = T([s['limbs'] for s in S]); b.kg[:] = T([s['kg'] for s in S]); b.recoil[:] = T([s['recoil'] for s in S])
+b.vest[:] = T([s['vest'] for s in S]); b.helmet[:] = T([s['helmet'] for s in S]); b.assist[:] = T([s['assist'] for s in S])
+b.shotT[:] = T([s['shotT'] for s in S]); b.act = T([s['act'] for s in S])
+F = b.meta['frame']; L = b.lay
+f = torch.zeros(n, F, device=dv)
+f[:, L['hips'][0]:L['hips'][1]] = T([s['hips'] for s in S]); f[:, L['cmd'][0]:L['cmd'][1]] = T([s['cmd'] for s in S])
+info = dict(str=T([s['str'] for s in S]), yaw=T([s['yaw'] for s in S]), aim=T([s['aim'] for s in S]), has=T([s['has'] for s in S]) > 0.5,
+            gaw=T([s['gunAimW'] for s in S]), brace=T([s['braceW'] for s in S]), f0=f, two=T([s['two'] for s in S]) > 0.5, impact=torch.zeros(n, device=dv))
+obs, _ = env._observe(b, info)
+js = T([s['obs'] for s in S])
+d = (obs - js).abs()
+names = (['pelvis y'] + ['up'] * 3 + ['vel'] * 3 + ['spin'] * 3 + ['joint q'] * 40 + ['joint v'] * 33 + ['joint err'] * 33 + ['hips at'] * 3 + ['hips turn'] * 3
+         + ['ends'] * 15 + ['feet down'] * 2 + ['gun'] * 10 + ['person'] * 20 + ['cmd'] * 3 + ['act'] * env.ACT)
+worst = d.max(0).values
+bad = [(i, names[i] if i < len(names) else '?', float(worst[i])) for i in range(env.OBS) if worst[i] > 1e-3]
+print(f'{n} states, {env.OBS} numbers each: max |GPU - JS| = {float(d.max()):.2e}')
+for i, nm, w in bad[:20]: print(f'  [{i}] {nm}: {w:.3e}')
+sys.exit(1 if bad else 0)

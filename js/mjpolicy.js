@@ -1,0 +1,104 @@
+'use strict';
+// The learned controller for the MuJoCo body (js/mjsuspect.js; trained in gym/: see gym/README.md). Every 1/30 s it
+// looks at the body and moves each joint's target off the animated pose (a ball joint's by a turn of up to OFF
+// radians, a hinge's by up to OFF), and stiffens or relaxes four muscle groups (0.5x to 2x the spring). It can't make a
+// body stronger: every joint's torque stays within what strength and limb damage leave it.
+//
+// observe() is the spec the GPU gym (gym/bodygym/mjgpu.py) implements in torch; gym/test/mjparity.py checks that the
+// two agree. Everything is in the body's yaw frame (the host's facing: x right, y up, z back) or a body's own frame:
+//   pelvis height; which way is up in the pelvis's frame; the pelvis's velocity (yaw frame) and spin (its frame)
+//   every joint: a ball's quaternion (w >= 0), a hinge's angle; every joint's speed
+//   how far each joint is from its target (a ball: the turn still to go, as a rotation vector; a hinge: the angle)
+//   where the animation has the hips, from the pelvis (yaw frame), and the turn from the pelvis to it (pelvis frame)
+//   hands, feet and head from the pelvis (yaw frame); which feet are down
+//   the gun: bore and the way to the target (yaw frame), distance, aim error (yaw, pitch), time since the last shot
+//   strength, the ten limbs' health, the gun (kg, recoil, pistol), armour (vest, helmet), the helper, two hands on the
+//   gun, aim weight, brace weight; the animation's crouch, lean and speed; and its own last action
+(function (root) {
+  const T = THREE;
+  const M = () => root.G.MjSuspect;
+  const LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck'];
+  const _q = new T.Quaternion(), _q2 = new T.Quaternion(), _qc = new T.Quaternion(), _qt = new T.Quaternion(), _v = new T.Vector3();
+  const quatAt = (a, i, out) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]);
+  function sizes() {
+    const J = M().JOINTS, nb = J.filter((j) => j.type === 'ball').length, nh = J.length - nb, nv = M().NA;
+    return { nb, nh, nv, OBS: 1 + 3 + 3 + 3 + (nb * 4 + nh) + nv + nv + 6 + 15 + 2 + 10 + 20 + 3 + (nv + 4), ACT: nv + 4 };
+  }
+  // the turn from quaternion a to b (both THREE), as a rotation vector in a's frame, into out
+  function turn(a, b, out) {
+    const e = _q2.copy(a).invert().multiply(b);
+    if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w; }
+    const sn = Math.hypot(e.x, e.y, e.z), k = sn > 1e-9 ? 2 * Math.atan2(sn, e.w) / sn : 2;
+    return out.set(e.x * k, e.y * k, e.z * k);
+  }
+  function observe(rig, sim, out) {
+    const { OBS, ACT } = sizes(), o = out || new Float32Array(OBS), d = sim.data, J = M().JOINTS, id = sim.id;
+    const yaw = rig.root.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
+    let k = 0;
+    // world -> yaw frame (the inverse of turning by yaw about y)
+    const yawv = (x, y, z) => { o[k++] = x * c - z * s; o[k++] = y; o[k++] = x * s + z * c; };
+    const P = id.pelvis, px = d.xpos[P * 3], py = d.xpos[P * 3 + 1], pz = d.xpos[P * 3 + 2];
+    const pq = quatAt(d.xquat, P, new T.Quaternion());
+    o[k++] = py;
+    _v.set(0, 1, 0).applyQuaternion(_q.copy(pq).invert()); o[k++] = _v.x; o[k++] = _v.y; o[k++] = _v.z;
+    yawv(d.qvel[0], d.qvel[1], d.qvel[2]);
+    o[k++] = d.qvel[3]; o[k++] = d.qvel[4]; o[k++] = d.qvel[5];
+    for (const j of J) {
+      if (j.type === 'ball') { const sg = d.qpos[j.qa] < 0 ? -1 : 1; for (let i = 0; i < 4; i++) o[k++] = d.qpos[j.qa + i] * sg; }
+      else o[k++] = d.qpos[j.qa];
+    }
+    for (const j of J) for (let i = 0; i < j.nv; i++) o[k++] = d.qvel[j.da + i];
+    J.forEach((j, i) => {
+      const t = sim.target;
+      if (j.type === 'ball') {
+        turn(_qc.set(d.qpos[j.qa + 1], d.qpos[j.qa + 2], d.qpos[j.qa + 3], d.qpos[j.qa]), _qt.set(t[i * 4 + 1], t[i * 4 + 2], t[i * 4 + 3], t[i * 4]), _v);
+        o[k++] = _v.x; o[k++] = _v.y; o[k++] = _v.z;
+      } else o[k++] = t[i * 4] - d.qpos[j.qa];
+    });
+    // the animation's hips
+    const ha = sim.hipsAt, hq = sim.hipsQ;
+    yawv(ha.x - px, ha.y - py, ha.z - pz);
+    turn(pq, hq, _v); o[k++] = _v.x; o[k++] = _v.y; o[k++] = _v.z;
+    for (const b of ['handL', 'handR', 'footL', 'footR', 'neck']) { const i = id[b]; yawv(d.xpos[i * 3] - px, d.xpos[i * 3 + 1] - py, d.xpos[i * 3 + 2] - pz); }
+    o[k++] = d.xpos[id.footL * 3 + 1] < 0.08 ? 1 : 0; o[k++] = d.xpos[id.footR * 3 + 1] < 0.08 ? 1 : 0;
+    // the gun
+    const pol = rig.pol;
+    if (pol && pol.gun && pol.has) {
+      yawv(pol.bore.x, pol.bore.y, pol.bore.z);
+      _v.subVectors(pol.aimAt, pol.muzzle); const dist = _v.length() || 1; _v.multiplyScalar(1 / dist);
+      yawv(_v.x, _v.y, _v.z);
+      o[k++] = Math.min(dist, 30) / 10;
+      const e = root.G.BodyPolicy.aimError(pol); o[k++] = e.yaw; o[k++] = e.pitch;
+      o[k++] = Math.min(pol.shotT, 2);
+    } else { for (let i = 0; i < 10; i++) o[k++] = 0; }
+    // the person
+    const L = rig.limbs || {}, ld = rig.load || {}, w = rig.wpn || {};
+    o[k++] = pol ? pol.str : 1;
+    for (const l of LIMBS) o[k++] = L[l] == null ? 1 : L[l];
+    o[k++] = (ld.gun || 0) / 8; o[k++] = (w.recoil || 0) / 5; o[k++] = sim.gun && sim.gun.pistol ? 1 : 0;
+    o[k++] = (ld.vest || 0) / 16; o[k++] = (ld.helmet || 0) / 3;
+    o[k++] = rig.assist || 0; o[k++] = d.eq_active && d.eq_active.length ? d.eq_active[0] : 0;
+    o[k++] = rig.gunAimW || 0; o[k++] = rig.braceW || 0;
+    o[k++] = rig.crouchW; o[k++] = rig.lean; o[k++] = Math.min(Math.hypot(rig.vel.x, rig.vel.z), 6) / 3;
+    const a = sim.act;
+    for (let i = 0; i < ACT; i++) o[k++] = a ? a[i] : 0;
+    if (k !== OBS) throw new Error(`observe: ${k} != ${OBS}`);
+    return o;
+  }
+  // ---- the network: the same format and forward pass as the particle body's (js/bodypolicy.js)
+  let net = null, on = false;
+  let obsBuf = null;
+  function control(rig, sim) {
+    if (!net) return null;
+    obsBuf = obsBuf || new Float32Array(sizes().OBS);
+    return root.G.BodyPolicy.forward(net, observe(rig, sim, obsBuf), sim.act && sim.act.length === sizes().ACT ? sim.act : new Float32Array(sizes().ACT));
+  }
+  function attach(rig) { rig.mj = true; rig.ctl = control; rig.physAim = false; }
+  function load(url = 'assets/mjpolicy.json') {
+    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { net = root.G.BodyPolicy.fromJSON(j); on = true; return true; })
+      .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
+  }
+  const api = { sizes, observe, turn, control, attach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); on = true; }, get on() { return on && !!net; } };
+  if (root.G) root.G.MjPolicy = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

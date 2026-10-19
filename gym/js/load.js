@@ -7,7 +7,7 @@
 //                   Math.random), so two versions can run side by side (test/parity.js)
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.resolve(__dirname, '..', '..');
-const FILES = ['js/util.js', 'js/data.js', 'js/parts.js', 'js/gear.js', 'js/gunmodels.js', 'js/body.js', 'js/rig.js', 'js/bodypolicy.js', 'js/mjbody.js', 'js/mjsuspect.js'];
+const FILES = ['js/util.js', 'js/data.js', 'js/parts.js', 'js/gear.js', 'js/gunmodels.js', 'js/body.js', 'js/rig.js', 'js/bodypolicy.js', 'js/mjbody.js', 'js/mjsuspect.js', 'js/mjpolicy.js'];
 const THREE = require('three');
 
 // what the scripts expect of a browser: an address bar (the rig reads ?hitboxes) and canvases (gun models only

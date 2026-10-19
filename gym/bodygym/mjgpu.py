@@ -1,0 +1,636 @@
+"""The MuJoCo body's gym on the GPU: thousands of suspects at once with MuJoCo Warp, everything else in torch on the GPU.
+
+A torch mirror of js/mjsuspect.js (the joint motors, helpers, gear weight, recoil and hits) and js/mjpolicy.js (the
+observation and action), playing the real rig's animation back from pose clips (gym/js/clips.js) instead of running
+Three.js. gym/test/mjparity.py checks the observation against the JS; fine-tuning on the WebAssembly build in Node
+(gym/js/mjenv.js) closes whatever gap the GPU's approximations leave (contacts are judged by height here; the level is
+a flat floor).
+
+    env = MjGpuEnv(per_class=2048)          # five weapon classes, a batch of bodies each
+    obs = env.reset()                         # [N, OBS] on the GPU
+    obs, rew, done, info = env.step(act)      # act [N, ACT] in -1..1; episodes restart themselves
+"""
+import json
+import math
+import os
+import subprocess
+
+import mujoco
+import numpy as np
+import torch
+import warp as wp
+import mujoco_warp as mjw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GYM = os.path.normpath(os.path.join(HERE, '..'))
+ROOT = os.path.normpath(os.path.join(GYM, '..'))
+CLIPS = os.path.join(GYM, 'runs', 'clips')
+STEP = 1 / 240
+SUB = 8                     # physics steps per controller step (30 Hz)
+OFF = 0.35                  # how far (rad) the controller can move a joint's target
+G = 9.81
+LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
+TIERS = ['strong', 'weak', 'onehand', 'collapsed']
+
+
+def node(js):
+    return subprocess.run(['node', '-e', js], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+
+
+def joint_spec():
+    """The joints in js/mjbody.js order, with the addresses js/mjsuspect.js gives them."""
+    J = json.loads(node("process.stdout.write(JSON.stringify(require('./js/mjbody.js').joints()))"))
+    qa, da, aa = 7, 6, 0
+    for j in J:
+        j['qa'], j['da'], j['aa'] = qa, da, aa
+        qa += j['nq']; da += j['nv']; aa += j['nv']
+    return J
+
+
+# ---------------------------------------------------------------- quaternions (w x y z), batched on the last axis
+def qmul(a, b):
+    aw, ax, ay, az = a.unbind(-1); bw, bx, by, bz = b.unbind(-1)
+    return torch.stack([aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
+                        aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw], -1)
+
+
+def qconj(q):
+    return torch.cat([q[..., :1], -q[..., 1:]], -1)
+
+
+def qrot(q, v):
+    w, u = q[..., :1], q[..., 1:]
+    t = 2 * torch.cross(u, v, dim=-1)
+    return v + w * t + torch.cross(u, t, dim=-1)
+
+
+def rotvec(q):
+    """The rotation vector of q (taking w >= 0: the short way round)."""
+    q = torch.where(q[..., :1] < 0, -q, q)
+    sn = q[..., 1:].norm(dim=-1, keepdim=True)
+    k = torch.where(sn > 1e-9, 2 * torch.atan2(sn, q[..., :1]) / sn.clamp_min(1e-9), torch.full_like(sn, 2.0))
+    return q[..., 1:] * k
+
+
+def from_rotvec(v):
+    a = v.norm(dim=-1, keepdim=True)
+    h = a / 2
+    k = torch.where(a > 1e-9, torch.sin(h) / a.clamp_min(1e-9), torch.full_like(a, 0.5))
+    return torch.cat([torch.cos(h), v * k], -1)
+
+
+def nlerp(a, b, t):
+    b = torch.where((a * b).sum(-1, keepdim=True) < 0, -b, b)
+    q = a + (b - a) * t
+    return q / q.norm(dim=-1, keepdim=True)
+
+
+def euler_xyz(q):
+    """As THREE.Euler.setFromQuaternion(q, 'XYZ'): (x, y, z)."""
+    w, x, y, z = q.unbind(-1)
+    m11 = 1 - 2 * (y * y + z * z); m12 = 2 * (x * y - w * z); m13 = 2 * (x * z + w * y)
+    m22 = 1 - 2 * (x * x + z * z); m23 = 2 * (y * z - w * x); m32 = 2 * (y * z + w * x); m33 = 1 - 2 * (x * x + y * y)
+    ey = torch.asin(m13.clamp(-1, 1))
+    ok = m13.abs() < 0.9999999
+    ex = torch.where(ok, torch.atan2(-m23, m33), torch.atan2(m32, m22))
+    ez = torch.where(ok, torch.atan2(-m12, m11), torch.zeros_like(m11))
+    return ex, ey, ez
+
+
+def yaw_quat(yaw):
+    return torch.stack([torch.cos(yaw / 2), torch.zeros_like(yaw), torch.sin(yaw / 2), torch.zeros_like(yaw)], -1)
+
+
+def to_yaw(v, yaw):
+    """world -> the yaw frame (as js/mjpolicy.js yawv)."""
+    c, s = torch.cos(yaw)[..., None], torch.sin(yaw)[..., None]
+    x, y, z = v[..., 0:1], v[..., 1:2], v[..., 2:3]
+    return torch.cat([x * c - z * s, y, x * s + z * c], -1)
+
+
+class Batch:
+    """One weapon class: its model (the gun where this class's weapon sits in the hand), its clips and its bodies."""
+
+    def __init__(self, cls, n, J, dev, seed, gun=None):
+        meta = json.load(open(os.path.join(CLIPS, f'{cls}.json')))
+        if gun: meta['gun'] = gun  # (a given gun in the hand: the parity test's)
+        self.cls, self.meta, self.n, self.dev = cls, meta, n, dev
+        gun = meta['gun']
+        xml = node("process.stdout.write(require('./js/mjbody.js').xml(" + json.dumps({'timestep': STEP, 'gun': gun}) + "))")
+        mjm = mujoco.MjModel.from_xml_string(xml)
+        for j in J:
+            mjm.dof_damping[j['da']:j['da'] + j['nv']] = j['kv']
+        self.mjm = mjm
+        self.mass = float(mjm.body_mass[1:].sum())
+        self.gun_kg0 = float(gun['kg'])
+        mjd = mujoco.MjData(mjm)
+        mujoco.mj_forward(mjm, mjd)
+        self.m = mjw.put_model(mjm)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=32, njmax=128)
+        t = lambda a: wp.to_torch(a)
+        d = self.d
+        self.qpos, self.qvel, self.xpos, self.xquat = t(d.qpos), t(d.qvel), t(d.xpos), t(d.xquat)
+        self.qfrc, self.xfrc, self.bias = t(d.qfrc_applied), t(d.xfrc_applied), t(d.qfrc_bias)
+        self.eq = t(d.eq_active) if hasattr(d, 'eq_active') else None
+        names = [mjm.body(i).name for i in range(mjm.nbody)]
+        self.id = {nm: i for i, nm in enumerate(names)}
+        self.muzzle_off = torch.tensor(gun['muzzle'], device=dev, dtype=torch.float32)
+        self.pistol = bool(gun['pistol'])
+        clips = np.fromfile(os.path.join(CLIPS, f'{cls}.bin'), dtype=np.float32).reshape(meta['episodes'], meta['steps'], meta['frame'])
+        self.clips = torch.as_tensor(clips, device=dev)
+        lay, o = {}, 0
+        for k, w in meta['layout']:
+            lay[k] = (o, o + w); o += w
+        self.lay = lay
+        self.recoil0, self.rpm, self.auto = meta['recoil'], meta['rpm'], meta['auto']
+        self.gen = torch.Generator(device=dev); self.gen.manual_seed(seed)
+
+
+class MjGpuEnv:
+    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun'), device='cuda', seed=1, cfg=None, graphs=True, guns=None):
+        wp.init()
+        self.dev = torch.device(device)
+        # torch and warp on one stream (so their work stays in order), and each batch's physics step recorded as a CUDA
+        # graph: MuJoCo Warp launches hundreds of small kernels a step, and replaying them as one is most of the speed
+        self.stream = wp.get_stream(device if ':' in str(device) else 'cuda:0')
+        torch.cuda.set_stream(wp.stream_to_torch(self.stream))
+        self.graphs = graphs
+        self.J = joint_spec()
+        self.NJ = len(self.J)
+        self.NA = sum(j['nv'] for j in self.J)
+        self.ACT = self.NA + 4
+        nb = sum(1 for j in self.J if j['type'] == 'ball'); nh = self.NJ - nb
+        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT
+        self.batches = [Batch(c, per_class, self.J, self.dev, seed * 100 + i, (guns or {}).get(c)) for i, c in enumerate(classes)]
+        self.N = per_class * len(classes)
+        self.cfg = dict(assist=1.0, follow=1.0, limb_p=0.35, gear_p=0.5, hits=0.4, shoves=0.1, shove_k=6.0, tiers=[1, 1, 1, 1])
+        self.cfg.update(cfg or {})
+        dv = self.dev
+        J = self.J
+        # per joint constants
+        self.kp = torch.tensor([j['kp'] for j in J], device=dv)
+        self.f = torch.tensor([j['f'] for j in J], device=dv)
+        self.lo = torch.tensor([j.get('lo', 0) * math.pi / 180 for j in J], device=dv)
+        self.hi = torch.tensor([j.get('hi', 0) * math.pi / 180 for j in J], device=dv)
+        self.group = torch.tensor([0 if any(b in j['bone'] for b in ('thigh', 'shin', 'foot')) else 1 if any(b in j['bone'] for b in ('spine', 'chest', 'neck')) else 2 if j['side'] == 'L' else 3 for j in J], device=dv)
+        limb_of = {'thighL': 'thighL', 'shinL': 'shinL', 'footL': 'shinL', 'thighR': 'thighR', 'shinR': 'shinR', 'footR': 'shinR', 'uarmL': 'uarmL', 'farmL': 'farmL', 'handL': 'farmL',
+                   'uarmR': 'uarmR', 'farmR': 'farmR', 'handR': 'farmR', 'spine': 'trunk', 'chest': 'trunk', 'neck': 'neck'}
+        self.limb_idx = torch.tensor([LIMBS.index(limb_of[j['bone']]) for j in J], device=dv)
+        self.balls = [i for i, j in enumerate(J) if j['type'] == 'ball']
+        self.hinges = [i for i, j in enumerate(J) if j['type'] == 'hinge']
+        self.wrist = [i for i, j in enumerate(J) if j['name'] in ('handR_x', 'handR_z')]
+        self.knee = {'L': next(i for i, j in enumerate(J) if j['name'] == 'shinL_x'), 'R': next(i for i, j in enumerate(J) if j['name'] == 'shinR_x')}
+        self.ankle = {s: [i for i, j in enumerate(J) if j['bone'] == 'foot' + s] for s in 'LR'}
+        # the clip's joints (the animated ones) in order, and where each sits in a frame
+        anim = json.load(open(os.path.join(CLIPS, f'{classes[0]}.json')))['joints']
+        self.anim = [next(i for i, j in enumerate(J) if j['name'] == nm) for nm in anim]
+        # pose-error weights: everything but the wrists and ankles
+        self.pose_mask = torch.tensor([0.0 if j['bone'].startswith(('hand', 'foot')) else 1.0 for j in J], device=dv)
+        self.ex = torch.tensor([[1., 0., 0.]], device=dv); self.ey = torch.tensor([[0., 1., 0.]], device=dv)
+        self.ez = torch.tensor([[0., 0., 1.]], device=dv); self.enz = torch.tensor([[0., 0., -1.]], device=dv)
+        # vectorised joint addresses
+        H, B = self.hinges, self.balls
+        self.H = torch.tensor(H, device=dv); self.B = torch.tensor(B, device=dv)
+        self.H_qa = torch.tensor([J[i]['qa'] for i in H], device=dv); self.H_da = torch.tensor([J[i]['da'] for i in H], device=dv); self.H_aa = torch.tensor([J[i]['aa'] for i in H], device=dv)
+        self.B_qa = torch.tensor([[J[i]['qa'] + c for c in range(4)] for i in B], device=dv); self.B_da = torch.tensor([[J[i]['da'] + c for c in range(3)] for i in B], device=dv)
+        self.B_aa = torch.tensor([[J[i]['aa'] + c for c in range(3)] for i in B], device=dv)
+        self.knees = torch.tensor([self.knee['L'], self.knee['R']], device=dv)
+        self.H_knee = torch.tensor([H.index(self.knee['L']), H.index(self.knee['R'])], device=dv)
+        # where the clip's frame holds each animated joint: balls (4 numbers), hinges (1)
+        o, ab, ah, abi, ahi = 0, [], [], [], []
+        for i in self.anim:
+            if J[i]['type'] == 'ball': ab.append(list(range(o, o + 4))); abi.append(i); o += 4
+            else: ah.append(o); ahi.append(i); o += 1
+        self.A_ball, self.A_ballj = torch.tensor(ab, device=dv), torch.tensor(abi, device=dv)
+        self.A_hinge, self.A_hingej = torch.tensor(ah, device=dv), torch.tensor(ahi, device=dv)
+        self.T0 = torch.zeros(1, self.NJ, 4, device=dv); self.T0[0, self.B, 0] = 1  # (balls at rest: the identity)
+        self.pose_idx_b = torch.tensor([i for i in B if self.pose_mask[i]], device=dv)
+        self.pose_idx_h = torch.tensor([k for k, i in enumerate(H) if self.pose_mask[i]], device=dv)
+        self.state = {}
+        for b in self.batches:
+            self._alloc(b)
+            b.graph = None
+
+    # ---------------------------------------------------------------- per-batch state
+    def _alloc(self, b):
+        n, dv = b.n, self.dev
+        z = lambda *s: torch.zeros(n, *s, device=dv)
+        b.clip = torch.zeros(n, dtype=torch.long, device=dv); b.t = torch.zeros(n, dtype=torch.long, device=dv)
+        b.limbs = torch.ones(n, len(LIMBS), device=dv); b.vest = z(); b.helmet = z(); b.kg = z(); b.recoil = z(); b.assist = z()
+        b.act = z(self.ACT); b.prev = z(self.ACT)
+        b.kick = z(); b.cool = z(); b.onwait = z(); b.burst = z(); b.shotT = z() + 9
+        b.target = z(self.NJ, 4)
+        b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len')}
+        b.ms['recopen'] -= 1
+        b.ep_tier = z()
+        b.helped_step = z()
+        F = b.meta['frame']
+        b.S = dict(f0=z(F), f1=z(F), yaw=z(), aim=z(3), has=z(), gaw=z(), kp=z(self.NJ), fmax=z(self.NJ), a_off=z(self.NA), brk=z(2), Fg=z(), Tg=z(), Fh=z(), hdir=z(3),
+                   helped=z(), impact=z(), tg=z(self.NJ, 4))
+
+    def frame(self, b, t=None):
+        return b.clips[b.clip, b.t if t is None else t]
+
+    def _sample(self, b, idx):
+        """New episodes for bodies idx of batch b."""
+        n, dv, g = len(idx), self.dev, b.gen
+        c = self.cfg
+        # a clip with a strength in a tier the curriculum wants (clips cover all tiers: pick by their first frame)
+        str0 = b.clips[:, 0, b.lay['str'][0]]
+        tier_of = torch.where(str0 >= 0.7, 0, torch.where(str0 >= 0.4, 1, torch.where(str0 >= 0.3, 2, 3)))
+        w = torch.tensor(c['tiers'], device=dv, dtype=torch.float32)[tier_of]
+        b.clip[idx] = torch.multinomial(w / w.sum(), n, replacement=True, generator=g)
+        b.t[idx] = 0
+        r = lambda: torch.rand(n, device=dv, generator=g)
+        # limb damage: sometimes one or two limbs, the legs most often
+        lim = torch.ones(n, len(LIMBS), device=dv)
+        hurt = r() < c['limb_p']
+        for _ in range(2):
+            pick = torch.multinomial(torch.tensor([3, 3, 3, 3, 1.5, 1.5, 1.5, 1.5, 0.7, 0.3], device=dv), n, replacement=True, generator=g)
+            hv = 0.05 + 0.75 * r()
+            sel = hurt & (r() < 0.6)
+            lim[sel, pick[sel]] = torch.minimum(lim[sel, pick[sel]], hv[sel])
+        b.limbs[idx] = lim
+        geared = r() < c['gear_p']
+        vests = torch.tensor([0, 2.5, 8, 11, 16], device=dv); helms = torch.tensor([0, 1.4, 1.8, 2.6], device=dv)
+        b.vest[idx] = torch.where(geared, vests[torch.randint(0, 5, (n,), device=dv, generator=g)], torch.zeros(n, device=dv))
+        b.helmet[idx] = torch.where(geared, helms[torch.randint(0, 4, (n,), device=dv, generator=g)], torch.zeros(n, device=dv))
+        b.kg[idx] = b.meta['kg'] * (0.85 + 0.4 * r()); b.recoil[idx] = b.recoil0 * (0.7 + 0.6 * r())
+        b.assist[idx] = c['assist'] * torch.where(r() < 0.25, r(), torch.ones(n, device=dv))  # (some with less help than the stage)
+        for k in ('kick', 'onwait', 'burst'): getattr(b, k)[idx] = 0
+        b.cool[idx] = 0.2 + 0.4 * r(); b.shotT[idx] = 9
+        b.act[idx] = 0; b.prev[idx] = 0
+        for k in b.ms: b.ms[k][idx] = 0
+        b.ms['recopen'][idx] = -1
+        b.ep_tier[idx] = tier_of[b.clip[idx]].float()
+        # the body at the pose, still
+        f = self.frame(b)[idx]
+        tg = self._anim_targets(b, f)
+        qp = b.qpos
+        h0, h1 = b.lay['hips']
+        qp[idx, 0:3] = f[:, h0:h0 + 3]; qp[idx, 3:7] = f[:, h0 + 3:h0 + 7]
+        for i, j in enumerate(self.J):
+            if j['type'] == 'ball': qp[idx, j['qa']:j['qa'] + 4] = tg[:, i]
+            else: qp[idx, j['qa']] = tg[:, i, 0]
+        b.qvel[idx] = 0
+        b.qfrc[idx] = 0; b.xfrc[idx] = 0
+
+    def _anim_targets(self, b, f):
+        """The clip frame's joint targets: [n, NJ, 4] (balls' quaternions; hinges' angle first; wrists and ankles 0)."""
+        n, o = f.shape[0], b.lay['q'][0]
+        out = self.T0.repeat(n, 1, 1)
+        out[:, self.A_ballj] = f[:, o + self.A_ball]
+        out[:, self.A_hingej, 0] = f[:, o + self.A_hinge]
+        return out
+
+    # ---------------------------------------------------------------- one controller step for one batch
+    def _batch_step(self, b, act):
+        dv, J, c = self.dev, self.J, self.cfg
+        n = b.n
+        f0 = self.frame(b)
+        f1 = self.frame(b, (b.t + 1).clamp(max=b.meta['steps'] - 1))
+        L = b.lay
+        str_ = f0[:, L['str'][0]]
+        mm = (str_ / 0.6).clamp(0, 1)
+        yaw = f0[:, L['root'][0] + 2]
+        aim = f0[:, L['aim'][0]:L['aim'][0] + 3]; has = f0[:, L['aim'][0] + 3] > 0.5
+        gaw = f0[:, L['gunAimW'][0]]; brace = f0[:, L['braceW'][0]]
+        b.act = act
+        # muscles: torque limits (strength, limb damage), stiffness from the action
+        hv = b.limbs[:, self.limb_idx]
+        h = torch.where(hv < 0.3, hv * 0.5, hv).clamp_min(0.02)
+        fmax = self.f * str_.clamp_min(0.02)[:, None] * h
+        stiff = torch.pow(2.0, act[:, self.NA + self.group].clamp(-1, 1))
+        kp = self.kp * stiff
+        # two hands on the gun
+        armL = torch.minimum(b.limbs[:, LIMBS.index('uarmL')], b.limbs[:, LIMBS.index('farmL')])
+        two = (~torch.tensor(b.pistol, device=dv)) & (brace < 0.5) & (armL >= 0.3)
+        if b.eq is not None and b.eq.shape[-1] > 0: b.eq[:, 0] = two.to(b.eq.dtype)
+        broken = {s: torch.minimum(b.limbs[:, LIMBS.index('shin' + s)], b.limbs[:, LIMBS.index('thigh' + s)]) < 0.3 for s in 'LR'}
+        a_off = act[:, :self.NA].clamp(-1, 1) * OFF
+        ids = b.id
+        helped = torch.zeros(n, device=dv)
+        impact = torch.zeros(n, device=dv)
+        fired = torch.zeros(n, dtype=torch.bool, device=dv)
+        hit_k = torch.zeros(n, device=dv); hit_dir = torch.zeros(n, 3, device=dv)
+        # this step's shots (the host's firing rule) and hits, decided at the start, applied on the first substep
+        bore, muzzle, e_ang, e_yaw, e_pitch = self._gun(b, aim)
+        dx, dz = aim[:, 0] - f0[:, L['root'][0]], aim[:, 2] - f0[:, L['root'][0] + 1]
+        facing = (torch.remainder(torch.atan2(-dx, -dz) - yaw + math.pi, 2 * math.pi) - math.pi).abs() < 0.16
+        e_deg = e_ang * 180 / math.pi
+        b.kick *= torch.exp(-torch.where(str_ >= 0.4, 7.0, 4.0) * (0.4 + 0.6 * mm) * (SUB * STEP))
+        b.cool -= SUB * STEP
+        on = facing & (b.kick < 2.5) & (e_deg < 6 + (1 - mm) * 45 * 1.1) & has
+        b.onwait = torch.where(on, torch.zeros_like(b.onwait), b.onwait + SUB * STEP)
+        fire = (b.cool <= 0) & (on | (b.onwait > 0.8)) & (gaw > 0.3) & has
+        deg = b.recoil * 3 * torch.where(str_ < 0.4, 1.6, 1.0) * (1 + 0.6 * (1 - str_))
+        b.kick = torch.where(fire, b.kick + deg, b.kick); b.onwait = torch.where(fire, torch.zeros_like(b.onwait), b.onwait)
+        b.shotT = torch.where(fire, torch.zeros_like(b.shotT), b.shotT + SUB * STEP)
+        gap = 60.0 / b.rpm
+        if b.auto:
+            b.burst = torch.where(fire, torch.where(b.burst > 0, b.burst - 1, torch.randint(2, 8, (n,), device=dv, generator=b.gen).float()), b.burst)
+            b.cool = torch.where(fire, torch.where(b.burst > 0, torch.full_like(b.cool, gap), (0.25 + 0.65 * torch.rand(n, device=dv, generator=b.gen)).clamp_min(gap)), b.cool)
+        else:
+            b.cool = torch.where(fire, (0.25 + 0.65 * torch.rand(n, device=dv, generator=b.gen)).clamp_min(gap), b.cool)
+        fired = fire
+        b.ms['shots'] += fire.float()
+        b.ms['recopen'] = torch.where(fire & (b.ms['recopen'] < 0), torch.zeros_like(b.ms['recopen']), b.ms['recopen'])
+        # hits and shoves (from in front, either side)
+        rr = lambda: torch.rand(n, device=dv, generator=b.gen)
+        hit = rr() < c['hits'] * SUB * STEP
+        shove = rr() < c['shoves'] * SUB * STEP
+        ang = yaw + torch.where(rr() < 0.5, -1.0, 1.0) * (0.3 + 0.6 * rr())
+        hit_dir = torch.stack([torch.sin(ang), torch.zeros_like(ang), torch.cos(ang)], -1)  # (from the shooter to them)
+        hit_k = torch.where(hit, 1.0, 0.0) + torch.where(shove, c['shove_k'] * rr(), 0.0)
+        S = b.S
+        S['f0'].copy_(f0); S['f1'].copy_(f1); S['yaw'].copy_(yaw); S['aim'].copy_(aim); S['has'].copy_(has.float()); S['gaw'].copy_(gaw)
+        S['kp'].copy_(kp); S['fmax'].copy_(fmax); S['a_off'].copy_(a_off); S['brk'].copy_(torch.stack([broken['L'], broken['R']], -1).float())
+        S['Fg'].copy_((deg * 0.9 / STEP / 40) * fired.float()); S['Tg'].copy_((deg * 0.12 / STEP / 40) * fired.float())
+        S['Fh'].copy_(22 * hit_k / STEP / 4); S['hdir'].copy_(hit_dir)
+        if self.graphs:
+            if b.graph is None: self._capture(b)
+            b.graph.replay()
+        else:
+            self._sub(b)
+        mjw.kinematics(b.m, b.d)  # (the bodies' places brought up to date, as js/mjsuspect.js does after stepping)
+        b.helped_step = S['helped'] / SUB
+        b.target = S['tg'].clone()
+        b.t += 1
+        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, two=two, impact=S['impact'].clone(), fmax=fmax)
+
+    def _sub(self, b):
+        """The eight physics steps of a controller step, from b.S only (so they can be captured as one CUDA graph)."""
+        S, n, ids, L = b.S, b.n, b.id, b.lay
+        f0, f1, yaw, aim, has, gaw, kp, fmax, a_off = S['f0'], S['f1'], S['yaw'], S['aim'], S['has'] > 0.5, S['gaw'], S['kp'], S['fmax'], S['a_off']
+        broken = {'L': S['brk'][:, 0] > 0.5, 'R': S['brk'][:, 1] > 0.5}
+        S['helped'].zero_(); S['impact'].zero_()
+        for s in range(SUB):
+            fr = (s + 1) / SUB
+            tg = self._targets(b, f0, f1, fr, yaw, aim, has, gaw, broken)
+            # motors (as js/mjsuspect.js motors): hinges, then ball joints, all at once
+            qp, qf, bias = b.qpos, b.qfrc, b.bias
+            H = self.H
+            ah = a_off[:, self.H_aa].clone()
+            ah[:, self.H_knee] = ah[:, self.H_knee] * (1 - S['brk'])
+            want = torch.maximum(torch.minimum(tg[:, H, 0] + ah, self.hi[H]), self.lo[H])
+            tq = kp[:, H] * (want - qp[:, self.H_qa]) + bias[:, self.H_da]
+            qf[:, self.H_da] = torch.maximum(torch.minimum(tq, fmax[:, H]), -fmax[:, H])
+            B = self.B
+            qt = qmul(tg[:, B], from_rotvec(a_off[:, self.B_aa]))
+            e = rotvec(qmul(qconj(qp[:, self.B_qa]), qt))
+            tq = kp[:, B, None] * e + bias[:, self.B_da]
+            tl = tq.norm(dim=-1, keepdim=True); cap = fmax[:, B, None]
+            qf[:, self.B_da.reshape(-1)] = (tq * torch.where(tl > cap, cap / tl.clamp_min(1e-9), torch.ones_like(tl))).reshape(n, -1)
+            # helpers, gear's weight (the vest on the chest, the helmet on the head, the gun's extra on the gun), impulses
+            xf = b.xfrc
+            xf.zero_()
+            hips_at = f0[:, L['hips'][0]:L['hips'][0] + 3] * (1 - fr) + f1[:, L['hips'][0]:L['hips'][0] + 3] * fr
+            hips_q = nlerp(f0[:, L['hips'][0] + 3:L['hips'][0] + 7], f1[:, L['hips'][0] + 3:L['hips'][0] + 7], fr)
+            S['helped'] += self._helpers(b, hips_at, hips_q)
+            xf[:, ids['chest'], 1] -= b.vest * G; xf[:, ids['neck'], 1] -= b.helmet * G
+            xf[:, ids['gun'], 1] -= (b.kg - b.gun_kg0) * G
+            if s == 0:
+                # a shot: back along the bore and the muzzle up, for one step (as js/mjsuspect.js recoil); a hit or a shove
+                gq = b.xquat[:, ids['gun']]
+                back = qrot(gq, self.ez.expand(n, 3)); side = qrot(gq, self.ex.expand(n, 3))
+                xf[:, ids['gun'], 0:3] += back * S['Fg'][:, None]; xf[:, ids['gun'], 3:6] += side * S['Tg'][:, None]
+                xf[:, ids['chest'], 0] += S['hdir'][:, 0] * S['Fh']; xf[:, ids['chest'], 2] += S['hdir'][:, 2] * S['Fh']
+            self._physics(b)
+            # how hard the head and chest come down on the floor
+            for nm in ('neck', 'chest'):
+                y = b.xpos[:, ids[nm], 1]
+                S['impact'].copy_(torch.maximum(S['impact'], torch.where(y < 0.35, (-b.qvel[:, 1]).clamp_min(0), torch.zeros_like(y))))
+        S['tg'].copy_(tg)
+
+    def _capture(self, b):
+        """Record _sub as a CUDA graph (torch's work and MuJoCo Warp's on one stream)."""
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        snap = {k: v.clone() for k, v in (('qpos', b.qpos), ('qvel', b.qvel))}
+        with torch.cuda.stream(side), wp.ScopedStream(wp.stream_from_torch(side), sync_enter=False, sync_exit=False):
+            for _ in range(2): self._sub(b)  # (warm up: compile everything first)
+        torch.cuda.current_stream().wait_stream(side)
+        b.qpos.copy_(snap['qpos']); b.qvel.copy_(snap['qvel'])
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g, capture_error_mode='thread_local'):
+            ws = wp.stream_from_torch(torch.cuda.current_stream())
+            # (warp joins torch's capture: told so, it allocates and launches the graph-safe way)
+            wp.capture_begin(stream=ws, external=True)
+            try:
+                with wp.ScopedStream(ws, sync_enter=False, sync_exit=False):
+                    self._sub(b)
+            finally:
+                wp.capture_end(stream=ws)
+        b.qpos.copy_(snap['qpos']); b.qvel.copy_(snap['qvel'])
+        b.graph = g
+        g.replay()  # (this step's)
+
+    def _physics(self, b):
+        mjw.step(b.m, b.d)
+
+    def _locked(self, i, broken):
+        for s in 'LR':
+            if i == self.knee[s]: return broken[s]
+        return torch.zeros_like(broken['L'])
+
+    def _targets(self, b, f0, f1, fr, yaw, aim, has, gaw, broken):
+        """As js/mjsuspect.js targets: the clip's pose (between two frames), feet flat, the wrist aiming, broken knees bent."""
+        dv = self.dev
+        t0, t1 = self._anim_targets(b, f0), self._anim_targets(b, f1)
+        tg = t0.clone()
+        tg[:, self.B] = nlerp(t0[:, self.B], t1[:, self.B], fr)
+        tg[:, self.H, 0] = t0[:, self.H, 0] * (1 - fr) + t1[:, self.H, 0] * fr
+        n, ids = b.n, b.id
+        for s in 'LR':
+            q = qmul(qconj(b.xquat[:, ids['shin' + s]]), yaw_quat(yaw))
+            ex, ey, ez = euler_xyz(q)
+            for i in self.ankle[s]:
+                v = ex if self.J[i]['axis'] == 'x' else ez
+                tg[:, i, 0] = v.clamp(self.lo[i], self.hi[i])
+            kn = self.knee[s]
+            tg[:, kn, 0] = torch.where(broken[s], torch.minimum(tg[:, kn, 0], torch.full_like(tg[:, kn, 0], -1.1)), tg[:, kn, 0])
+        # the gun hand: as far as the wrist reaches toward the target
+        gq, hq = b.xquat[:, ids['gun']], b.xquat[:, ids['handR']]
+        bore = qrot(gq, self.enz.expand(n, 3))
+        want = aim - b.xpos[:, ids['gun']]; want = want / want.norm(dim=-1, keepdim=True).clamp_min(1e-9)
+        b2, w2 = qrot(qconj(hq), bore), qrot(qconj(hq), want)
+        pitch = torch.atan2(b2[:, 1] * w2[:, 2] - b2[:, 2] * w2[:, 1], b2[:, 1] * w2[:, 1] + b2[:, 2] * w2[:, 2])
+        yw = torch.atan2(b2[:, 0] * w2[:, 1] - b2[:, 1] * w2[:, 0], b2[:, 0] * w2[:, 0] + b2[:, 1] * w2[:, 1])
+        use = has & (gaw > 0.05)
+        for i, d in zip(self.wrist, (pitch, yw)):
+            v = (b.qpos[:, self.J[i]['qa']] + d * gaw).clamp(self.lo[i], self.hi[i])
+            tg[:, i, 0] = torch.where(use, v, torch.zeros_like(v))
+        return tg
+
+    def _helpers(self, b, at, q):
+        """As js/mjsuspect.js helpers: sideways follow and turning (always), the assist (up and upright): only with
+        something to stand on (here: a foot, shin, hand or the pelvis near the floor). Returns the assist used."""
+        ids, xp, xf, M = b.id, b.xpos, b.xfrc, b.mass
+        grounded = (torch.minimum(xp[:, ids['footL'], 1], xp[:, ids['footR'], 1]) < 0.09) | (torch.minimum(xp[:, ids['shinL'], 1], xp[:, ids['shinR'], 1]) < 0.14) \
+            | (torch.minimum(xp[:, ids['handL'], 1], xp[:, ids['handR'], 1]) < 0.09) | (xp[:, ids['pelvis'], 1] < 0.2)
+        gf = grounded.float()
+        p, v = xp[:, ids['pelvis']], b.qvel
+        pq = b.xquat[:, ids['pelvis']]
+        follow = self.cfg['follow']
+        fx = (at[:, 0] - p[:, 0]) * 900 - v[:, 0] * 160; fz = (at[:, 2] - p[:, 2]) * 900 - v[:, 2] * 160
+        l = torch.hypot(fx, fz); cap = 0.6 * M * G * follow
+        k = torch.where(l > cap, cap / l.clamp_min(1e-9), torch.ones_like(l)) * gf
+        P = ids['pelvis']
+        xf[:, P, 0] += fx * k; xf[:, P, 2] += fz * k
+        f1 = qrot(pq, self.enz.expand(b.n, 3)); f2 = qrot(q, self.enz.expand(b.n, 3))
+        dy = torch.atan2(-f2[:, 0], -f2[:, 2]) - torch.atan2(-f1[:, 0], -f1[:, 2]); dy = torch.atan2(torch.sin(dy), torch.cos(dy))
+        wy = qrot(pq, v[:, 3:6])[:, 1]
+        xf[:, P, 4] += (dy * 700 - wy * 90).clamp(-180, 180) * follow * gf
+        a = b.assist
+        fy = ((at[:, 1] - p[:, 1]) * 2500 - v[:, 1] * 300)
+        fy = torch.maximum(torch.minimum(fy, 1.2 * M * G * a), -0.5 * M * G * a) * gf
+        xf[:, P, 1] += fy
+        e = qmul(q, qconj(pq)); rv = rotvec(e)
+        w = qrot(pq, v[:, 3:6])
+        tq = rv * (900 * a)[:, None] - w * (90 * a)[:, None]
+        tl = tq.norm(dim=-1, keepdim=True); capt = (400 * a)[:, None]
+        tq = tq * torch.where(tl > capt, capt / tl.clamp_min(1e-9), torch.ones_like(tl)) * gf[:, None]
+        xf[:, P, 3:6] += tq
+        return (fy.abs() / (M * G) + tq.norm(dim=-1) / 400) * gf
+
+    def _gun(self, b, aim):
+        """The bore and muzzle (world) and the aim error: angle, yaw and pitch (as js/bodypolicy.js aimError)."""
+        n, dv, ids = b.n, self.dev, b.id
+        gq, gp = b.xquat[:, ids['gun']], b.xpos[:, ids['gun']]
+        bore = qrot(gq, self.enz.expand(n, 3))
+        muzzle = gp + qrot(gq, b.muzzle_off.expand(n, 3))
+        d = aim - muzzle; d = d / d.norm(dim=-1, keepdim=True).clamp_min(1e-9)
+        rx, rz = -bore[:, 2], bore[:, 0]; rl = torch.hypot(rx, rz).clamp_min(1e-9)
+        r = torch.stack([rx / rl, torch.zeros_like(rx), rz / rl], -1)
+        yaw = torch.atan2((d * r).sum(-1), (d * bore).sum(-1))
+        up = torch.cross(r, bore, dim=-1)
+        pitch = torch.atan2((d * up).sum(-1), (d * bore).sum(-1))
+        ang = torch.acos((bore * d).sum(-1).clamp(-1, 1))
+        return bore, muzzle, ang, yaw, pitch
+
+    # ---------------------------------------------------------------- the observation (js/mjpolicy.js observe)
+    def _observe(self, b, info):
+        n, ids, J = b.n, b.id, self.J
+        yaw = info['yaw']
+        P = ids['pelvis']
+        p, pq = b.xpos[:, P], b.xquat[:, P]
+        o = [p[:, 1:2], qrot(qconj(pq), torch.tensor([0., 1., 0.], device=self.dev).expand(n, 3)), to_yaw(b.qvel[:, 0:3], yaw), b.qvel[:, 3:6]]
+        for j in J:
+            if j['type'] == 'ball':
+                q = b.qpos[:, j['qa']:j['qa'] + 4]; o.append(torch.where(q[:, :1] < 0, -q, q))
+            else: o.append(b.qpos[:, j['qa']:j['qa'] + 1])
+        o.append(b.qvel[:, 6:6 + self.NA])
+        tg = b.target
+        for i, j in enumerate(J):
+            if j['type'] == 'ball': o.append(rotvec(qmul(qconj(b.qpos[:, j['qa']:j['qa'] + 4]), tg[:, i])))
+            else: o.append((tg[:, i, 0] - b.qpos[:, j['qa']])[:, None])
+        f = info['f0']; L = b.lay
+        ha, hq = f[:, L['hips'][0]:L['hips'][0] + 3], f[:, L['hips'][0] + 3:L['hips'][0] + 7]
+        o.append(to_yaw(ha - p, yaw)); o.append(rotvec(qmul(qconj(pq), hq)))
+        for nm in ('handL', 'handR', 'footL', 'footR', 'neck'): o.append(to_yaw(b.xpos[:, ids[nm]] - p, yaw))
+        o.append((b.xpos[:, ids['footL'], 1:2] < 0.08).float()); o.append((b.xpos[:, ids['footR'], 1:2] < 0.08).float())
+        bore, muzzle, ang, ey, ep = self._gun(b, info['aim'])
+        dd = info['aim'] - muzzle; dist = dd.norm(dim=-1, keepdim=True)
+        hm = info['has'][:, None].float()
+        o += [to_yaw(bore, yaw) * hm, to_yaw(dd / dist.clamp_min(1e-9), yaw) * hm, dist.clamp(max=30) / 10 * hm, ey[:, None] * hm, ep[:, None] * hm, b.shotT.clamp(max=2)[:, None] * hm]
+        o += [info['str'][:, None], b.limbs, (b.kg / 8)[:, None], (b.recoil / 5)[:, None], torch.full((n, 1), 1.0 if b.pistol else 0.0, device=self.dev),
+              (b.vest / 16)[:, None], (b.helmet / 3)[:, None], b.assist[:, None], info['two'].float()[:, None], info['gaw'][:, None], info['brace'][:, None]]
+        cmd = f[:, L['cmd'][0]:L['cmd'][1]]
+        o += [cmd[:, 0:2], (cmd[:, 2:3].clamp(max=6) / 3)]
+        o.append(b.act)
+        out = torch.cat(o, -1)
+        assert out.shape[1] == self.OBS, out.shape
+        return out, (ang, ey, ep)
+
+    # ---------------------------------------------------------------- reward and episode ends
+    def _reward(self, b, info, aimerr, act):
+        dv, n = self.dev, b.n
+        ang = aimerr[0] * 180 / math.pi
+        str_ = info['str']
+        engaged = info['has'] & (info['gaw'] > 0.5)
+        r = torch.zeros(n, device=dv)
+        r += torch.where(engaged, torch.exp(-(ang / 3) ** 2) + 0.5 * torch.exp(-(ang / 15) ** 2) - 0.6 * ang.clamp(max=180) / 180, torch.zeros_like(ang))
+        # the pose: following the animation (joints), the hips where the animation has them
+        tg = b.target
+        eb = rotvec(qmul(qconj(b.qpos[:, self.B_qa]), tg[:, self.B])).norm(dim=-1)  # [n, balls] (all balls count)
+        eh = (tg[:, self.H, 0] - b.qpos[:, self.H_qa]).abs()[:, self.pose_idx_h]
+        err = (eb.sum(-1) + eh.sum(-1)) / float(self.pose_mask.sum())
+        r += 0.3 * torch.exp(-(err / 0.3) ** 2)
+        P = b.id['pelvis']; f = info['f0']; L = b.lay
+        dh = b.xpos[:, P, 1] - f[:, L['hips'][0] + 1]
+        dq = rotvec(qmul(qconj(b.xquat[:, P]), f[:, L['hips'][0] + 3:L['hips'][0] + 7])).norm(dim=-1)
+        r += 0.3 * torch.exp(-(dh / 0.1) ** 2) * torch.exp(-(dq / 0.3) ** 2)
+        # standing, while they have the strength to (blended across the collapse point: no cliff)
+        wup = ((str_ - 0.25) / 0.15).clamp(0, 1)
+        up = qrot(b.xquat[:, P], torch.tensor([0., 1., 0.], device=dv).expand(n, 3))[:, 1]
+        r += 0.2 * wup * up + 0.1 * wup
+        head = b.xpos[:, b.id['neck'], 1]
+        fell = (wup > 0.5) & (head < 0.75) & (b.limbs[:, :4].min(-1).values >= 0.3)
+        r -= 10 * wup * fell.float()
+        r -= (1 - wup) * 0.5 * (info['impact'] - 1.5).clamp_min(0) ** 2
+        # the helper, and effort
+        r -= 1.0 * b.helped_step
+        r -= 0.02 * (act ** 2).mean(-1) + 0.1 * ((act - b.prev) ** 2).mean(-1)
+        b.prev = act.clone()
+        bad = ~torch.isfinite(b.qpos).all(-1) | (b.qpos[:, 1].abs() > 50)
+        r = torch.where(bad, torch.full_like(r, -10), r)
+        # metrics
+        m = b.ms
+        m['ret'] += r; m['len'] += 1; m['helped'] += b.helped_step
+        m['errs'] += torch.where(engaged, ang, torch.zeros_like(ang)); m['errn'] += engaged.float(); m['on'] += (engaged & (ang < 4)).float()
+        ro = m['recopen'] >= 0
+        m['recopen'] = torch.where(ro, m['recopen'] + SUB * STEP, m['recopen'])
+        done_rec = ro & engaged & ((ang < 4) | (m['recopen'] > 1))
+        m['recs'] += torch.where(done_rec, m['recopen'].clamp(max=1), torch.zeros_like(ang)); m['recn'] += done_rec.float()
+        m['recopen'] = torch.where(done_rec, torch.full_like(ang, -1), m['recopen'])
+        m['fell'] = torch.maximum(m['fell'], fell.float()); m['impact'] = torch.maximum(m['impact'], info['impact'])
+        trunc = b.t >= b.meta['steps'] - 1
+        term = fell | bad
+        return r, term, trunc
+
+    # ---------------------------------------------------------------- the public face
+    def reset(self):
+        outs = []
+        for b in self.batches:
+            idx = torch.arange(b.n, device=self.dev)
+            self._sample(b, idx)
+            mjw.forward(b.m, b.d)
+            info = self._peek(b)
+            outs.append(self._observe(b, info)[0])
+        return torch.cat(outs)
+
+    def _peek(self, b):
+        f = self.frame(b); L = b.lay
+        n = b.n
+        return dict(str=f[:, L['str'][0]], yaw=f[:, L['root'][0] + 2], aim=f[:, L['aim'][0]:L['aim'][0] + 3], has=f[:, L['aim'][0] + 3] > 0.5,
+                    gaw=f[:, L['gunAimW'][0]], brace=f[:, L['braceW'][0]], f0=f, two=torch.zeros(n, dtype=torch.bool, device=self.dev),
+                    impact=torch.zeros(n, device=self.dev))
+
+    def step(self, act):
+        obs, rews, dones, eps = [], [], [], []
+        o = 0
+        for b in self.batches:
+            a = act[o:o + b.n].clamp(-1, 1); o += b.n
+            info = self._batch_step(b, a)
+            ob, aimerr = self._observe(b, info)
+            r, term, trunc = self._reward(b, info, aimerr, a)
+            done = term | trunc
+            ep = None
+            if done.any():
+                idx = done.nonzero(as_tuple=True)[0]
+                m = b.ms
+                ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=m['errs'][idx] / m['errn'][idx].clamp_min(1),
+                          on=m['on'][idx] / m['errn'][idx].clamp_min(1), rec=m['recs'][idx] / m['recn'][idx].clamp_min(1), shots=m['shots'][idx],
+                          fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx])
+                ep = {k: v.clone() for k, v in ep.items()}
+                self._sample(b, idx)
+                mjw.forward(b.m, b.d)
+                ob2, _ = self._observe(b, self._peek(b))
+                ob[idx] = ob2[idx]
+            obs.append(ob); rews.append(r); dones.append(done); eps.append(ep)
+        ep = {}
+        for e in eps:
+            if e is None: continue
+            for k, v in e.items(): ep.setdefault(k, []).append(v)
+        ep = {k: torch.cat(v) for k, v in ep.items()}
+        return torch.cat(obs), torch.cat(rews), torch.cat(dones), ep

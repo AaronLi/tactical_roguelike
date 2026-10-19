@@ -93,12 +93,12 @@ G.BodyPolicy = (() => {
   const f32 = (b64) => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
   function fromJSON(j) {
     const layers = j.layers.map((l) => ({ W: f32(l.W), b: f32(l.b), n: l.out, m: l.in, act: l.act || null }));
-    return { mean: f32(j.obs.mean), std: f32(j.obs.std), clip: j.obs.clip || 10, layers, h: layers.map((l) => new Float32Array(l.n)), x: new Float32Array(OBS), meta: j.meta || {} };
+    return { mean: f32(j.obs.mean), std: f32(j.obs.std), clip: j.obs.clip || 10, layers, h: layers.map((l) => new Float32Array(l.n)), x: new Float32Array(layers[0].m), meta: j.meta || {} };
   }
   // the network's action for an observation (the mean of the trained policy: no exploration noise)
   function forward(nt, obs, out) {
     let x = nt.x;
-    for (let i = 0; i < OBS; i++) { const v = (obs[i] - nt.mean[i]) / nt.std[i]; x[i] = v < -nt.clip ? -nt.clip : v > nt.clip ? nt.clip : v; }
+    for (let i = 0; i < nt.mean.length; i++) { const v = (obs[i] - nt.mean[i]) / nt.std[i]; x[i] = v < -nt.clip ? -nt.clip : v > nt.clip ? nt.clip : v; }
     for (let li = 0; li < nt.layers.length; li++) {
       const l = nt.layers[li], h = nt.h[li], W = l.W;
       for (let r = 0; r < l.n; r++) {
@@ -109,8 +109,8 @@ G.BodyPolicy = (() => {
       }
       x = h;
     }
-    const a = out || new Float32Array(ACT);
-    for (let i = 0; i < ACT; i++) a[i] = clip(x[i]);
+    const n = nt.layers[nt.layers.length - 1].n, a = out || new Float32Array(n); // (any network: this body's or the MuJoCo body's)
+    for (let i = 0; i < n; i++) a[i] = clip(x[i]);
     return a;
   }
   const obsBuf = new Float32Array(OBS);
