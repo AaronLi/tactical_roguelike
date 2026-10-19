@@ -1,0 +1,303 @@
+'use strict';
+// The killhouse: the learned body controller (and, for comparison, the game's controller as it is today) taking a
+// suspect through a plywood shoot house with pop-up steel targets, in the game's own engine: its level builder,
+// renderer, rig, body physics and gun models. Each segment is one situation (a strength, a weapon, armour); the
+// suspect walks the route, targets flip up, and they shoot them with the host's firing rule (js/server.js
+// onTarget, kickOf, kickBack) from the simulated muzzle along the simulated bore, so what you see hit is what the
+// body's aim earned. The game steps at a fixed 1/60 s; with ?record every other frame goes to gym/demo/record.js.
+//   ?record          record the whole reel to gym/runs/video/killhouse.mp4
+//   ?seg=3           just segment 3 (live, or recorded with ?record)
+//   ?w=/path.json    the policy weights (default: /gym/runs/base/bodypolicy.json)
+(() => {
+  const T = THREE, U = G.U, D2R = Math.PI / 180, Q = new URLSearchParams(location.search);
+  const RECORD = Q.has('record'), ONLY = Q.has('seg') ? Q.get('seg').split(',').map(Number) : null;
+  const W = 1280, H = 720, FPS = 30, DT = 1 / 60;
+  const status = (s) => { document.getElementById('status').textContent = s; };
+  const log = (s) => { console.log(s); if (RECORD) fetch('/rec/log', { method: 'POST', body: String(s) }).catch(() => {}); };
+
+  // ---------------------------------------------------------------- the killhouse plan (2 m tiles)
+  //   A entry, B first room, C the long corridor, F the big room off it, D and E back along the bottom
+  const KW = 24, KH = 14;
+  function layKillhouse() {
+    const t = new Uint8Array(KW * KH).fill(1), rooms = [];
+    const fill = (x0, z0, w, h) => { for (let z = z0; z < z0 + h; z++) for (let x = x0; x < x0 + w; x++) t[z * KW + x] = 0; };
+    const room = (x, z, w, h, type) => { fill(x, z, w, h); const r = G.Level._room(x, z, w, h, { type }); rooms.push(r); return r; };
+    const A = room(1, 1, 4, 5, 'hall'), B = room(6, 1, 6, 5, 'hall'), C = room(13, 1, 2, 12, 'hall'), F = room(16, 1, 7, 12, 'hall');
+    const D = room(6, 8, 6, 5, 'hall'), E = room(1, 8, 4, 5, 'hall');
+    for (const [x, z] of [[5, 3], [12, 2], [15, 6], [15, 10], [12, 10], [5, 10]]) t[z * KW + x] = 0; // doorways (open, no doors)
+    return { W: KW, H: KH, t, rooms: [A, B, C, F, D, E], doors: [], spawn: A };
+  }
+  const m = (tx) => (tx + 0.5) * 2; // a tile's centre, in metres
+
+  // ---------------------------------------------------------------- the reel: one situation a segment
+  // route: waypoints (tile coords); targets: [tile x, tile z, delay s (from the segment start), facing toward (tile x, z)]
+  const SEG = [
+    { title: 'Full strength', sub: 'AK-47 · steel plate carrier + ballistic helmet', ctl: 'learned', str: 1, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[2.5, 3], [5, 3], [8, 3]], targets: [[10.5, 1.5, 2.2], [10.5, 4.5, 3.6], [7, 1.2, 5.2]], len: 13 },
+    { title: 'Heavy gun, heavy armour', sub: 'PKM (8.5 kg) · assault armour + visor helmet', ctl: 'learned', str: 0.9, wpn: 'pkm', vest: 'assault', helmet: 'visor', style: 'armored',
+      route: [[13.5, 5], [13.5, 6], [15, 6], [16.6, 6]], targets: [[21.5, 2, 2.6], [21.5, 9.5, 4.4], [20, 12, 6.4], [22, 6, 8.2]], len: 14 },
+    { title: 'Weakened (55%): today\'s game', sub: 'SCAR-H · ceramic plates · hand-tuned muscles, aim by formula', ctl: 'formula', str: 0.55, wpn: 'scar', vest: 'ceramic', helmet: 'nohelm',
+      route: [[2.5, 3], [5, 3], [7.5, 3]], targets: [[10.5, 1.5, 2.2], [10.5, 4.5, 4.4], [11, 3, 6.6]], len: 13 },
+    { title: 'Weakened (55%): learned', sub: 'SCAR-H · ceramic plates · learned controller, held physically', ctl: 'learned', str: 0.55, wpn: 'scar', vest: 'ceramic', helmet: 'nohelm',
+      route: [[2.5, 3], [5, 3], [7.5, 3]], targets: [[10.5, 1.5, 2.2], [10.5, 4.5, 4.4], [11, 3, 6.6]], len: 13 },
+    { title: 'One-handed (35%): today\'s game', sub: 'Glock 19 · soft vest · the off hand props them up', ctl: 'formula', str: 0.35, wpn: 'g19', vest: 'soft', helmet: 'nohelm',
+      route: [[13.5, 10], [12, 10], [10.5, 10]], targets: [[6.5, 8.5, 2.4], [6.5, 11.5, 4.6], [8, 12.4, 6.8]], len: 13 },
+    { title: 'One-handed (35%): learned', sub: 'Glock 19 · soft vest · the off hand props them up', ctl: 'learned', str: 0.35, wpn: 'g19', vest: 'soft', helmet: 'nohelm',
+      route: [[13.5, 10], [12, 10], [10.5, 10]], targets: [[6.5, 8.5, 2.4], [6.5, 11.5, 4.6], [8, 12.4, 6.8]], len: 13 },
+    { title: 'Bleeding out: collapse', sub: 'Pump shotgun · steel plates · strength draining 50% → 10%', ctl: 'learned', str: 0.5, bleed: 0.042, wpn: 'pump', vest: 'steel', helmet: 'ach',
+      route: [[6.5, 10], [5, 10], [3.5, 10]], targets: [[1.5, 8.5, 2.0], [1.5, 11.8, 5.0], [4, 12.1, 8.0]], len: 14 },
+    { title: 'Leaning out of a doorway', sub: 'M4 · plate carrier · strength 80%', ctl: 'learned', str: 0.8, wpn: 'm4', vest: 'ceramic', helmet: 'riflehelm', lean: 0.9,
+      route: [[13.5, 8.6], [14.4, 9.65]], targets: [[21, 10.3, 2.0], [20, 11, 4.0], [22, 9.9, 6.0]], len: 12 },
+  ];
+
+  // ---------------------------------------------------------------- the engine, set up as the game does
+  let map, net = null;
+  function buildLevel() {
+    const th = G.THEMES.findIndex((t) => t.layout === 'warehouse');
+    const lay = G.Level.layWarehouse, plan = G.Furniture.plan;
+    G.Level.layWarehouse = () => layKillhouse();
+    G.Furniture.plan = (c) => { c.props = new Map(); }; // a killhouse is bare plywood
+    try { map = G.Level.generate(4242, 1, th); } finally { G.Level.layWarehouse = lay; G.Furniture.plan = plan; }
+    map.theme = Object.assign({}, map.theme, { wall: '#b49a72', floor: '#5d5852', ceil: '#3a3632', fog: 0x16130f, light: 0xffe2b8 });
+    G.Game = { map };
+    G.R.init();
+    const r = G.R.renderer;
+    r.setPixelRatio(1); r.setSize(W, H, false);
+    G.R.camera.aspect = W / H; G.R.camera.fov = 62; G.R.camera.updateProjectionMatrix();
+    G.R.resize = () => {};
+    G.R.scene.fog.near = 14; G.R.scene.fog.far = 70;
+    G.R.setLevel(map);
+    G.R.hemi.intensity = 0.55;
+    // (the case and cabinet the generator always puts in a level: out of the way)
+    for (const k of ['weaponCase', 'case']) if (map[k]) map[k].x = map[k].z = -100;
+  }
+
+  // ---------------------------------------------------------------- pop-up targets
+  const plateM = new T.MeshLambertMaterial({ color: 0xd8d0bc }), hitM = new T.MeshLambertMaterial({ color: 0xff5030, emissive: 0x401000 }), postM = new T.MeshLambertMaterial({ color: 0x3a3a3a });
+  function makeTarget(x, z, face) {
+    const root = new T.Group(); root.position.set(x, 0, z);
+    root.rotation.y = Math.atan2(face.x - x, face.z - z);
+    const base = new T.Mesh(new T.BoxGeometry(0.5, 0.12, 0.3), postM); base.position.y = 0.06; root.add(base);
+    const hinge = new T.Group(); hinge.position.y = 0.12; root.add(hinge);
+    const post = new T.Mesh(new T.BoxGeometry(0.05, 0.62, 0.05), postM); post.position.y = 0.31; hinge.add(post);
+    const body = new T.Mesh(new T.BoxGeometry(0.46, 0.62, 0.02), plateM); body.position.y = 0.93; hinge.add(body);
+    const head = new T.Mesh(new T.CylinderGeometry(0.12, 0.12, 0.02, 20), plateM); head.rotation.x = Math.PI / 2; head.position.y = 1.4; hinge.add(head);
+    hinge.rotation.x = -Math.PI / 2; // down
+    G.R.dynRoot.add(root);
+    return { root, hinge, plates: [body, head], up: 0, state: 'down', hits: 0, flash: 0, aim: new T.Vector3(x, 1.05, z) };
+  }
+  function targetsUpdate(tg, dt) {
+    for (const t of tg) {
+      const want = t.state === 'up' ? 1 : 0;
+      t.up += Math.sign(want - t.up) * Math.min(Math.abs(want - t.up), dt / 0.25);
+      t.hinge.rotation.x = -Math.PI / 2 * (1 - t.up);
+      if (t.flash > 0) { t.flash -= dt; if (t.flash <= 0) t.plates.forEach((p) => (p.material = plateM)); }
+    }
+  }
+
+  // ---------------------------------------------------------------- one segment
+  const ray = new T.Raycaster();
+  async function runSegment(seg, k, frameOut) {
+    const KG = G.Body.GEAR_KG;
+    const rig = G.Rig.create({ style: seg.style || 'suspect', seed: 1000 + k * 17, dressed: true });
+    rig.powered = true; rig.setGun(seg.wpn);
+    rig.setKit(G.Rig.armourKit(seg.vest === 'none' ? null : seg.vest, seg.helmet === 'nohelm' ? null : seg.helmet, seg.style === 'armored'));
+    G.R.dynRoot.add(rig.root);
+    const wdef = G.WEAPONS[seg.wpn], build = G.Gunsmith.fromCode(seg.wpn);
+    const load = { vest: KG[seg.vest] || 0, helmet: KG[seg.helmet] || 0, gun: build.weight };
+    if (seg.ctl === 'learned') { if (!net) throw new Error('no policy weights'); G.BodyPolicy.attach(rig, { recoil: wdef.recoil }, load); }
+    const route = seg.route.map(([x, z]) => new T.Vector3(m(x - 0.5) + 1, 0, m(z - 0.5) + 1));
+    const pos = route[0].clone(), last = route[route.length - 1];
+    const tgs = seg.targets.map(([x, z, delay]) => Object.assign(makeTarget(m(x - 0.5) + 1, m(z - 0.5) + 1, last), { delay }));
+    let wi = 1, yaw = Math.atan2(-(route[1].x - pos.x), -(route[1].z - pos.z)), str = seg.str, lean = 0;
+    let kick = 0, onWait = 0, cool = 0.4, burst = 0, cur = null, engT = 0, t = 0, f = 0;
+    const st = { shots: 0, hits: 0, errSum: 0, errN: 0, err: NaN };
+    const cam = { pos: null, look: new T.Vector3(), mode: 'chase', modeT: 0, since: 9 };
+    const fire = () => {
+      const k2 = rig.pol; if (!k2 || !k2.gun) return;
+      const deg = wdef.recoil * 3 * (str < 0.4 ? 1.6 : 1) * (1 + 0.6 * (1 - str));
+      // the round leaves the simulated muzzle along the simulated bore (a quarter-degree of the gun's own scatter)
+      const dir = k2.bore.clone(), from = k2.muzzle.clone();
+      dir.x += (Math.random() - 0.5) * 0.009; dir.y += (Math.random() - 0.5) * 0.009; dir.z += (Math.random() - 0.5) * 0.009; dir.normalize();
+      const wall = G.Level.raycast(map, from.x, from.y, from.z, dir.x, dir.y, dir.z, 60);
+      ray.set(from, dir); ray.far = wall.t;
+      const hit = ray.intersectObjects(tgs.filter((q) => q.state === 'up' && q.up > 0.9).flatMap((q) => q.plates), false)[0];
+      const to = hit ? hit.point : from.clone().addScaledVector(dir, wall.t);
+      G.R.tracer(from, to); G.R.muzzleFlashAt(from); flash(from);
+      if (hit) {
+        const q = tgs.find((x) => x.plates.includes(hit.object)); q.hits++; st.hits++; q.flash = 0.12; q.plates.forEach((p) => (p.material = hitM));
+        G.R.impact(to, null, 'armor'); G.R.particles(to, 6, 0xffd080, 3, 0.2, 9, 1);
+        if (q.hits >= 2) q.state = 'dead';
+      } else G.R.impact(to, wall.n ? [wall.n[0], wall.n[1], wall.n[2]] : null);
+      rig.recoil(deg); kick += deg; onWait = 0; st.shots++;
+      const gap = 60 / (wdef.rpm || 300), auto = (wdef.rpm || 0) >= 500 && !/PST|SG|SNP|DMR/.test(wdef.cls);
+      if (auto && (burst = burst > 0 ? burst - 1 : 4) > 0) cool = gap; else { cool = Math.max(gap, 0.35); burst = 0; }
+    };
+    const frames = Math.round(seg.len / DT);
+    for (; f < frames; f++) {
+      t += DT;
+      if (seg.bleed) str = Math.max(0.1, seg.str - seg.bleed * t);
+      for (const q of tgs) if (q.state === 'down' && t >= q.delay) q.state = 'up';
+      // what's to shoot: the nearest standing target in sight
+      const head = new T.Vector3(pos.x, 1.5, pos.z);
+      const live = tgs.filter((q) => q.state === 'up' && q.up > 0.5 && G.Level.los(map, head.x, head.y, head.z, q.aim.x, q.aim.y, q.aim.z));
+      if (!cur || cur.state !== 'up' || engT > 7) { cur = live.sort((a, b) => a.aim.distanceTo(pos) - b.aim.distanceTo(pos))[0] || null; engT = 0; }
+      // walking the route when there's nothing to shoot (slower when weak; not at all once down)
+      let moving = false;
+      if (!cur && wi < route.length && str >= 0.3) {
+        const goal = route[wi];
+        const d = goal.clone().sub(pos).setY(0), dl = d.length(), sp = 1.25 * (str < 0.6 ? 0.4 + 0.6 * U.clamp(str / 0.6, 0, 1) : 1);
+        if (dl < 0.08) wi++; else { pos.addScaledVector(d, Math.min(1, sp * DT / dl)); yaw += U.angDiff(yaw, Math.atan2(-d.x, -d.z)) * Math.min(1, DT * 6); moving = true; }
+      }
+      if (cur) { engT += DT; yaw += U.angDiff(yaw, Math.atan2(-(cur.aim.x - pos.x), -(cur.aim.z - pos.z))) * Math.min(1, DT * 5); }
+      lean += ((seg.lean && !moving && wi >= route.length ? seg.lean : 0) - lean) * Math.min(1, DT * 6);
+      const aimAt = cur ? cur.aim.clone() : null;
+      const pitch = aimAt ? Math.atan2(aimAt.y - 1.4 * rig.scale, Math.max(1, Math.hypot(aimAt.x - pos.x, aimAt.z - pos.z))) : 0;
+      rig.update(DT, { pos: pos.clone(), yaw, pitch, crouch: str < 0.4, alert: true, lean: str < 0.4 ? 0 : lean, str, aimAt });
+      // the host's firing (js/server.js onTarget, kickOf, kickBack)
+      const mm = U.clamp(str / 0.6, 0, 1);
+      kick *= Math.exp(-(str >= 0.4 ? 7 : 4) * (0.4 + 0.6 * mm) * DT);
+      cool -= DT;
+      st.err = NaN;
+      if (cur && rig.pol && rig.pol.gun && rig.pol.has) {
+        const e = G.BodyPolicy.aimError(rig.pol).angle / D2R;
+        st.err = e; if (rig.pol.gunAimW > 0.5) { st.errSum += e; st.errN++; }
+        const facing = Math.abs(U.angDiff(yaw, Math.atan2(-(cur.aim.x - pos.x), -(cur.aim.z - pos.z)))) < 0.16;
+        const on = facing && kick < 2.5 && e < 6 + (1 - mm) * 45 * 1.1;
+        onWait = on ? 0 : onWait + DT;
+        if (cool <= 0 && (on || onWait > 0.8) && rig.pol.gunAimW > 0.3) fire();
+      }
+      targetsUpdate(tgs, DT);
+      G.R.update(DT);
+      flashUpdate(DT);
+      // the camera: over the shoulder walking in; from the side once they're shooting
+      if (f % 2 === 0) {
+        moveCam(cam, rig, pos, yaw, cur, DT * 2);
+        boreLaser(rig, tgs);
+        G.Level.updateLights(map, G.R.camera.position);
+        G.R.render();
+        await frameOut(seg, k, { t, str, st, rig, load, wdef });
+      }
+    }
+    // tidy away
+    G.R.dynRoot.remove(rig.root); rig.dispose(); G.BodyPolicy.detach(rig);
+    for (const q of tgs) G.R.dynRoot.remove(q.root);
+    return st;
+  }
+
+  // the camera: behind and over the right shoulder while walking; a three-quarter view from the side while
+  // shooting (the arms, the gun and the targets all in frame); kept inside the walls
+  function moveCam(cam, rig, pos, yaw, cur, dt) {
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    cam.since = cur ? 0 : (cam.since || 0) + dt; // (stays on the shooter between targets, and while targets are still to come)
+    const want = cam.since < 2.5 ? 'side' : 'chase';
+    if (want !== cam.mode) { cam.modeT += dt; if (cam.modeT > 0.6) { cam.mode = want; cam.modeT = 0; } } else cam.modeT = 0;
+    // anchored on the simulated body (the chest), not where its feet were put: a body that falls is followed down
+    const P = rig.rd && rig.rd.P, c = P ? P[3] : new T.Vector3(pos.x, 1.3, pos.z), ch = Math.max(0.35, c.y);
+    // behind, over the shoulder; shooting, back and out to whichever side has more room (the shooter in the near
+    // third of the frame, arms and gun side on, the targets beyond)
+    if (cam.mode === 'side' && cam.side == null) {
+      const room = (sd) => G.Level.raycast(map, c.x, 1.3, c.z, rx * sd - fx * 0.8, 0, rz * sd - fz * 0.8, 6).t;
+      cam.side = room(1) >= room(-1) ? 1 : -1;
+    }
+    if (cam.mode === 'chase') cam.side = null;
+    const off = cam.mode === 'chase' ? [-2.6, 0.8, 0.45] : [-1.7, 1.55 * cam.side, 0.25 + (ch < 0.9 ? 0.25 : 0)]; // [forward, right, up from the chest]
+    const eye = new T.Vector3(c.x, ch, c.z);
+    const d = new T.Vector3(fx * off[0] + rx * off[1], off[2], fz * off[0] + rz * off[1]);
+    const dl = d.length(); d.normalize();
+    const h = G.Level.raycast(map, eye.x, eye.y, eye.z, d.x, d.y, d.z, dl);
+    const goal = eye.clone().addScaledVector(d, Math.max(0.5, Math.min(dl, h.t - 0.25)));
+    const look = cur ? eye.clone().lerp(cur.aim, 0.28) : cam.mode === 'side' ? new T.Vector3(c.x + fx * 1.8, ch * 0.9, c.z + fz * 1.8) : new T.Vector3(c.x + fx * 2.5, 1.1, c.z + fz * 2.5);
+    if (!cam.pos) { cam.pos = goal.clone(); cam.look.copy(look); }
+    cam.pos.lerp(goal, Math.min(1, dt * 3)); cam.look.lerp(look, Math.min(1, dt * 4));
+    G.R.camera.position.copy(cam.pos); G.R.camera.lookAt(cam.look);
+  }
+  // a laser along the simulated bore, from the muzzle to whatever it lands on (the game's weapon laser): where the
+  // gun actually points, frame by frame
+  function boreLaser(rig, tgs) {
+    G.R.tacBegin();
+    const k = rig.pol;
+    if (k && k.gun && rig.gun && !rig.slung) {
+      const from = k.muzzle, dir = k.bore, wall = G.Level.raycast(map, from.x, from.y, from.z, dir.x, dir.y, dir.z, 60);
+      ray.set(from, dir); ray.far = wall.t;
+      const hit = ray.intersectObjects(tgs.filter((q) => q.up > 0.5).flatMap((q) => q.plates), false)[0];
+      G.R.tacLaser(from, hit ? hit.point : from.clone().addScaledVector(dir, wall.t - 0.01), false);
+    }
+    G.R.tacEnd();
+  }
+  // a muzzle flash you can see (the game lights the room with G.R.muzzleFlashAt; this is the flame)
+  let fl = null;
+  function flash(p) {
+    if (!fl) { fl = new T.Mesh(new T.SphereGeometry(0.07, 8, 6), new T.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.9, blending: T.AdditiveBlending, depthWrite: false })); G.R.scene.add(fl); }
+    fl.position.copy(p); fl.visible = true; fl.userData.t = 0.04; fl.scale.setScalar(0.8 + Math.random() * 0.6);
+  }
+  function flashUpdate(dt) { if (fl && fl.visible && (fl.userData.t -= dt) <= 0) fl.visible = false; }
+
+  // ---------------------------------------------------------------- the picture: the frame plus captions
+  const out = document.getElementById('out'), ctx = out.getContext('2d');
+  function compose(seg, k, s) {
+    ctx.drawImage(G.R.renderer.domElement, 0, 0, W, H);
+    const fade = Math.min(1, s.t / 0.5), tl = s.t < 2.6 ? 1 : Math.max(0, 1 - (s.t - 2.6) / 0.6);
+    // a title card for the first seconds
+    if (tl > 0) {
+      ctx.fillStyle = `rgba(8,9,11,${0.72 * tl})`; ctx.fillRect(0, H - 150, W, 110);
+      ctx.fillStyle = `rgba(255,190,90,${tl})`; ctx.font = '600 15px system-ui, sans-serif'; ctx.fillText(`SEGMENT ${k + 1} / ${SEG.length}`, 48, H - 116);
+      ctx.fillStyle = `rgba(240,240,236,${tl})`; ctx.font = '700 34px system-ui, sans-serif'; ctx.fillText(seg.title, 48, H - 80);
+      ctx.fillStyle = `rgba(200,200,196,${tl})`; ctx.font = '18px system-ui, sans-serif'; ctx.fillText(seg.sub, 48, H - 52);
+    }
+    // the readout
+    const x = W - 330, y = 22;
+    ctx.fillStyle = 'rgba(8,9,11,0.66)'; ctx.fillRect(x, y, 308, 168);
+    ctx.font = '600 13px system-ui, sans-serif'; ctx.fillStyle = seg.ctl === 'learned' ? '#7fd38a' : '#e6a85a';
+    ctx.fillText(seg.ctl === 'learned' ? 'LEARNED BODY CONTROLLER' : 'TODAY\'S CONTROLLER (FORMULA AIM)', x + 14, y + 24);
+    ctx.font = '14px system-ui, sans-serif'; ctx.fillStyle = '#ddd';
+    const kg = s.load.gun + (seg.ctl === 'learned' ? s.load.vest + s.load.helmet : 0);
+    const tier = s.str >= 0.7 ? 'strong' : s.str >= 0.4 ? 'weak' : s.str >= 0.3 ? 'one-handed' : 'collapsed';
+    ctx.fillText(`strength ${(s.str * 100).toFixed(0)}%  (${tier})`, x + 14, y + 50);
+    ctx.fillStyle = '#333'; ctx.fillRect(x + 14, y + 58, 280, 6); ctx.fillStyle = s.str >= 0.4 ? '#7fd38a' : s.str >= 0.3 ? '#e6c25a' : '#e0604a'; ctx.fillRect(x + 14, y + 58, 280 * s.str, 6);
+    ctx.fillStyle = '#ddd';
+    ctx.fillText(`${s.wdef.name} · ${s.load.gun.toFixed(1)} kg · recoil ${s.wdef.recoil}`, x + 14, y + 86);
+    ctx.fillText(`armour ${(s.load.vest + s.load.helmet).toFixed(1)} kg${seg.ctl === 'learned' ? '' : ' (not felt today)'}`, x + 14, y + 106);
+    const e = s.st.err, avg = s.st.errN ? s.st.errSum / s.st.errN : NaN;
+    ctx.fillText(`aim error ${isNaN(e) ? '-' : e.toFixed(1) + '°'}   mean ${isNaN(avg) ? '-' : avg.toFixed(1) + '°'}`, x + 14, y + 130);
+    ctx.fillText(`hits ${s.st.hits} / ${s.st.shots} shots${s.st.shots ? `  (${Math.round(100 * s.st.hits / s.st.shots)}%)` : ''}`, x + 14, y + 152);
+    void kg;
+    if (fade < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - fade})`; ctx.fillRect(0, 0, W, H); }
+  }
+
+  // ---------------------------------------------------------------- run the reel
+  const sendFrame = async () => {
+    const blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', 0.92));
+    await fetch('/rec/frame', { method: 'POST', body: blob });
+  };
+  async function main() {
+    buildLevel();
+    try {
+      const url = Q.get('w') || '/gym/runs/base/bodypolicy.json';
+      const j = await (await fetch(url)).json();
+      G.BodyPolicy.setNet(j); net = j;
+      log(`policy: ${url} ${JSON.stringify(j.meta)}`);
+    } catch (e) { log('no policy weights: ' + e.message); }
+    const name = Q.get('name') || 'killhouse';
+    if (RECORD) await fetch(`/rec/start?name=${encodeURIComponent(name)}&fps=${FPS}`, { method: 'POST' });
+    const t0 = performance.now(), results = [];
+    let frames = 0;
+    for (let k = 0; k < SEG.length; k++) {
+      if (ONLY && !ONLY.includes(k + 1)) continue;
+      const seg = SEG[k];
+      const st = await runSegment(seg, k, async (sg, kk, s) => {
+        compose(sg, kk, s); frames++;
+        if (RECORD) await sendFrame();
+        else await new Promise((r) => setTimeout(r, 0)); // (not requestAnimationFrame: a hidden pane throttles it)
+        if (frames % 30 === 0) status(`segment ${kk + 1}/${SEG.length}  ${s.t.toFixed(1)} s  (${frames} frames, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+      });
+      results.push({ seg: k + 1, title: seg.title, shots: st.shots, hits: st.hits, err: st.errN ? +(st.errSum / st.errN).toFixed(2) : null });
+      log(`segment ${k + 1} ${seg.title}: ${st.hits}/${st.shots} hits, mean aim error ${st.errN ? (st.errSum / st.errN).toFixed(1) : '-'} deg`);
+    }
+    if (RECORD) { const r = await (await fetch('/rec/end', { method: 'POST' })).text(); log('recorded ' + r); }
+    window.killhouseDone = results;
+    log('results ' + JSON.stringify(results));
+    status('done');
+  }
+  window.addEventListener('load', () => main().catch((e) => { log('error ' + e.stack); status('error: ' + e.message); }));
+})();

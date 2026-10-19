@@ -184,6 +184,32 @@ multiply-adds per suspect 30 times a second, and only for bodies within 40 m.
 `bodygym/check_export.py` runs the same observations through the exported JSON in the game's JS (Node) and through
 torch, and checks they agree.
 
+## The killhouse (a video of a policy in the game)
+
+`gym/demo/` takes a suspect through a plywood shoot house with pop-up steel targets, in the game's own engine: the
+level builder (`js/level.js`, on a custom plan), the renderer (`js/render.js`), the rig, body and controller, and
+the gun models. The suspect walks the route, targets flip up, and they shoot with the host's firing rule from the
+simulated muzzle along the simulated bore (shown as a red laser), so the hits are what the body's aim earned.
+Eight segments:
+
+1. full strength with an AK and plates
+2. a PKM with assault armour
+3–4. weakened at 55%, today's controller and then the learned one
+5–6. one-handed at 35% with a pistol, today's and learned
+7. bleeding out into a collapse
+8. leaning out of a doorway
+
+```bash
+node gym/demo/record.js --render                       # gym/runs/video/killhouse.mp4 (headless Edge or Chrome)
+node gym/demo/record.js --render --query "seg=1,4&name=short&w=/gym/runs/base/u800.json"
+node gym/demo/record.js                                # or watch it live: http://localhost:8090/gym/demo/killhouse.html
+```
+
+It steps the game at a fixed 1/60 s and sends every other frame to the recorder, which pipes them into ffmpeg (it
+needs to be on the PATH), so the video is frame-exact at 30 fps however long each frame takes to draw. Rendering
+headless avoids the background-tab throttling that slows a hidden browser window to about one frame a second.
+`?w=` picks the weights (default `/gym/runs/base/bodypolicy.json`).
+
 ## Tests
 
 - `node gym/test/parity.js`: the game's physics against the original, to the bit.

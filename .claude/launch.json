@@ -1,6 +1,21 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "game", "runtimeExecutable": "node", "runtimeArgs": ["serve.js"], "port": 8080 }
+    {
+      "name": "game",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "serve.js"
+      ],
+      "port": 8080
+    },
+    {
+      "name": "killhouse",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "gym/demo/record.js"
+      ],
+      "port": 8090
+    }
   ]
 }
