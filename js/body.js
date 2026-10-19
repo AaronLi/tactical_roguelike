@@ -45,11 +45,16 @@ G.Body = (() => {
   // ---------------------------------------------------------------- what they carry
   // The unloaded body is what the muscles were tuned on (an 80 kg person, its weight spread over the joints as
   // below). Gear and the gun add to the joints that carry them: a vest on the chest and shoulders, a helmet on
-  // the head, the gun in the hands. A joint carrying more takes less of each correction (it's heavier to move,
-  // and the muscles move it less), so a loaded body sags and a heavy gun drags the hands down.
+  // the head, the gun in the hands. A joint carrying more takes less of each correction (it's heavier to move:
+  // im), and the muscles that hold it are slowed by the load on the whole chain they hold up (dm: the arm for
+  // the gun, the trunk for the vest and the helmet, the legs for all of it), so a loaded body sags and a heavy
+  // gun drags the arms down.
   const MASS = [11, 8, 8, 16, 3.5, 3.5, 2.5, 5, 1.8, 1.8, 0.6, 0.6, 4.5, 4.5, 1.5, 1.5]; // kg per joint (about 75 kg; the rest is in the bones)
   const GEAR_KG = { none: 0, soft: 2.5, steel: 11, ceramic: 8, assault: 16, nohelm: 0, ach: 1.4, riflehelm: 1.8, visor: 2.6 };
-  // load: { vest (kg), helmet (kg), gun (kg), twoHand (0..1: how much of the gun the off hand takes) } -> im
+  const CHAINS = [[0, 1, 2, 12, 13, 14, 15], [3, 6, 7], [4, 8, 10], [5, 9, 11]]; // legs, trunk, left arm, right arm
+  const sum = (ix) => ix.reduce((a, i) => a + MASS[i], 0);
+  const BASE = [sum(MASS.map((m, i) => i)), sum([3, 4, 5, 6, 7, 8, 9, 10, 11]), sum(CHAINS[2]), sum(CHAINS[3])]; // what each chain holds up
+  // load: { vest (kg), helmet (kg), gun (kg), twoHand (0..1: how much of the gun the off hand takes) } -> { im, dm }
   function loadOf(load) {
     if (!load) return null;
     const add = new Array(N).fill(0), v = load.vest || 0, h = load.helmet || 0, g = load.gun || 0, two = U.clamp(load.twoHand == null ? 1 : load.twoHand, 0, 1);
@@ -57,9 +62,12 @@ G.Body = (() => {
     add[7] += h;
     add[11] += g * (1 - 0.45 * two); add[10] += g * 0.45 * two;
     let any = false;
-    const im = new Float64Array(N);
+    const im = new Float64Array(N), dm = new Float64Array(N);
     for (let i = 0; i < N; i++) { im[i] = MASS[i] / (MASS[i] + add[i]); if (add[i] > 0) any = true; }
-    return any ? im : null;
+    if (!any) return null;
+    const tot = add.reduce((a, b) => a + b, 0), held = [tot, tot - add[0] - add[1] - add[2], add[4] + add[8] + add[10], add[5] + add[9] + add[11]];
+    CHAINS.forEach((ix, c) => { for (const i of ix) dm[i] = BASE[c] / (BASE[c] + held[c]); });
+    return { im, dm };
   }
 
   // ---------------------------------------------------------------- the world the body collides with
@@ -178,7 +186,7 @@ G.Body = (() => {
       return;
     }
     if (rd.asleep) return;
-    const h = Math.min(dt, 1 / 30), h2 = h * h, im = rd.im || null;
+    const h = Math.min(dt, 1 / 30), h2 = h * h, im = rd.im ? rd.im.im : null, dm = rd.im ? rd.im.dm : null;
     // A clean fall: while the spine is still upright, the chest, shoulders and head are pulled over the way
     // the body's going, so it ends up lying down rather than balanced on its knees or sitting up.
     const upright = _a.subVectors(P[6], P[0]).normalize().y;
@@ -200,7 +208,7 @@ G.Body = (() => {
     const D = rd.drive;
     if (D) {
       for (let i = 0; i < P.length; i++) {
-        const p = P[i], q = prev[i], t = D.T[i], tv = D.Tv[i], ki = (D.kpI ? D.kpI[i] : 1) * (im ? im[i] : 1), kp = Math.min(0.5, D.kp * ki), kv = Math.min(0.9, D.kv * ki);
+        const p = P[i], q = prev[i], t = D.T[i], tv = D.Tv[i], ki = (D.kpI ? D.kpI[i] : 1) * (dm ? dm[i] : 1), kp = Math.min(0.5, D.kp * ki), kv = Math.min(0.9, D.kv * ki);
         let vx = p.x - q.x, vy = p.y - q.y, vz = p.z - q.z;
         vx += (tv.x - vx) * kv; vy += (tv.y - vy) * kv; vz += (tv.z - vz) * kv;
         p.x += (t.x - p.x) * kp; p.y += (t.y - p.y) * kp; p.z += (t.z - p.z) * kp;
