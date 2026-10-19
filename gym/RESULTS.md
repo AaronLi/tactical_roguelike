@@ -53,3 +53,61 @@ Columns:
 lifted 0.5 m into the air hovers there. The legs aren't needed to stand. Part of what the policy learned is
 puppeteering, not balance. That's why the next body is MuJoCo (rigid bodies, joint motors, nothing holding them up but
 their feet): see `js/mjbody.js` and `gym/mujoco/`.
+
+# Results: the MuJoCo body
+
+**Training on the GPU** (`runs/mj`, `bodygym/ppo_mj.py`). 893M controller steps (about 8,300 simulated hours) in
+two parts on an RTX 5080: 20,480 bodies for the first 28 minutes, then 51,200 for 92, resumed from the checkpoint. The
+network is 209 → 512 → 256 → 37. The curriculum went from full helper to none in about 1,000 updates. On the GPU gym,
+at no help:
+
+| tier | aim error | on target | falls |
+|---|---|---|---|
+| strong | 1.8° | 90% | 11% |
+| weak | 3.2° | 87% | 17% |
+| one-handed | 7.1° | 79% | 14% |
+| collapsed | 34.5° | 35% | (down is expected) |
+
+**On the real build** (the game's rig and the WebAssembly build, `python -m bodygym.evaluate runs/mj --body mj`, 64
+episodes per tier, no helper). The GPU-trained controller before fine-tuning, against the hand-tuned motors:
+
+| tier | controller | aim err | on target | recovery | falls | landing | shots | return |
+|---|---|---|---|---|---|---|---|---|
+| strong | hand | 15.2° | 12% | 0.59 s | 56% | 0.2 m/s | 4.9 | 91 |
+| strong | policy | 3.8° | 72% | 0.19 s | 25% | 0.1 m/s | 14.5 | 247 |
+| weak | hand | 18.7° | 10% | 0.61 s | 58% | 0.2 m/s | 5.2 | 82 |
+| weak | policy | 4.6° | 71% | 0.18 s | 33% | 0.1 m/s | 12.9 | 214 |
+| onehand | hand | 31.3° | 7% | 0.69 s | 69% | 0.5 m/s | 2.6 | 32 |
+| onehand | policy | 16.7° | 46% | 0.26 s | 58% | 0.3 m/s | 4.4 | 74 |
+| collapsed | hand | 72.6° | 4% | 0.94 s | 6% | 1.2 m/s | 5.9 | 5 |
+| collapsed | policy | 52.9° | 9% | 0.81 s | 6% | 0.9 m/s | 6.2 | 18 |
+
+**Fine-tuned on the real build** (`runs/mjft`, `bodygym.ppo --body mj --init runs/mj/latest.pt`). 19.6M steps (about
+180 hours) in 30 minutes, lr 1e-4:
+
+| tier | controller | aim err | on target | recovery | falls | landing | shots | return |
+|---|---|---|---|---|---|---|---|---|
+| strong | fine-tuned | 2.9° | 92% | 0.05 s | 17% | 0.1 m/s | 16.1 | 305 |
+| weak | fine-tuned | 2.9° | 90% | 0.05 s | 20% | 0.1 m/s | 14.5 | 286 |
+| onehand | fine-tuned | 13.0° | 65% | 0.08 s | 59% | 0.4 m/s | 4.6 | 100 |
+| collapsed | fine-tuned | 46.4° | 25% | 0.65 s | 6% | 0.9 m/s | 6.4 | 47 |
+
+Weights: `assets/mjpolicy.json` (open the game with `?bodypolicy=mj`).
+
+## What it shows
+
+- **No strings.** Strong and weak suspects stand on their own feet, aim to 2.9°, are on target about 90% of the time
+  and are back on target 0.05 s after a shot. That's better than the particle body (1.8° strong but 4.1° weak, while
+  hanging from its muscles) and far better than the hand-tuned motors (15–19°, falling in more than half the episodes).
+- **Fine-tuning closed most of the GPU-to-real gap:** aim from 3.8°/4.6° to 2.9°/2.9°, and falls from 25%/33% to
+  17%/20% (strong, weak).
+- **Still to fix:**
+  - **Falls.** 17–20% strong and weak, 59% one-handed.
+  - **The killhouse** (`?reel=mjl`) makes it plain. Standing, peeking and under fire are excellent (2.0–2.4°). Walking
+    in, sharp turns toward pop-ups, crouching up from cover, and heavy loads (a PKM with assault armour) often end in an
+    early fall, after which the suspect fires from the floor.
+  - **Collapsed:** 46° (on target 25%), better than the particle body's 60° but not good.
+- **Likely next steps:**
+  - training scenarios like the killhouse's: sharp turns, standing up from a crouch, starting to walk, the heaviest loads
+  - longer training, which the faster environment allows (one batch for all weapon classes, fused kernels)
+  - a stronger penalty for falls as the helper goes

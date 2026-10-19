@@ -47,7 +47,14 @@ http.createServer(async (req, res) => {
       if (RENDER) setTimeout(() => { if (browser) browser.kill(); process.exit(code ? 1 : 0); }, 300);
       return;
     }
-    if (req.method === 'POST' && u.pathname === '/rec/log') { console.log('[page]', (await body(req)).toString().slice(0, 2000)); return res.end('ok'); }
+    if (req.method === 'POST' && u.pathname === '/rec/log') {
+      const msg = (await body(req)).toString().slice(0, 2000);
+      console.log('[page]', msg);
+      res.end('ok');
+      // rendering headless, a page that's failed won't finish: say so and stop, rather than wait forever
+      if (RENDER && /^error /.test(msg)) { console.error('[rec] the page failed; stopping'); if (rec) rec.ff.stdin.end(); if (browser) browser.kill(); process.exit(1); }
+      return;
+    }
     // the repository's files
     let p = decodeURIComponent(u.pathname);
     if (p === '/') p = '/gym/demo/killhouse.html';
