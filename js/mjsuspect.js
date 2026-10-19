@@ -221,6 +221,13 @@
       const cap = 0.6 * M * g * follow, l = Math.hypot(fx, fz);
       if (l > cap) { fx *= cap / l; fz *= cap / l; }
       xf[b] += fx; xf[b + 2] += fz; used += l / (M * g);
+      // and turning on the spot (stepping round, too): a twist about the vertical toward the facing the host gave them
+      quatAt(data.xquat, id.pelvis, _q2);
+      const f1 = _v.set(0, 0, -1).applyQuaternion(_q2), f2 = _w.set(0, 0, -1).applyQuaternion(q);
+      let dy = Math.atan2(-f2.x, -f2.z) - Math.atan2(-f1.x, -f1.z);
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      const wy = _p.set(v[3], v[4], v[5]).applyQuaternion(_q2).y;
+      xf[b + 4] += Math.max(-180, Math.min(180, dy * 700 - wy * 90)) * follow;
     }
     if (assist > 0) { // up to the animated height, and upright, within a share of their weight
       let fy = (at.y - py) * 2500 - v[1] * 300;

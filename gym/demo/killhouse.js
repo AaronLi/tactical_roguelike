@@ -8,6 +8,8 @@
 //   ?record          record the whole reel to gym/runs/video/killhouse.mp4
 //   ?seg=3           just segment 3 (live, or recorded with ?record)
 //   ?w=/path.json    the policy weights (default: /gym/runs/base/bodypolicy.json)
+//   ?reel=mj         the MuJoCo body (js/mjsuspect.js): rigid bodies and joint motors, nothing holding it up but its
+//                    feet; ?mjw=/path.json its learned controller's weights (none yet: the hand-tuned motors)
 (() => {
   const T = THREE, U = G.U, D2R = Math.PI / 180, Q = new URLSearchParams(location.search);
   const RECORD = Q.has('record'), ONLY = Q.has('seg') ? Q.get('seg').split(',').map(Number) : null;
@@ -55,6 +57,24 @@
     { title: 'Bleeding out: collapse', sub: 'Pump shotgun · steel plates · strength draining 50% → 10%', ctl: 'learned', str: 0.5, bleed: 0.042, wpn: 'pump', vest: 'steel', helmet: 'ach',
       route: [[6.5, 10], [5, 10], [3.5, 10]], targets: [[1.5, 8.5, 2.0], [1.5, 11.8, 5.0], [4, 12.1, 8.0]], len: 14 },
   ];
+
+  // The MuJoCo body's reel (?reel=mj). body 'mj': the rig is simulated in MuJoCo; assist: the training-wheel helper
+  // that holds the hips up and upright (0: nothing but the motors and the feet); limbs: damage.
+  const SEG_MJ = [
+    { title: 'MuJoCo body: standing, no help', sub: 'AK-47 · steel plates · hand-tuned motors only: nothing holds it up but its feet', body: 'mj', ctl: 'mj-hand', assist: 0, str: 1, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[8, 3], [8, 3.01]], targets: [[10.5, 1.5, 1.5], [10.5, 4.5, 3.6], [11, 3, 5.6]], len: 10 },
+    { title: 'MuJoCo body: shoved, no help', sub: 'AK-47 · steel plates · hit by rounds and shoved, hand-tuned motors only', body: 'mj', ctl: 'mj-hand', assist: 0, str: 1, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[8, 3], [8, 3.01]], targets: [[10.5, 1.5, 1.5], [10.5, 4.5, 3.6], [11, 3, 5.6]], hits: 1.0, shoves: [4.0, 7.0], shoveK: 14, len: 10 },
+    { title: 'MuJoCo body: walking in, with the helper', sub: 'AK-47 · steel plates · the hand-tuned motors can\'t balance a walk alone yet: a helper holds the hips', body: 'mj', ctl: 'mj-hand', assist: 1, str: 1, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[2.5, 3], [5, 3], [8, 3]], targets: [[10.5, 1.5, 2.2], [10.5, 4.5, 3.6], [7, 1.2, 5.2]], len: 13 },
+    { title: 'MuJoCo body: heavy gun', sub: 'PKM (8.5 kg) · assault armour · with the helper', body: 'mj', ctl: 'mj-hand', assist: 1, str: 0.9, wpn: 'pkm', vest: 'assault', helmet: 'visor', style: 'armored',
+      route: [[13.5, 5], [13.5, 6], [15, 6], [16.6, 6]], targets: [[21.5, 2, 2.6], [21.5, 9.5, 4.4], [20, 12, 6.4], [22, 6, 8.2]], len: 14 },
+    { title: 'MuJoCo body: a broken leg', sub: 'Glock 19 · the left shin is broken: the knee gives under the weight (no help)', body: 'mj', ctl: 'mj-hand', assist: 0, str: 0.8, wpn: 'g19', vest: 'none', helmet: 'nohelm', limbs: { shinL: 0.15 },
+      route: [[10.5, 10], [10.5, 10.01]], targets: [[6.5, 8.5, 2.0], [6.5, 11.5, 4.0]], len: 9 },
+    { title: 'MuJoCo body: weak and crouched, no help', sub: 'Glock 19 · strength 35%: told to crouch, can it hold it?', body: 'mj', ctl: 'mj-hand', assist: 0, str: 0.35, wpn: 'g19', vest: 'soft', helmet: 'nohelm',
+      route: [[10.5, 10], [10.5, 10.01]], targets: [[6.5, 8.5, 2.0], [6.5, 11.5, 4.0]], len: 9 },
+  ];
+  const REEL = Q.get('reel') === 'mj' ? SEG_MJ : SEG;
 
   // ---------------------------------------------------------------- the engine, set up as the game does
   let map, net = null;
@@ -128,6 +148,7 @@
     const wdef = G.WEAPONS[seg.wpn], build = G.Gunsmith.fromCode(seg.wpn);
     const load = { vest: KG[seg.vest] || 0, helmet: KG[seg.helmet] || 0, gun: build.weight };
     if (seg.ctl === 'learned') { if (!net) throw new Error('no policy weights'); G.BodyPolicy.attach(rig, { recoil: wdef.recoil }, load); }
+    if (seg.body === 'mj') { rig.mj = true; rig.assist = seg.assist || 0; rig.follow = 1; rig.limbs = seg.limbs || null; rig.load = load; if (seg.ctl === 'mj-learned' && G.MjPolicy) G.MjPolicy.attach(rig); }
     const route = seg.route.map(([x, z]) => new T.Vector3(m(x - 0.5) + 1, 0, m(z - 0.5) + 1));
     const pos = route[0].clone(), last = route[route.length - 1];
     const tgs = seg.targets.map(([x, z, delay]) => Object.assign(makeTarget(m(x - 0.5) + 1, m(z - 0.5) + 1, last), { delay }));
@@ -162,7 +183,7 @@
       for (const q of tgs) if (q.state === 'down' && t >= q.delay) q.state = 'up';
       // what's to shoot: the nearest standing target in sight
       // (sight from the simulated head: crouched behind cover, or leaned back in, they can't see past it)
-      const head = rig.rd ? rig.rd.P[7].clone() : new T.Vector3(pos.x, 1.5, pos.z);
+      const head = rig.mjSim || rig.rd ? rig.head.localToWorld(new T.Vector3(0, 0.12, 0)) : new T.Vector3(pos.x, 1.5, pos.z);
       const anyUp = tgs.some((q) => q.state === 'up');
       const live = tgs.filter((q) => q.state === 'up' && q.up > 0.5 && G.Level.los(map, head.x, head.y, head.z, q.aim.x, q.aim.y, q.aim.z));
       if (!cur || cur.state !== 'up' || engT > 7) { cur = live.sort((a, b) => a.aim.distanceTo(pos) - b.aim.distanceTo(pos))[0] || null; engT = 0; }
@@ -190,11 +211,12 @@
         const a = yaw + (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.6), from = new T.Vector3(pos.x - Math.sin(a) * 8, 1.3, pos.z - Math.cos(a) * 8);
         const dir = new T.Vector3(pos.x, 1.3, pos.z).sub(from).normalize();
         rig.hit(dir);
-        if (rig.rd) G.R.impact(rig.rd.P[3].clone(), null, 'blood');
+        G.R.impact(rig.chest.localToWorld(new T.Vector3(0, 0.14, 0)), null, 'blood');
         st.event = { text: 'HIT', t: 0.6 };
       }
-      if (seg.shoves) for (const ts of seg.shoves) if (t - DT < ts && t >= ts && rig.rd) {
+      if (seg.shoves) for (const ts of seg.shoves) if (t - DT < ts && t >= ts && (rig.rd || rig.mjSim)) {
         const sd = ts === seg.shoves[0] ? 1 : -1, d = new T.Vector3(Math.cos(yaw) * sd, 0, -Math.sin(yaw) * sd);
+        if (rig.mjSim) { G.MjSuspect.hit(rig, rig.mjSim, d, seg.shoveK || 10); st.event = { text: 'SHOVED', t: 0.8 }; continue; }
         for (const [i, w] of [[0, 0.6], [1, 0.5], [2, 0.5], [3, 1], [4, 1], [5, 1], [6, 1.1], [7, 1.2], [8, 0.8], [9, 0.8], [10, 0.7], [11, 0.7]]) rig.rd.prev[i].addScaledVector(d, -0.032 * w);
         st.event = { text: 'SHOVED', t: 0.8 };
       }
@@ -243,7 +265,7 @@
     const want = cam.since < 2.5 ? 'side' : 'chase';
     if (want !== cam.mode) { cam.modeT += dt; if (cam.modeT > 0.6) { cam.mode = want; cam.modeT = 0; } } else cam.modeT = 0;
     // anchored on the simulated body (the chest), not where its feet were put: a body that falls is followed down
-    const P = rig.rd && rig.rd.P, c = P ? P[3] : new T.Vector3(pos.x, 1.3, pos.z), ch = Math.max(0.35, c.y);
+    const c = rig.mjSim || rig.rd ? rig.chest.getWorldPosition(new T.Vector3()) : new T.Vector3(pos.x, 1.3, pos.z), ch = Math.max(0.35, c.y);
     // behind, over the shoulder; shooting, back and out to whichever side has more room (the shooter in the near
     // third of the frame, arms and gun side on, the targets beyond)
     if (cam.mode === 'side' && cam.side == null) {
@@ -257,6 +279,7 @@
     const dl = d.length(); d.normalize();
     const h = G.Level.raycast(map, eye.x, eye.y, eye.z, d.x, d.y, d.z, dl);
     const goal = eye.clone().addScaledVector(d, Math.max(0.5, Math.min(dl, h.t - 0.25)));
+    goal.y = Math.max(0.45, goal.y); // (never under the floor, following a body down)
     const look = cur ? eye.clone().lerp(cur.aim, 0.28) : cam.mode === 'side' ? new T.Vector3(c.x + fx * 1.8, ch * 0.9, c.z + fz * 1.8) : new T.Vector3(c.x + fx * 2.5, 1.1, c.z + fz * 2.5);
     if (!cam.pos) { cam.pos = goal.clone(); cam.look.copy(look); }
     cam.pos.lerp(goal, Math.min(1, dt * 3)); cam.look.lerp(look, Math.min(1, dt * 4));
@@ -291,15 +314,15 @@
     // a title card for the first seconds
     if (tl > 0) {
       ctx.fillStyle = `rgba(8,9,11,${0.72 * tl})`; ctx.fillRect(0, H - 150, W, 110);
-      ctx.fillStyle = `rgba(255,190,90,${tl})`; ctx.font = '600 15px system-ui, sans-serif'; ctx.fillText(`SEGMENT ${k + 1} / ${SEG.length}`, 48, H - 116);
+      ctx.fillStyle = `rgba(255,190,90,${tl})`; ctx.font = '600 15px system-ui, sans-serif'; ctx.fillText(`SEGMENT ${k + 1} / ${REEL.length}`, 48, H - 116);
       ctx.fillStyle = `rgba(240,240,236,${tl})`; ctx.font = '700 34px system-ui, sans-serif'; ctx.fillText(seg.title, 48, H - 80);
       ctx.fillStyle = `rgba(200,200,196,${tl})`; ctx.font = '18px system-ui, sans-serif'; ctx.fillText(seg.sub, 48, H - 52);
     }
     // the readout
     const x = W - 330, y = 22;
     ctx.fillStyle = 'rgba(8,9,11,0.66)'; ctx.fillRect(x, y, 308, 168);
-    ctx.font = '600 13px system-ui, sans-serif'; ctx.fillStyle = seg.ctl === 'learned' ? '#7fd38a' : '#e6a85a';
-    ctx.fillText(seg.ctl === 'learned' ? 'LEARNED BODY CONTROLLER' : 'TODAY\'S CONTROLLER (FORMULA AIM)', x + 14, y + 24);
+    ctx.font = '600 13px system-ui, sans-serif'; ctx.fillStyle = /learned/.test(seg.ctl) ? '#7fd38a' : seg.body === 'mj' ? '#8fb8e8' : '#e6a85a';
+    ctx.fillText(seg.ctl === 'learned' ? 'LEARNED BODY CONTROLLER' : seg.ctl === 'mj-learned' ? 'MUJOCO BODY · LEARNED' : seg.body === 'mj' ? `MUJOCO BODY · HAND-TUNED${seg.assist ? ' + HELPER' : ''}` : 'TODAY\'S CONTROLLER (FORMULA AIM)', x + 14, y + 24);
     ctx.font = '14px system-ui, sans-serif'; ctx.fillStyle = '#ddd';
     const kg = s.load.gun + (seg.ctl === 'learned' ? s.load.vest + s.load.helmet : 0);
     const tier = s.str >= 0.7 ? 'strong' : s.str >= 0.4 ? 'weak' : s.str >= 0.3 ? 'one-handed' : 'collapsed';
@@ -307,7 +330,7 @@
     ctx.fillStyle = '#333'; ctx.fillRect(x + 14, y + 58, 280, 6); ctx.fillStyle = s.str >= 0.4 ? '#7fd38a' : s.str >= 0.3 ? '#e6c25a' : '#e0604a'; ctx.fillRect(x + 14, y + 58, 280 * s.str, 6);
     ctx.fillStyle = '#ddd';
     ctx.fillText(`${s.wdef.name} · ${s.load.gun.toFixed(1)} kg · recoil ${s.wdef.recoil}`, x + 14, y + 86);
-    ctx.fillText(`armour ${(s.load.vest + s.load.helmet).toFixed(1)} kg${seg.ctl === 'learned' ? '' : ' (not felt today)'}`, x + 14, y + 106);
+    ctx.fillText(`armour ${(s.load.vest + s.load.helmet).toFixed(1)} kg${seg.ctl === 'learned' || seg.body === 'mj' ? '' : ' (not felt today)'}`, x + 14, y + 106);
     const e = s.st.err, avg = s.st.errN ? s.st.errSum / s.st.errN : NaN;
     ctx.fillText(`aim error ${isNaN(e) ? '-' : e.toFixed(1) + '°'}   mean ${isNaN(avg) ? '-' : avg.toFixed(1) + '°'}`, x + 14, y + 130);
     ctx.fillText(`hits ${s.st.hits} / ${s.st.shots} shots${s.st.shots ? `  (${Math.round(100 * s.st.hits / s.st.shots)}%)` : ''}`, x + 14, y + 152);
@@ -337,14 +360,15 @@
     if (RECORD) await fetch(`/rec/start?name=${encodeURIComponent(name)}&fps=${FPS}`, { method: 'POST' });
     const t0 = performance.now(), results = [];
     let frames = 0;
-    for (let k = 0; k < SEG.length; k++) {
+    if (REEL === SEG_MJ) { const { default: loader } = await import('/gym/node_modules/@mujoco/mujoco/mujoco.js'); await G.MjSuspect.load(loader); log('mujoco loaded'); }
+    for (let k = 0; k < REEL.length; k++) {
       if (ONLY && !ONLY.includes(k + 1)) continue;
-      const seg = SEG[k];
+      const seg = REEL[k];
       const st = await runSegment(seg, k, async (sg, kk, s) => {
         compose(sg, kk, s); frames++;
         if (RECORD) await sendFrame();
         else await new Promise((r) => setTimeout(r, 0)); // (not requestAnimationFrame: a hidden pane throttles it)
-        if (frames % 30 === 0) status(`segment ${kk + 1}/${SEG.length}  ${s.t.toFixed(1)} s  (${frames} frames, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+        if (frames % 30 === 0) status(`segment ${kk + 1}/${REEL.length}  ${s.t.toFixed(1)} s  (${frames} frames, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
       });
       results.push({ seg: k + 1, title: seg.title, shots: st.shots, hits: st.hits, err: st.errN ? +(st.errSum / st.errN).toFixed(2) : null });
       log(`segment ${k + 1} ${seg.title}: ${st.hits}/${st.shots} hits, mean aim error ${st.errN ? (st.errSum / st.errN).toFixed(1) : '-'} deg`);
