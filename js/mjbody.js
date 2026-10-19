@@ -1,89 +1,112 @@
 'use strict';
-// A suspect's body for MuJoCo (rigid bodies, joints and joint torques: the learned controller's body, replacing
-// the particle body of js/body.js; see gym/README.md). Built from the rig's own proportions (js/rig.js: thigh and
-// shin 0.44 m, upper arm 0.29, forearm 0.27, hips at 0.95), about 70 kg, with feet that have a heel and a toe. Nothing
-// holds it up but its joints' torques pushing against what it stands on: the pelvis hangs on a free joint with no
-// motor. Each joint has a motor that pulls toward a target angle (position actuators: the targets come from the
-// animated pose; the learned controller adjusts them), as strong as the person is.
+// A suspect's body for MuJoCo: rigid bodies, joints and joint motors (the learned controller's body; see gym/README.md).
+// It mirrors the rig's bones one to one (js/rig.js: hips, spine, chest, neck and head, the arms' upper and lower
+// bones, the legs' thighs and shins), at the same offsets and with the same rest orientation, in the game's own frame
+// (y up, forward -z: MuJoCo is told gravity points down y). So nothing needs converting: a body's world orientation
+// is its bone's, and a bone's local rotation is its joint's: the shoulders, hips, spine, chest and neck are ball
+// joints whose angle is the bone's local quaternion as it is; the elbows and knees are hinges about the bone's x, bending
+// the way the rig's IK bends them (negative). It adds what the rig doesn't have: hands on wrists (the gun hand aims the
+// last few degrees), and feet with a heel and a toe.
 //
-// MuJoCo is z-up: its (x, y, z) is the game's (x, -z, y) (x right, y forward, z up). Joints are hinges, three to a
-// ball joint (x pitch, y roll, z yaw, in that order down the chain), so every one has its own motor.
-// Shared by the game (G.MjBody) and the gym's Node runner (require).
+// Nothing holds it up but its joints' torques pushing against what it stands on: the hips hang on a free joint with no
+// motor. Every joint is pulled toward a target (from the animated pose; the learned controller adjusts it) and holds
+// itself up against gravity, up to a torque limit set by how strong the person is (js/mjsuspect.js: the torque is
+// applied to the joint directly; its damping is the joint's own, which MuJoCo integrates implicitly).
+// The gun is a body fixed in the right hand where the animation holds it; the left hand holds its forend through a
+// connect constraint, switched on while they hold it two-handed.
+// Shared by the game (G.MjBody) and the gym (require).
 (function (root) {
-  // limb proportions (as js/rig.js)
   const THIGH = 0.44, SHIN = 0.44, UARM = 0.29, FARM = 0.27, HIP_H = 0.95;
-  // [name, axis, range (deg), kp (N m / rad), kv, max torque (N m)]: the joints, with their motors at full strength
-  const J = {
-    abd: [['abd_x', '1 0 0', [-30, 45], 900, 60, 300], ['abd_y', '0 1 0', [-25, 25], 700, 50, 250], ['abd_z', '0 0 1', [-35, 35], 500, 40, 200]],
-    chest: [['chest_x', '1 0 0', [-15, 25], 600, 40, 200], ['chest_y', '0 1 0', [-15, 15], 500, 30, 150], ['chest_z', '0 0 1', [-20, 20], 400, 30, 150]],
-    neck: [['neck_x', '1 0 0', [-45, 45], 120, 8, 40], ['neck_y', '0 1 0', [-30, 30], 100, 6, 30], ['neck_z', '0 0 1', [-60, 60], 80, 6, 30]],
-    shoulder: [['x', '1 0 0', [-60, 170], 180, 10, 90], ['y', '0 1 0', [-90, 20], 160, 10, 80], ['z', '0 0 1', [-80, 80], 120, 8, 60]],
-    elbow: [['x', '1 0 0', [0, 150], 140, 8, 70]],
-    wrist: [['x', '1 0 0', [-60, 60], 30, 1.5, 12], ['z', '0 0 1', [-25, 25], 30, 1.5, 12]],
-    hip: [['x', '1 0 0', [-25, 115], 1000, 60, 320], ['y', '0 1 0', [-40, 30], 800, 50, 280], ['z', '0 0 1', [-40, 40], 400, 30, 150]],
-    knee: [['x', '1 0 0', [-150, 0], 1000, 60, 320]],
-    ankle: [['x', '1 0 0', [-45, 30], 600, 30, 200], ['y', '0 1 0', [-20, 20], 300, 20, 100]],
+  // per bone: its hinges [axis, range (deg) for the right side or the middle], the motors' kp (N m/rad), kv and torque
+  // limit (N m) at full strength. Left-side ranges are mirrored for the y (twist) and z (out to the side) hinges.
+  // per bone: its joint (a ball: [range (deg)]; or hinges: [axis, [lo, hi] (deg) on the right or in the middle]) and the
+  // motors at full strength [kp (N m/rad), kv, torque limit (N m)]: one for a ball (about any axis), one per hinge.
+  // Left-side hinge ranges about y and z are mirrored.
+  const BONES = {
+    spine: { ball: 45, m: [[900, 60, 300]] },
+    chest: { ball: 50, m: [[600, 40, 200]] },
+    neck: { ball: 75, m: [[120, 8, 40]] },
+    uarm: { ball: 175, m: [[180, 10, 90]] },
+    farm: { j: [['x', [-160, 5]]], m: [[140, 8, 70]] },
+    hand: { j: [['x', [-60, 60]], ['z', [-30, 30]]], m: [[30, 1.5, 12], [30, 1.5, 12]] },
+    thigh: { ball: 125, m: [[1000, 60, 320]] },
+    shin: { j: [['x', [-150, 0]]], m: [[1000, 60, 320]] },
+    foot: { j: [['x', [-45, 25]], ['z', [-20, 20]]], m: [[600, 30, 200], [300, 20, 100]] },
   };
-  // (collisions: the body's parts against the world (the floor, the level's boxes), not each other yet: contype 2 /
-  // conaffinity 1 on the body, the other way round on the world)
-  // masses (kg): about 70 in all
-  const KG = { pelvis: 11, abdomen: 6, chest: 14, head: 5, uarm: 2.2, farm: 1.3, hand: 0.5, thigh: 8, shin: 4, foot: 1.2 };
-
+  // the order of the bones (and so of the joints and motors): the trunk, then left and right arms, then legs
+  const ORDER = [['spine', ''], ['chest', ''], ['neck', ''], ['uarm', 'L'], ['farm', 'L'], ['hand', 'L'], ['uarm', 'R'], ['farm', 'R'], ['hand', 'R'],
+    ['thigh', 'L'], ['shin', 'L'], ['foot', 'L'], ['thigh', 'R'], ['shin', 'R'], ['foot', 'R']];
+  const KG = { pelvis: 11, spine: 6, chest: 14, neck: 5, uarm: 2.2, farm: 1.3, hand: 0.5, thigh: 8, shin: 4, foot: 1.2 };
+  // every joint, in order: { name, bone, side, type ('ball' | 'hinge'), axis, lo, hi (deg; a ball: range), kp, kv, f,
+  // nq, nv (its share of MuJoCo's positions and velocities) }
+  function joints() {
+    const out = [];
+    for (const [b, sd] of ORDER) {
+      const B = BONES[b];
+      if (B.ball) { const [kp, kv, f] = B.m[0]; out.push({ name: `${b}${sd}`, bone: b + sd, side: sd, type: 'ball', range: B.ball, kp, kv, f, nq: 4, nv: 3 }); continue; }
+      B.j.forEach(([ax, [lo, hi]], i) => {
+        if (sd === 'L' && ax !== 'x') [lo, hi] = [-hi, -lo];
+        const [kp, kv, f] = B.m[i];
+        out.push({ name: `${b}${sd}_${ax}`, bone: b + sd, side: sd, type: 'hinge', axis: ax, lo, hi, kp, kv, f, nq: 1, nv: 1 });
+      });
+    }
+    return out;
+  }
+  const AX = { x: '1 0 0', y: '0 1 0', z: '0 0 1' };
+  // o: { scale, timestep, boxes (the level's boxes near them: { cx, cz, hx, hz, y0, h }), gun: { pos, quat (in the
+  //      right hand's frame, w x y z), kg, support (the forend, in the gun's frame), muzzle } }
   function xml(o = {}) {
-    const s = o.scale || 1, n = (v) => (v * s).toFixed(4), ts = o.timestep || 0.004;
-    const joints = (list, side) => list.map(([nm, ax, rg]) => {
-      // mirror the roll and yaw ranges for the left side
-      let [lo, hi] = rg;
-      if (side === 'L' && !ax.startsWith('1')) [lo, hi] = [-hi, -lo];
-      return `<joint name="${side ? `${nm}${side}` : nm}" axis="${ax}" range="${lo} ${hi}"/>`;
-    }).join('');
-    const arm = (side) => {
-      const sx = side === 'L' ? -1 : 1, P = (nm) => (side ? nm : '');
-      return `<body name="uarm${side}" pos="${n(sx * 0.2)} 0 ${n(0.26)}">${joints(J.shoulder.map(([a, ...r]) => ['sh_' + a, ...r]), side)}
-          <geom type="capsule" fromto="0 0 0 0 0 ${n(-UARM)}" size="${n(0.05)}" mass="${KG.uarm}"/>
-          <body name="farm${side}" pos="0 0 ${n(-UARM)}">${joints(J.elbow.map(([a, ...r]) => ['el_' + a, ...r]), side)}
-            <geom type="capsule" fromto="0 0 0 0 0 ${n(-FARM)}" size="${n(0.042)}" mass="${KG.farm}"/>
-            <body name="hand${side}" pos="0 0 ${n(-FARM)}">${joints(J.wrist.map(([a, ...r]) => ['wr_' + a, ...r]), side)}
-              <geom type="box" pos="0 0 ${n(-0.05)}" size="${n(0.034)} ${n(0.018)} ${n(0.05)}" mass="${KG.hand}"/>
-              <site name="grip${side}" pos="0 0 ${n(-0.05)}"/>
-            </body>
-          </body>
-        </body>`;
-      void P;
-    };
-    const leg = (side) => {
-      const sx = side === 'L' ? -1 : 1;
-      return `<body name="thigh${side}" pos="${n(sx * 0.1)} 0 ${n(-0.03)}">${joints(J.hip.map(([a, ...r]) => ['hip_' + a, ...r]), side)}
-          <geom type="capsule" fromto="0 0 0 0 0 ${n(-THIGH)}" size="${n(0.07)}" mass="${KG.thigh}"/>
-          <body name="shin${side}" pos="0 0 ${n(-THIGH)}">${joints(J.knee.map(([a, ...r]) => ['kn_' + a, ...r]), side)}
-            <geom type="capsule" fromto="0 0 0 0 0 ${n(-SHIN + 0.08)}" size="${n(0.052)}" mass="${KG.shin}"/>
-            <body name="foot${side}" pos="0 0 ${n(-SHIN)}">${joints(J.ankle.map(([a, ...r]) => ['an_' + a, ...r]), side)}
-              <geom name="sole${side}" type="box" pos="0 ${n(0.05)} ${n(-0.005)}" size="${n(0.05)} ${n(0.12)} ${n(0.03)}" mass="${KG.foot}" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+    const s = o.scale || 1, n = (v) => +(v * s).toFixed(4), v3 = (x, y, z) => `${n(x)} ${n(y)} ${n(z)}`, f4 = (a) => a.map((v) => +v.toFixed(5)).join(' ');
+    const J = joints(), jn = (b, sd) => J.filter((j) => j.bone === b + sd).map((j) => (j.type === 'ball' ? `<joint name="${j.name}" type="ball" range="0 ${j.range}"/>` : `<joint name="${j.name}" axis="${AX[j.axis]}" range="${j.lo} ${j.hi}"/>`)).join('');
+    const g = o.gun;
+    const gun = g ? `<body name="gun" pos="${f4(g.pos)}" quat="${f4(g.quat)}">
+                <geom type="box" size="0.02 0.04 0.2" pos="0 0 -0.12" mass="${g.kg || 3}" contype="0" conaffinity="0"/>
+                <site name="support" pos="${f4(g.support || [0, 0, -0.3])}"/>
+                <site name="muzzle" pos="${f4(g.muzzle || [0, 0, -0.5])}"/>
+              </body>` : '';
+    const arm = (sd) => {
+      const sx = sd === 'L' ? -1 : 1;
+      return `<body name="uarm${sd}" pos="${v3(sx * 0.2, 0.26, 0)}">${jn('uarm', sd)}
+          <geom type="capsule" fromto="0 0 0 0 ${n(-UARM)} 0" size="${n(0.05)}" mass="${KG.uarm}"/>
+          <body name="farm${sd}" pos="0 ${n(-UARM)} 0">${jn('farm', sd)}
+            <geom type="capsule" fromto="0 0 0 0 ${n(-FARM)} 0" size="${n(0.042)}" mass="${KG.farm}"/>
+            <body name="hand${sd}" pos="0 ${n(-FARM)} 0">${jn('hand', sd)}
+              <geom type="box" pos="0 ${n(-0.05)} 0" size="${n(0.034)} ${n(0.05)} ${n(0.018)}" mass="${KG.hand}"/>
+              <site name="palm${sd}" pos="0 ${n(-0.035)} 0"/>
+              ${sd === 'R' ? gun : ''}
             </body>
           </body>
         </body>`;
     };
-    // motors: one per joint, in the order the joints are listed
-    const motors = [];
-    const add = (list, side, prefix) => list.forEach(([nm, , , kp, kv, f]) => motors.push(`<position name="m_${prefix}${nm}${side}" joint="${prefix}${nm}${side}" kp="${kp}" kv="${kv}" forcerange="${-f} ${f}" ctrlrange="-3.2 3.2"/>`));
-    add(J.abd, '', ''); add(J.chest, '', ''); add(J.neck, '', '');
-    for (const sd of ['L', 'R']) { add(J.shoulder, sd, 'sh_'); add(J.elbow, sd, 'el_'); add(J.wrist, sd, 'wr_'); }
-    for (const sd of ['L', 'R']) { add(J.hip, sd, 'hip_'); add(J.knee, sd, 'kn_'); add(J.ankle, sd, 'an_'); }
+    const leg = (sd) => {
+      const sx = sd === 'L' ? -1 : 1;
+      return `<body name="thigh${sd}" pos="${v3(sx * 0.1, -0.03, 0)}">${jn('thigh', sd)}
+          <geom type="capsule" fromto="0 0 0 0 ${n(-THIGH)} 0" size="${n(0.07)}" mass="${KG.thigh}"/>
+          <body name="shin${sd}" pos="0 ${n(-THIGH)} 0">${jn('shin', sd)}
+            <geom type="capsule" fromto="0 0 0 0 ${n(-SHIN + 0.08)} 0" size="${n(0.052)}" mass="${KG.shin}"/>
+            <body name="foot${sd}" pos="0 ${n(-SHIN)} 0">${jn('foot', sd)}
+              <geom name="sole${sd}" type="box" pos="${v3(0, -0.005, -0.05)}" size="${v3(0.05, 0.03, 0.12)}" mass="${KG.foot}" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+            </body>
+          </body>
+        </body>`;
+    };
+    // (the level's boxes, as the game has them: x and z centre and half-size, from y0 up to h)
+    const boxes = (o.boxes || []).map((b, i) => `<geom name="box${i}" type="box" pos="${b.cx} ${(b.y0 + b.h) / 2} ${b.cz}" size="${b.hx} ${(b.h - b.y0) / 2} ${b.hz}" contype="1" conaffinity="2"/>`);
     return `<mujoco model="suspect">
   <compiler angle="degree" autolimits="true"/>
-  <option timestep="${ts}" integrator="implicitfast" gravity="0 0 -9.81"/>
-  <default><joint damping="${o.damping == null ? 1 : o.damping}" armature="0.02" limited="true"/><geom condim="3" friction="0.9 0.02 0.002" solref="0.008 1" contype="2" conaffinity="1"/></default>
+  <option timestep="${o.timestep || 0.004}" integrator="implicitfast" gravity="0 -9.81 0"/>
+  <default><joint damping="1" armature="0.02"/><geom condim="3" friction="0.9 0.02 0.002" solref="0.008 1" contype="2" conaffinity="1"/></default>
   <worldbody>
-    <geom name="floor" type="plane" size="40 40 0.1" contype="1" conaffinity="2"/>
-    ${(o.boxes || []).map((b, i) => `<geom name="box${i}" type="box" pos="${b.cx} ${-b.cz} ${b.y0 + (b.h - b.y0) / 2}" size="${b.hx} ${b.hz} ${(b.h - b.y0) / 2}" contype="1" conaffinity="2"/>`).join('\n    ')}
-    <body name="pelvis" pos="0 0 ${n(HIP_H)}"><freejoint name="root"/>
-      <geom type="capsule" fromto="${n(-0.1)} 0 0 ${n(0.1)} 0 0" size="${n(0.1)}" mass="${KG.pelvis}"/>
-      <body name="abdomen" pos="0 0 ${n(0.08)}">${joints(J.abd)}
-        <geom type="capsule" fromto="0 0 0 0 0 ${n(0.17)}" size="${n(0.12)}" mass="${KG.abdomen}"/>
-        <body name="chest" pos="0 0 ${n(0.19)}">${joints(J.chest)}
-          <geom type="capsule" fromto="0 0 ${n(0.06)} 0 0 ${n(0.24)}" size="${n(0.15)}" mass="${KG.chest}"/>
-          <body name="head" pos="0 0 ${n(0.30)}">${joints(J.neck)}
-            <geom type="sphere" pos="0 0 ${n(0.19)}" size="${n(0.11)}" mass="${KG.head}"/>
+    <geom name="floor" type="plane" size="60 60 0.1" zaxis="0 1 0" contype="1" conaffinity="2"/>
+    ${boxes.join('\n    ')}
+    <body name="pelvis" pos="0 ${n(HIP_H)} 0"><freejoint name="root"/>
+      <geom type="capsule" fromto="${v3(-0.1, 0, 0)} ${v3(0.1, 0, 0)}" size="${n(0.1)}" mass="${KG.pelvis}"/>
+      <body name="spine" pos="0 ${n(0.08)} 0">${jn('spine', '')}
+        <geom type="capsule" fromto="0 0 0 0 ${n(0.17)} 0" size="${n(0.12)}" mass="${KG.spine}"/>
+        <body name="chest" pos="0 ${n(0.19)} 0">${jn('chest', '')}
+          <geom type="capsule" fromto="0 ${n(0.06)} 0 0 ${n(0.24)} 0" size="${n(0.15)}" mass="${KG.chest}"/>
+          <body name="neck" pos="0 ${n(0.30)} 0">${jn('neck', '')}
+            <geom type="sphere" pos="0 ${n(0.19)} 0" size="${n(0.11)}" mass="${KG.neck}"/>
           </body>
           ${arm('L')}
           ${arm('R')}
@@ -93,21 +116,12 @@
       ${leg('R')}
     </body>
   </worldbody>
-  <contact><exclude body1="pelvis" body2="abdomen"/><exclude body1="abdomen" body2="chest"/><exclude body1="pelvis" body2="thighL"/><exclude body1="pelvis" body2="thighR"/><exclude body1="chest" body2="uarmL"/><exclude body1="chest" body2="uarmR"/><exclude body1="chest" body2="head"/></contact>
-  <actuator>
-    ${motors.join('\n    ')}
-  </actuator>
+  ${g ? '<equality><connect name="twohand" site1="palmL" site2="support" active="false" solref="0.02 1"/></equality>' : ''}
 </mujoco>`;
   }
-  // every motor's name, kp, kv and torque limit, in actuator order (to scale them with strength at run time)
-  function motors() {
-    const out = [], add = (list, side, prefix) => list.forEach(([nm, , , kp, kv, f]) => out.push({ name: `m_${prefix}${nm}${side}`, joint: `${prefix}${nm}${side}`, kp, kv, f }));
-    add(J.abd, '', ''); add(J.chest, '', ''); add(J.neck, '', '');
-    for (const sd of ['L', 'R']) { add(J.shoulder, sd, 'sh_'); add(J.elbow, sd, 'el_'); add(J.wrist, sd, 'wr_'); }
-    for (const sd of ['L', 'R']) { add(J.hip, sd, 'hip_'); add(J.knee, sd, 'kn_'); add(J.ankle, sd, 'an_'); }
-    return out;
-  }
-  const api = { xml, motors, J, KG, THIGH, SHIN, UARM, FARM, HIP_H };
+  // the bodies in the order MuJoCo numbers them (world 0, then depth-first as written)
+  const BODIES = (gun) => ['world', 'pelvis', 'spine', 'chest', 'neck', 'uarmL', 'farmL', 'handL', 'uarmR', 'farmR', 'handR', ...(gun ? ['gun'] : []), 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
+  const api = { xml, joints, BODIES, ORDER, BONES, KG, THIGH, SHIN, UARM, FARM, HIP_H };
+  if (root.G) root.G.MjBody = api; // (in the game, or the gym's copy of it)
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else if (root.G) root.G.MjBody = api;
 })(typeof window !== 'undefined' ? window : globalThis);

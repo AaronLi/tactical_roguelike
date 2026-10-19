@@ -1,0 +1,298 @@
+'use strict';
+// A suspect's body simulated in MuJoCo (js/mjbody.js), driving their rig (js/rig.js). The learned controller's body:
+// nothing holds it up but its joints pushing against the floor, the furniture and each other. Shared by the game and
+// the gym's Node runner; needs THREE (maths only) and a loaded MuJoCo module (G.MjSuspect.load).
+//
+// Each frame (step):
+//   - the animation's pose (the rig's bones, as rig.update has just posed them) is read as each joint's target: a
+//     ball joint's is its bone's local quaternion, a hinge's its bone's angle about x. The feet are held flat to the
+//     floor, and the right wrist turns the gun the last few degrees onto the target, as far as it can.
+//   - the motors' torque limits are set by strength and limb damage (rig.limbs), the gun's weight is on the hand,
+//     armour on the chest and head, and the off hand holds the forend while they're two-handed.
+//   - a controller (rig.ctl: the learned one) can move each joint's target and stiffen or relax muscle groups.
+//   - helpers, applied to the hips: `follow` keeps the body with the host's position (sideways only, as the
+//     friction of stepping would: the host decides where suspects are), and `assist` holds it up and upright (a
+//     training wheel, eased to nothing in training). Both only with a foot or knee on something.
+//   - shots (recoil) and hits are impulses on the gun and the chest.
+//   - it steps in fixed 1/240 s steps (4 a frame at 60 fps, 8 per controller decision at 30 Hz), then poses the rig's
+//     bones and the gun from the bodies.
+(function (root) {
+  const T = THREE, MB = (root.G && root.G.MjBody) || require('./mjbody.js');
+  const STEP = 1 / 240, D2R = Math.PI / 180;
+  let mj = null;
+  const JOINTS = MB.joints();
+  // where each joint's angle and speed sit in MuJoCo's arrays (after the free root's 7 and 6), and its share of the
+  // controller's action (a ball 3: a turn of its target, as a rotation vector; a hinge 1)
+  { let qa = 7, da = 6, aa = 0; for (const j of JOINTS) { j.qa = qa; j.da = da; j.aa = aa; qa += j.nq; da += j.nv; aa += j.nv; } }
+  const NA = JOINTS.reduce((a, j) => a + j.nv, 0); // (33: then 4 muscle-group stiffnesses)
+  // per joint: the rig bone it reads its target from (the wrists and ankles have none: worked out below)
+  const BONE_OF = { spine: (r) => r.spine, chest: (r) => r.chest, neck: (r) => r.neck, uarmL: (r) => r.armL.up, farmL: (r) => r.armL.lo, uarmR: (r) => r.armR.up, farmR: (r) => r.armR.lo,
+    thighL: (r) => r.legL.th, shinL: (r) => r.legL.sh, thighR: (r) => r.legR.th, shinR: (r) => r.legR.sh };
+  // the rig's bones to pose from the bodies (body name -> bone)
+  const POSE = [['pelvis', (r) => r.hips], ['spine', (r) => r.spine], ['chest', (r) => r.chest], ['neck', (r) => r.neck], ['uarmL', (r) => r.armL.up], ['farmL', (r) => r.armL.lo],
+    ['uarmR', (r) => r.armR.up], ['farmR', (r) => r.armR.lo], ['thighL', (r) => r.legL.th], ['shinL', (r) => r.legL.sh], ['thighR', (r) => r.legR.th], ['shinR', (r) => r.legR.sh]];
+  // muscle groups (for the controller's stiffness): legs, trunk and neck, left arm, right arm
+  const GROUP = JOINTS.map((j) => (/thigh|shin|foot/.test(j.bone) ? 0 : /spine|chest|neck/.test(j.bone) ? 1 : j.side === 'L' ? 2 : 3));
+  // limb damage: which segment's health a joint's motor depends on (js/rig.js LIMBS)
+  const LIMB = JOINTS.map((j) => ({ thighL: 'thighL', shinL: 'shinL', footL: 'shinL', thighR: 'thighR', shinR: 'shinR', footR: 'shinR', uarmL: 'uarmL', farmL: 'farmL', handL: 'farmL',
+    uarmR: 'uarmR', farmR: 'farmR', handR: 'farmR', spine: 'trunk', chest: 'trunk', neck: 'neck' }[j.bone]));
+  const _q = new T.Quaternion(), _q2 = new T.Quaternion(), _e = new T.Euler(), _v = new T.Vector3(), _w = new T.Vector3(), _m = new T.Matrix4(), _m2 = new T.Matrix4();
+  const _p = new T.Vector3(), _s = new T.Vector3();
+  const quatAt = (a, i, out) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]); // (MuJoCo w x y z -> THREE)
+  const vecAt = (a, i, out) => out.set(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
+
+  // The gun as it sits in the right hand (where the animation's arms hold it): its pose in the hand's frame, its
+  // forend and muzzle in its own, from the rig's animated pose right now (call after rig.update's animation).
+  function gunInHand(rig) {
+    const g = rig.gun, gi = rig.gunInfo;
+    if (!g || !gi || rig.slung) return null;
+    rig.root.updateMatrixWorld(true);
+    const hand = _m.copy(rig.armR.lo.matrixWorld).multiply(_m2.makeTranslation(0, -MB.FARM, 0)); // (the hand's frame: the forearm's end)
+    const rel = _m2.copy(hand).invert().multiply(g.matrixWorld);
+    rel.decompose(_p, _q, _s);
+    const sc = _s.x, mz = gi.muzzles && gi.muzzles[0];
+    return { pos: [_p.x, _p.y, _p.z], quat: [_q.w, _q.x, _q.y, _q.z], kg: rig.load && rig.load.gun != null ? rig.load.gun : 3, pistol: !!gi.pistol,
+      support: [(gi.support[2] - 0.01) * sc, gi.support[1] * sc, -gi.support[0] * sc], muzzle: mz ? [mz[2] * sc, mz[1] * sc, -mz[0] * sc] : [0, 0, -0.4 * sc] };
+  }
+  // a simulated body for this rig, built from where it's standing (the level's boxes around it) and its gun
+  function create(rig, o = {}) {
+    const gun = gunInHand(rig), boxes = o.boxes || nearBoxes(rig.root.position, 14);
+    const model = mj.MjModel.from_xml_string(MB.xml({ scale: rig.scale, timestep: STEP, gun, boxes }));
+    const data = new mj.MjData(model);
+    const names = MB.BODIES(!!gun), id = Object.fromEntries(names.map((n, i) => [n, i]));
+    const sim = { model, data, id, gun, nb: names.length, acc: 0,
+      target: new Float64Array(JOINTS.length * 4), act: null, fmax: new Float64Array(JOINTS.length), stiff: new Float64Array(JOINTS.length).fill(1), lock: new Uint8Array(JOINTS.length), kicks: [], at: rig.root.position.clone(), helped: 0, n: 0, mass: 0 };
+    for (let i = 1; i < model.nbody; i++) sim.mass += model.body_mass[i];
+    reset(rig, sim);
+    return sim;
+  }
+  function nearBoxes(p, r) {
+    const L = G.Level, map = G.Game && G.Game.map, out = [];
+    if (!L || !map) return out;
+    const seen = new Set(), TS = L.TS;
+    for (let tz = Math.floor((p.z - r) / TS); tz <= Math.floor((p.z + r) / TS); tz++) for (let tx = Math.floor((p.x - r) / TS); tx <= Math.floor((p.x + r) / TS); tx++) {
+      for (const b of L.boxesAt(map, tx, tz) || []) if (!seen.has(b)) { seen.add(b); out.push(b); }
+    }
+    // (neighbouring wall cells are separate boxes: merge runs along x so the model stays small)
+    out.sort((a, b) => a.cz - b.cz || a.cx - b.cx);
+    const merged = [];
+    for (const b of out) {
+      const q = merged[merged.length - 1];
+      if (q && q.cz === b.cz && q.hz === b.hz && q.y0 === b.y0 && q.h === b.h && Math.abs(q.cx + q.hx - (b.cx - b.hx)) < 1e-6) { const x0 = q.cx - q.hx, x1 = b.cx + b.hx; q.cx = (x0 + x1) / 2; q.hx = (x1 - x0) / 2; }
+      else merged.push(Object.assign({}, b));
+    }
+    return merged;
+  }
+  // put the body where the animation is, still
+  function reset(rig, sim) {
+    const { model, data } = sim;
+    rig.root.updateMatrixWorld(true);
+    targets(rig, sim, null);
+    rig.hips.getWorldPosition(_p); rig.hips.getWorldQuaternion(_q);
+    const qp = data.qpos;
+    qp[0] = _p.x; qp[1] = _p.y; qp[2] = _p.z; qp[3] = _q.w; qp[4] = _q.x; qp[5] = _q.y; qp[6] = _q.z;
+    for (let i = 0; i < JOINTS.length; i++) { const j = JOINTS[i]; for (let c = 0; c < j.nq; c++) qp[j.qa + c] = sim.target[i * 4 + c]; }
+    data.qvel.fill(0);
+    mj.mj_forward(model, data);
+    sim.acc = 0;
+  }
+  // the animation's pose as joint targets (sim.target: per joint 4 numbers, a ball's quaternion w x y z or a hinge's
+  // angle first); the ankles hold the feet flat, the wrist aims
+  function targets(rig, sim, aimAt) {
+    const t = sim.target, d = sim.data;
+    for (let i = 0; i < JOINTS.length; i++) {
+      const j = JOINTS[i], bone = BONE_OF[j.bone], o = i * 4;
+      if (j.type === 'ball') { const q = bone(rig).quaternion; t[o] = q.w; t[o + 1] = q.x; t[o + 2] = q.y; t[o + 3] = q.z; continue; }
+      if (bone) { _e.setFromQuaternion(bone(rig).quaternion, 'XYZ'); t[o] = _e[j.axis]; }
+      else if (j.bone.startsWith('foot')) {
+        // flat on the floor: the foot's orientation is the root's yaw, whatever the shin is doing
+        quatAt(d.xquat, sim.id['shin' + j.side], _q).invert().multiply(_q2.setFromAxisAngle(_v.set(0, 1, 0), rig.root.rotation.y));
+        _e.setFromQuaternion(_q, 'XYZ'); t[o] = _e[j.axis];
+      } else t[o] = 0; // (a wrist: straight, or aiming, below)
+      t[o] = Math.max(j.lo * D2R, Math.min(j.hi * D2R, t[o]));
+    }
+    // a broken leg (shin or thigh under 0.3) can't take weight: the knee gives (its target bends and the controller can't
+    // straighten it); a broken arm just hangs (its motors are as weak as it is: muscles)
+    const L = rig.limbs;
+    for (const sd of ['L', 'R']) {
+      const kn = KNEE[sd], broken = L && Math.min(L['shin' + sd] == null ? 1 : L['shin' + sd], L['thigh' + sd] == null ? 1 : L['thigh' + sd]) < 0.3;
+      sim.lock[kn] = broken ? 1 : 0;
+      if (broken) t[kn * 4] = Math.min(t[kn * 4], -1.1);
+    }
+    // the gun hand: turn the gun onto the target, within the wrist's reach
+    if (aimAt && sim.gun && rig.gunAimW > 0.05) {
+      const ix = WRIST_X, iz = ix + 1, gb = sim.id.gun, hb = sim.id.handR, qp = d.qpos;
+      const bore = _v.set(0, 0, -1).applyQuaternion(quatAt(d.xquat, gb, _q)), mz = vecAt(d.xpos, gb, _w);
+      const want = _p.subVectors(aimAt, mz).normalize();
+      quatAt(d.xquat, hb, _q2).invert();
+      const b2 = bore.applyQuaternion(_q2), w2 = want.applyQuaternion(_q2);
+      const pitch = Math.atan2(b2.y * w2.z - b2.z * w2.y, b2.y * w2.y + b2.z * w2.z), yaw = Math.atan2(b2.x * w2.y - b2.y * w2.x, b2.x * w2.x + b2.y * w2.y);
+      const jx = JOINTS[ix], jz = JOINTS[iz];
+      t[ix * 4] = Math.max(jx.lo * D2R, Math.min(jx.hi * D2R, qp[jx.qa] + pitch * rig.gunAimW));
+      t[iz * 4] = Math.max(jz.lo * D2R, Math.min(jz.hi * D2R, qp[jz.qa] + yaw * rig.gunAimW));
+    }
+  }
+  const WRIST_X = JOINTS.findIndex((j) => j.name === 'handR_x'), KNEE = { L: JOINTS.findIndex((j) => j.name === 'shinL_x'), R: JOINTS.findIndex((j) => j.name === 'shinR_x') };
+  // what the person can do: every joint's torque limit by strength and limb damage; the controller's stiffness (it can
+  // stiffen or relax a muscle group, 0.5x to 2x, within the torque it has); the joints' damping (MuJoCo's own, so the
+  // integrator takes it implicitly: done by hand, between the light pelvis and the stiff hips, it shakes itself apart)
+  function muscles(rig, sim, str) {
+    const L = rig.limbs || {}, act = sim.act, dd = sim.model.dof_damping;
+    for (let i = 0; i < JOINTS.length; i++) {
+      const j = JOINTS[i], hv = L[LIMB[i]], h = hv == null ? 1 : Math.max(0.02, hv < 0.3 ? hv * 0.5 : hv);
+      sim.fmax[i] = j.f * Math.max(0.02, str) * h;
+      sim.stiff[i] = act ? Math.pow(2, Math.max(-1, Math.min(1, act[NA + GROUP[i]]))) : 1;
+      const kv = j.kv * Math.sqrt(sim.stiff[i]);
+      for (let c = 0; c < j.nv; c++) dd[j.da + c] = kv;
+    }
+  }
+  // the joints' motors (each step): a torque toward the target (moved by the controller's action), plus what it takes
+  // to hold the body as it is against gravity (MuJoCo's bias forces from the last step), within the torque the joint
+  // has: a weak arm can't hold a heavy gun up. (Damping: the joint's own; see muscles.)
+  const _qt = new T.Quaternion(), _qc = new T.Quaternion(), _rv = new T.Vector3(), _qa = new T.Quaternion();
+  function motors(sim) {
+    const d = sim.data, qp = d.qpos, qf = d.qfrc_applied, qb = d.qfrc_bias, act = sim.act, t = sim.target;
+    for (let i = 0; i < JOINTS.length; i++) {
+      const j = JOINTS[i], cap = sim.fmax[i], kp = j.kp * sim.stiff[i];
+      if (j.type === 'hinge') {
+        const want = t[i * 4] + (act && !sim.lock[i] ? Math.max(-1, Math.min(1, act[j.aa])) * OFF : 0);
+        const tq = kp * (Math.max(j.lo * D2R, Math.min(j.hi * D2R, want)) - qp[j.qa]) + qb[j.da];
+        qf[j.da] = Math.max(-cap, Math.min(cap, tq));
+        continue;
+      }
+      _qt.set(t[i * 4 + 1], t[i * 4 + 2], t[i * 4 + 3], t[i * 4]);
+      if (act) {
+        _rv.set(act[j.aa], act[j.aa + 1], act[j.aa + 2]).clampScalar(-1, 1).multiplyScalar(OFF);
+        const a = _rv.length();
+        if (a > 1e-9) _qt.multiply(_qa.setFromAxisAngle(_rv.multiplyScalar(1 / a), a));
+      }
+      _qc.set(qp[j.qa + 1], qp[j.qa + 2], qp[j.qa + 3], qp[j.qa]);
+      const e = _qc.invert().multiply(_qt); // (the turn still to go, in the joint's own frame)
+      if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w; }
+      const sn = Math.hypot(e.x, e.y, e.z), ang = 2 * Math.atan2(sn, e.w), k = sn > 1e-9 ? ang / sn : 2;
+      let tx = kp * e.x * k + qb[j.da], ty = kp * e.y * k + qb[j.da + 1], tz = kp * e.z * k + qb[j.da + 2];
+      const tl = Math.hypot(tx, ty, tz);
+      if (tl > cap) { tx *= cap / tl; ty *= cap / tl; tz *= cap / tl; }
+      qf[j.da] = tx; qf[j.da + 1] = ty; qf[j.da + 2] = tz;
+    }
+  }
+  const OFF = 0.35; // how far (rad) the controller can move a joint's target off the animation's
+  // One frame: dt of the game's time. aimAt: what they're aiming at (or null); str: strength 0..1.
+  function step(rig, sim, dt, str, aimAt, o = {}) {
+    const { model, data, id } = sim;
+    if (!rig.hips) return;
+    // a body that's been left behind (the host moved them far, or they've snapped): start again at the pose
+    rig.hips.getWorldPosition(_p);
+    if (Math.hypot(data.xpos[3] - _p.x, data.xpos[5] - _p.z) > 2.5 * rig.scale) reset(rig, sim);
+    const hipsAt = _p.clone(), hipsQ = rig.hips.getWorldQuaternion(new T.Quaternion());
+    targets(rig, sim, aimAt);
+    muscles(rig, sim, str);
+    // two hands on the gun: the off hand on the forend, while they have the strength (or never, with a pistol)
+    const eqa = data.eq_active;
+    if (sim.gun && eqa && eqa.length) eqa[0] = !sim.gun.pistol && (rig.braceW || 0) < 0.5 && !(rig.limbs && Math.min(rig.limbs.uarmL == null ? 1 : rig.limbs.uarmL, rig.limbs.farmL == null ? 1 : rig.limbs.farmL) < 0.3) ? 1 : 0;
+    sim.grounded = touching(sim); // (once a frame: the bindings copy the contact list on every look)
+    sim.acc = Math.min(sim.acc + dt, 0.1);
+    while (sim.acc >= STEP - 1e-9) {
+      sim.acc -= STEP;
+      // the controller: a new action every 8 steps (30 Hz)
+      if (rig.ctl && sim.n % 8 === 0) sim.act = rig.ctl(rig, sim) || sim.act;
+      motors(sim);
+      helpers(rig, sim, hipsAt, hipsQ, o);
+      // shots and hits: impulses for one step
+      for (const kq of sim.kicks) { const b = kq.body * 6; for (let i = 0; i < 6; i++) data.xfrc_applied[b + i] += kq.w[i]; }
+      mj.mj_step(model, data);
+      for (const kq of sim.kicks) { const b = kq.body * 6; for (let i = 0; i < 6; i++) data.xfrc_applied[b + i] -= kq.w[i]; }
+      sim.kicks.length = 0;
+      sim.n++;
+    }
+    pose(rig, sim);
+  }
+  // the helpers on the hips (see the top): sideways follow, and the training-wheel support
+  function helpers(rig, sim, at, q, o) {
+    const { data, id } = sim, xf = data.xfrc_applied, b = id.pelvis * 6, M = sim.mass, g = 9.81;
+    xf[b] = xf[b + 1] = xf[b + 2] = xf[b + 3] = xf[b + 4] = xf[b + 5] = 0;
+    if (!sim.grounded) return;
+    const follow = o.follow == null ? (rig.follow == null ? 1 : rig.follow) : o.follow, assist = o.assist == null ? (rig.assist || 0) : o.assist;
+    const px = data.xpos[id.pelvis * 3], py = data.xpos[id.pelvis * 3 + 1], pz = data.xpos[id.pelvis * 3 + 2];
+    const v = data.qvel; // (root: linear velocity in the world frame, then angular in the body's)
+    let used = 0;
+    if (follow > 0) { // sideways, as far as friction lets stepping push (about 0.6 g)
+      let fx = (at.x - px) * 900 - v[0] * 160, fz = (at.z - pz) * 900 - v[2] * 160;
+      const cap = 0.6 * M * g * follow, l = Math.hypot(fx, fz);
+      if (l > cap) { fx *= cap / l; fz *= cap / l; }
+      xf[b] += fx; xf[b + 2] += fz; used += l / (M * g);
+    }
+    if (assist > 0) { // up to the animated height, and upright, within a share of their weight
+      let fy = (at.y - py) * 2500 - v[1] * 300;
+      fy = Math.max(-0.5 * M * g * assist, Math.min(1.2 * M * g * assist, fy));
+      xf[b + 1] += fy;
+      // upright: the hips turned toward the animation's, as a torque
+      quatAt(data.xquat, id.pelvis, _q2);
+      const e = _q.copy(q).multiply(_q2.invert()); if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w; }
+      const ang = 2 * Math.acos(Math.min(1, e.w)), sn = Math.sqrt(Math.max(1e-12, 1 - e.w * e.w));
+      const k = 900 * assist, kd = 90 * assist, cap = 400 * assist;
+      let tx = (e.x / sn) * ang * k, ty = (e.y / sn) * ang * k, tz = (e.z / sn) * ang * k;
+      quatAt(data.xquat, id.pelvis, _q2); _w.set(v[3], v[4], v[5]).applyQuaternion(_q2); // (angular velocity in the world frame)
+      tx -= _w.x * kd; ty -= _w.y * kd; tz -= _w.z * kd;
+      const tl = Math.hypot(tx, ty, tz); if (tl > cap) { tx *= cap / tl; ty *= cap / tl; tz *= cap / tl; }
+      xf[b + 3] += tx; xf[b + 4] += ty; xf[b + 5] += tz;
+      used += Math.abs(fy) / (M * g) + tl / 400;
+    }
+    sim.helped += used * STEP;
+  }
+  // is a foot, a knee or a hand on something (the floor or a box)? (the helpers need something to push against)
+  function touching(sim) {
+    const { data, model, id } = sim, n = data.ncon;
+    if (!n) return false;
+    const want = new Set([id.footL, id.footR, id.shinL, id.shinR, id.handL, id.handR, id.pelvis]);
+    const cs = data.contact;
+    let hit = false;
+    for (let i = 0; i < n && !hit; i++) { const c = cs.get(i); if (want.has(model.geom_bodyid[c.geom1]) || want.has(model.geom_bodyid[c.geom2])) hit = true; c.delete && c.delete(); }
+    cs.delete && cs.delete();
+    return hit;
+  }
+  // the rig's bones from the bodies; the gun from the gun body
+  function pose(rig, sim) {
+    const { data, id } = sim;
+    rig.root.updateMatrixWorld(true);
+    for (const [name, bone] of POSE) {
+      const bn = bone(rig), b = id[name];
+      quatAt(data.xquat, b, _q);
+      if (name === 'pelvis') { vecAt(data.xpos, b, _p); bn.parent.worldToLocal(_p); bn.position.copy(_p); }
+      bn.parent.getWorldQuaternion(_q2).invert();
+      bn.quaternion.copy(_q2.multiply(_q));
+      bn.updateMatrixWorld(true);
+    }
+    rig.head.quaternion.identity(); rig.head.updateMatrixWorld(true);
+    const g = rig.gun;
+    if (g && sim.gun && !rig.slung) {
+      quatAt(data.xquat, id.gun, _q); vecAt(data.xpos, id.gun, _p);
+      _m.compose(_p, _q, _s.setScalar(rig.scale));
+      _m2.copy(g.parent.matrixWorld).invert().multiply(_m).decompose(g.position, g.quaternion, g.scale);
+      g.updateMatrixWorld(true);
+    }
+  }
+  // a shot: the gun kicks up and back (deg: the host's kickOf), for one step
+  function recoil(rig, sim, deg) {
+    if (!sim.gun) return;
+    const { data, id } = sim, gb = id.gun;
+    quatAt(data.xquat, gb, _q);
+    const back = _v.set(0, 0, 1).applyQuaternion(_q), side = _w.set(1, 0, 0).applyQuaternion(_q);
+    const J = deg * 0.9, F = J / STEP / 40, Tq = deg * 0.12 / STEP / 40; // (an impulse over one step: N and N m)
+    sim.kicks.push({ body: gb, w: [back.x * F, back.y * F, back.z * F, side.x * Tq, side.y * Tq, side.z * Tq] });
+  }
+  // a hit: a shove to the chest the way the round travelled (dir, world)
+  function hit(rig, sim, dir, k = 1) {
+    const F = 22 * k / STEP / 4;
+    sim.kicks.push({ body: sim.id.chest, w: [dir.x * F, dir.y * F * 0.3, dir.z * F, 0, 0, 0] });
+  }
+  function dispose(sim) { try { sim.data.delete(); sim.model.delete(); } catch (e) { /* ignore */ } }
+  async function load(loader) {
+    if (mj) return mj;
+    mj = await loader();
+    return mj;
+  }
+  const api = { load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, JOINTS, GROUP, OFF, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
+  if (root.G) root.G.MjSuspect = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

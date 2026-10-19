@@ -7,7 +7,7 @@
 //                   Math.random), so two versions can run side by side (test/parity.js)
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.resolve(__dirname, '..', '..');
-const FILES = ['js/util.js', 'js/data.js', 'js/parts.js', 'js/gear.js', 'js/gunmodels.js', 'js/body.js', 'js/rig.js', 'js/bodypolicy.js'];
+const FILES = ['js/util.js', 'js/data.js', 'js/parts.js', 'js/gear.js', 'js/gunmodels.js', 'js/body.js', 'js/rig.js', 'js/bodypolicy.js', 'js/mjbody.js', 'js/mjsuspect.js'];
 const THREE = require('three');
 
 // what the scripts expect of a browser: an address bar (the rig reads ?hitboxes) and canvases (gun models only
@@ -42,4 +42,10 @@ function context(o = {}) {
   for (const f of o.files || FILES) { const s = read(f, o.src); if (s != null) vm.runInContext(s, sb, { filename: path.join(ROOT, f) }); }
   return sb;
 }
-module.exports = { load, context, rng, ROOT, FILES };
+// the MuJoCo module (the same WebAssembly build the browser runs), loaded into G.MjSuspect
+async function loadMujoco() {
+  load();
+  const { default: loader } = await import('@mujoco/mujoco');
+  return G.MjSuspect.load(loader);
+}
+module.exports = { load, loadMujoco, context, rng, ROOT, FILES };
