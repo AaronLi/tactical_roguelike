@@ -94,11 +94,20 @@
     return root.G.BodyPolicy.forward(net, observe(rig, sim, obsBuf), sim.act && sim.act.length === sizes().ACT ? sim.act : new Float32Array(sizes().ACT));
   }
   function attach(rig) { rig.mj = true; rig.ctl = control; rig.physAim = false; }
+  function detach(rig) { if (rig.ctl === control) rig.ctl = null; rig.mj = false; if (rig.mjSim) { M().dispose(rig.mjSim); rig.mjSim = null; } }
+  // In the game: ?bodypolicy=mj loads MuJoCo (the same WebAssembly build the gym uses, pinned) and the weights
+  const MJ_URL = 'https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.15.0/mujoco.js';
+  let want = false;
+  try { want = typeof location !== 'undefined' && new URLSearchParams(location.search).get('bodypolicy') === 'mj'; } catch (e) { /* ignore */ }
+  if (want && typeof fetch !== 'undefined') {
+    import(MJ_URL).then((m) => M().load(m.default)).then(() => load()).then((ok) => console.log('[mjpolicy]', ok ? 'MuJoCo body on' : 'weights missing: suspects keep the hand-tuned body'))
+      .catch((e) => console.warn('[mjpolicy] MuJoCo not loaded:', e.message));
+  }
   function load(url = 'assets/mjpolicy.json') {
     return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { net = root.G.BodyPolicy.fromJSON(j); on = true; return true; })
       .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
   }
-  const api = { sizes, observe, turn, control, attach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); on = true; }, get on() { return on && !!net; } };
+  const api = { sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
   if (root.G) root.G.MjPolicy = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,199 @@
+"""PPO for the MuJoCo body, on the GPU (bodygym/mjgpu.py): everything stays on the card, tens of thousands of bodies.
+
+The curriculum is the helper: it starts holding the hips up and upright at full strength (assist 1) and is eased to
+nothing (0.7, 0.45, 0.25, 0.1, 0) as the bodies learn to stand on their own; hits and shoves grow as it goes. A stage is
+passed when strong and weak bodies mostly stay up (falls under 15%) and strong ones are on target 40% of the time.
+
+    python -m bodygym.ppo_mj --name mj --minutes 120
+    python -m bodygym.ppo_mj --name mj --resume --minutes 60
+
+Writes runs/<name>/: latest.pt, metrics.csv (per update and tier), mjpolicy.json (for the game: js/mjpolicy.js).
+"""
+import argparse
+import csv
+import os
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from .mjgpu import MjGpuEnv, TIERS
+from .ppo import Agent, export_json
+
+RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
+STAGES = [dict(assist=1.0, hits=0.2, shoves=0.03), dict(assist=0.7, hits=0.3, shoves=0.05), dict(assist=0.45, hits=0.3, shoves=0.07),
+          dict(assist=0.25, hits=0.4, shoves=0.1), dict(assist=0.1, hits=0.4, shoves=0.1), dict(assist=0.0, hits=0.4, shoves=0.12)]
+MIN_UPDATES = 60
+
+
+class TorchNorm:
+    """Running mean and variance on the GPU (exported as the numpy RunningNorm's state)."""
+
+    def __init__(self, n, dev, clip=10.0):
+        self.mean, self.var, self.count, self.clip = torch.zeros(n, device=dev, dtype=torch.float64), torch.ones(n, device=dev, dtype=torch.float64), 1e-4, clip
+
+    def update(self, x):
+        x = x.double()
+        m, v, c = x.mean(0), x.var(0, unbiased=False), x.shape[0]
+        d, tot = m - self.mean, self.count + c
+        self.mean = self.mean + d * c / tot
+        self.var = (self.var * self.count + v * c + d * d * self.count * c / tot) / tot
+        self.count = tot
+
+    def __call__(self, x):
+        return ((x - self.mean.float()) / (self.var.float() + 1e-8).sqrt()).clamp(-self.clip, self.clip)
+
+    def state(self):
+        return {'mean': self.mean.cpu().numpy(), 'var': self.var.cpu().numpy(), 'count': self.count, 'clip': self.clip}
+
+    def load(self, s):
+        self.mean = torch.as_tensor(s['mean'], device=self.mean.device); self.var = torch.as_tensor(s['var'], device=self.var.device); self.count, self.clip = s['count'], s['clip']
+
+    @property
+    def std(self):  # (for export_json)
+        return np.sqrt(self.var.cpu().numpy() + 1e-8)
+
+
+class Stats:
+    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len']
+
+    def __init__(self):
+        self.rows = {t: {k: [] for k in self.KEYS} for t in range(4)}
+
+    def add(self, ep):
+        if not ep: return
+        tier = ep['tier'].long().cpu().numpy()
+        cols = {k: ep[k].float().cpu().numpy() for k in self.KEYS}
+        for t in range(4):
+            sel = tier == t
+            if sel.any():
+                for k in self.KEYS: self.rows[t][k].extend(cols[k][sel].tolist())
+
+    def summary(self, last=2000):
+        out = {}
+        for t, r in self.rows.items():
+            if r['ret']:
+                out[t] = {k: float(np.mean(v[-last:])) for k, v in r.items()} | {'n': len(r['ret'])}
+        return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--name', default='mj')
+    ap.add_argument('--per', type=int, default=4096, help='bodies per weapon class (five classes)')
+    ap.add_argument('--steps', type=int, default=32)
+    ap.add_argument('--minutes', type=float, default=120)
+    ap.add_argument('--updates', type=int, default=0)
+    ap.add_argument('--hidden', default='512,256')
+    ap.add_argument('--lr', type=float, default=3e-4)
+    ap.add_argument('--epochs', type=int, default=4)
+    ap.add_argument('--minibatches', type=int, default=16)
+    ap.add_argument('--gamma', type=float, default=0.99)
+    ap.add_argument('--lam', type=float, default=0.95)
+    ap.add_argument('--clip', type=float, default=0.2)
+    ap.add_argument('--vf', type=float, default=0.5)
+    ap.add_argument('--target-kl', type=float, default=0.03)
+    ap.add_argument('--stage', type=int, default=-1)
+    ap.add_argument('--save', type=int, default=20)
+    ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--seed', type=int, default=1)
+    a = ap.parse_args()
+
+    out = os.path.join(RUNS, a.name)
+    os.makedirs(out, exist_ok=True)
+    torch.manual_seed(a.seed)
+    stage = max(0, a.stage)
+    env = MjGpuEnv(per_class=a.per, seed=a.seed, cfg=dict(STAGES[stage]))
+    dev = env.dev
+    agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')]).to(dev)
+    opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
+    norm, ret_var = TorchNorm(env.OBS, dev), TorchNorm(1, dev)
+    update, total, in_stage = 0, 0, 0
+    ck = os.path.join(out, 'latest.pt')
+    if a.resume and os.path.exists(ck):
+        s = torch.load(ck, map_location=dev, weights_only=False)
+        agent.load_state_dict(s['agent']); opt.load_state_dict(s['opt']); norm.load(s['norm']); ret_var.load(s['ret'])
+        update, total, stage = s['update'], s['total'], s['stage'] if a.stage < 0 else a.stage
+        env.cfg.update(STAGES[stage])
+        print(f'resumed {ck}: update {update}, {total:,} steps, stage {stage}')
+    N, S = env.N, a.steps
+    obs_b = torch.zeros((S, N, env.OBS), device=dev); act_b = torch.zeros((S, N, env.ACT), device=dev)
+    logp_b, rew_b, done_b, val_b = (torch.zeros((S, N), device=dev) for _ in range(4))
+    raw = env.reset(); norm.update(raw)
+    ret_acc = torch.zeros(N, device=dev)
+    stats = Stats()
+    log = open(os.path.join(out, 'metrics.csv'), 'a', newline='')
+    w = csv.writer(log)
+    if log.tell() == 0:
+        w.writerow(['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'tier', 'n'] + Stats.KEYS + ['std', 'vloss', 'kl'])
+    t0 = time.time()
+    print(f'{N} bodies, batch {N * S:,}, obs {env.OBS}, act {env.ACT}; stage {stage} (assist {env.cfg["assist"]})', flush=True)
+    while True:
+        tu = time.time()
+        frac = 1.0 if not a.minutes else max(0.05, 1 - (time.time() - t0) / (a.minutes * 60))
+        for g in opt.param_groups: g['lr'] = a.lr * frac
+        for t in range(S):
+            o = norm(raw)
+            with torch.no_grad():
+                d = agent.dist(o); act = d.sample()
+                logp_b[t], val_b[t] = d.log_prob(act).sum(-1), agent.value(o)
+            obs_b[t], act_b[t] = o, act
+            raw, r, done, ep = env.step(act)
+            norm.update(raw)
+            ret_acc = ret_acc * a.gamma + r
+            ret_var.update(ret_acc[:, None]); ret_acc[done] = 0
+            rew_b[t] = r / float(ret_var.var.sqrt()[0] + 1e-8)
+            done_b[t] = done.float()
+            stats.add(ep)
+        total += N * S
+        with torch.no_grad():
+            nv = agent.value(norm(raw)); adv = torch.zeros_like(rew_b); last = torch.zeros(N, device=dev)
+            for t in reversed(range(S)):
+                nxt = nv if t == S - 1 else val_b[t + 1]; nd = 1.0 - done_b[t]
+                last = rew_b[t] + a.gamma * nxt * nd - val_b[t] + a.gamma * a.lam * nd * last
+                adv[t] = last
+            ret = adv + val_b
+        bo, ba, bl, badv, bret, bv = (x.reshape(N * S, *x.shape[2:]) for x in (obs_b, act_b, logp_b, adv, ret, val_b))
+        mb = N * S // a.minibatches
+        kls, vls = [], []
+        for _ in range(a.epochs):
+            idx = torch.randperm(N * S, device=dev)
+            for k in range(a.minibatches):
+                j = idx[k * mb:(k + 1) * mb]
+                d = agent.dist(bo[j]); lp = d.log_prob(ba[j]).sum(-1); ratio = (lp - bl[j]).exp()
+                ad = badv[j]; ad = (ad - ad.mean()) / (ad.std() + 1e-8)
+                pg = torch.max(-ad * ratio, -ad * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
+                v = agent.value(bo[j]); vc = bv[j] + (v - bv[j]).clamp(-a.clip, a.clip)
+                vl = 0.5 * torch.max((v - bret[j]) ** 2, (vc - bret[j]) ** 2).mean()
+                loss = pg + a.vf * vl
+                opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(agent.parameters(), 0.5); opt.step()
+                with torch.no_grad(): kls.append(float(((ratio - 1) - (lp - bl[j])).mean())); vls.append(float(vl))
+            if a.target_kl and np.mean(kls[-a.minibatches:]) > a.target_kl: break
+        update += 1; in_stage += 1
+        sm = stats.summary(); mins = (time.time() - t0) / 60; sps = int(N * S / (time.time() - tu)); std = float(agent.log_std.detach().exp().mean())
+        for t, m in sm.items():
+            w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
+        log.flush()
+        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} fell {m['fell']:.2f} help {m['helped']:.2f}" for t, m in sm.items())
+        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
+        if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
+            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and sm.get(0, {}).get('on', 0) >= 0.4
+            if ok or in_stage >= 4 * MIN_UPDATES:
+                stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
+                print(f'---- curriculum: stage {stage}, assist {env.cfg["assist"]}', flush=True)
+        done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
+        if update % a.save == 0 or done_now:
+            s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'update': update, 'total': total, 'stage': stage,
+                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT}
+            torch.save(s, ck)
+            if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
+            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'hidden': agent.hidden, 'body': 'mujoco'})
+        if done_now: break
+    log.close()
+    print(f'done: {total:,} steps in {(time.time() - t0) / 60:.1f} min -> {out}')
+
+
+if __name__ == '__main__':
+    main()

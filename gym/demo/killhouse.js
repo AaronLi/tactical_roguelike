@@ -74,7 +74,12 @@
     { title: 'MuJoCo body: weak and crouched, no help', sub: 'Glock 19 · strength 35%: told to crouch, can it hold it?', body: 'mj', ctl: 'mj-hand', assist: 0, str: 0.35, wpn: 'g19', vest: 'soft', helmet: 'nohelm',
       route: [[10.5, 10], [10.5, 10.01]], targets: [[6.5, 8.5, 2.0], [6.5, 11.5, 4.0]], len: 9 },
   ];
-  const REEL = Q.get('reel') === 'mj' ? SEG_MJ : SEG;
+  // The MuJoCo body's learned controller (?reel=mjl; ?mjw= its weights): the particle reel's situations, and a broken
+  // leg, with nothing holding it up but its feet. The first segment is the hand-tuned motors for comparison.
+  const LEARNED = [0, 1, 3, 5, 6, 7, 9, 10].map((i) => Object.assign({}, SEG[i], { body: 'mj', ctl: 'mj-learned', assist: 0, title: 'MuJoCo, learned: ' + SEG[i].title.replace(/: learned$/, '') }));
+  const SEG_MJL = [Object.assign({}, SEG_MJ[1], { title: 'MuJoCo, hand-tuned, no help (for comparison)' }), ...LEARNED.slice(0, 7),
+    Object.assign({}, SEG_MJ[4], { ctl: 'mj-learned', title: 'MuJoCo, learned: a broken leg' }), LEARNED[7]];
+  const REEL = Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG;
 
   // ---------------------------------------------------------------- the engine, set up as the game does
   let map, net = null;
@@ -148,7 +153,7 @@
     const wdef = G.WEAPONS[seg.wpn], build = G.Gunsmith.fromCode(seg.wpn);
     const load = { vest: KG[seg.vest] || 0, helmet: KG[seg.helmet] || 0, gun: build.weight };
     if (seg.ctl === 'learned') { if (!net) throw new Error('no policy weights'); G.BodyPolicy.attach(rig, { recoil: wdef.recoil }, load); }
-    if (seg.body === 'mj') { rig.mj = true; rig.assist = seg.assist || 0; rig.follow = 1; rig.limbs = seg.limbs || null; rig.load = load; if (seg.ctl === 'mj-learned' && G.MjPolicy) G.MjPolicy.attach(rig); }
+    if (seg.body === 'mj') { rig.mj = true; rig.assist = seg.assist || 0; rig.follow = 1; rig.limbs = seg.limbs || null; rig.load = load; rig.wpn = { recoil: wdef.recoil }; if (seg.ctl === 'mj-learned') G.MjPolicy.attach(rig); }
     const route = seg.route.map(([x, z]) => new T.Vector3(m(x - 0.5) + 1, 0, m(z - 0.5) + 1));
     const pos = route[0].clone(), last = route[route.length - 1];
     const tgs = seg.targets.map(([x, z, delay]) => Object.assign(makeTarget(m(x - 0.5) + 1, m(z - 0.5) + 1, last), { delay }));
@@ -360,7 +365,8 @@
     if (RECORD) await fetch(`/rec/start?name=${encodeURIComponent(name)}&fps=${FPS}`, { method: 'POST' });
     const t0 = performance.now(), results = [];
     let frames = 0;
-    if (REEL === SEG_MJ) { const { default: loader } = await import('/gym/node_modules/@mujoco/mujoco/mujoco.js'); await G.MjSuspect.load(loader); log('mujoco loaded'); }
+    if (REEL === SEG_MJ || REEL === SEG_MJL) { const { default: loader } = await import('/gym/node_modules/@mujoco/mujoco/mujoco.js'); await G.MjSuspect.load(loader); log('mujoco loaded'); }
+    if (REEL === SEG_MJL) { const u = Q.get('mjw') || '/gym/runs/mj/mjpolicy.json', j = await (await fetch(u)).json(); G.MjPolicy.setNet(j); log(`mj policy: ${u} ${JSON.stringify(j.meta)}`); }
     for (let k = 0; k < REEL.length; k++) {
       if (ONLY && !ONLY.includes(k + 1)) continue;
       const seg = REEL[k];

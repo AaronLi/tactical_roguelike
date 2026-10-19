@@ -24,10 +24,11 @@ COLS = [('err', 'aim err', '{:.1f}°'), ('on', 'on target', '{:.0%}'), ('rec', '
         ('impact', 'landing', '{:.1f} m/s'), ('shots', 'shots', '{:.1f}'), ('ret', 'return', '{:.0f}')]
 
 
-def run(ctl, tier, episodes, policy=None, workers=8, seed=7):
+def run(ctl, tier, episodes, policy=None, workers=8, seed=7, body='particle'):
     """Each of `episodes` bodies plays one episode (its first: no bias toward the ones that end early)."""
     per = -(-episodes // workers)
     cfg = dict(STAGES[-1], ctl=ctl, tiers=[1 if t == tier else 0 for t in range(4)])
+    if body == 'mj': cfg = dict(body='mj', assist=0.0, hits=0.4, shoves=0.12, tiers=[1 if t == tier else 0 for t in range(4)])
     env = NodeVecEnv(workers, per, cfg, seed=seed)
     obs, _ = env.reset(seed=seed)
     first = [None] * env.num_envs
@@ -54,19 +55,21 @@ def main():
     ap.add_argument('--episodes', type=int, default=96)
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--md', default=None, help='also write the table here (markdown)')
+    ap.add_argument('--body', default='particle', choices=['particle', 'mj'])
+    ap.add_argument('--ckpt', default='latest.pt')
     a = ap.parse_args()
     policy = None
     if a.run:
-        s = torch.load(os.path.join(a.run, 'latest.pt'), map_location='cpu', weights_only=False)
+        s = torch.load(os.path.join(a.run, a.ckpt), map_location='cpu', weights_only=False)
         agent = Agent(s['obs'], s['act'], s['hidden']); agent.load_state_dict(s['agent']); agent.eval()
         norm = RunningNorm(s['obs']); norm.load(s['norm'])
         policy = (agent, norm)
         print(f"{a.run}: update {s['update']}, {s['total']:,} steps, stage {s['stage']}")
-    modes = ['formula', 'hand'] + (['policy'] if policy else [])
+    modes = (['hand'] if a.body == 'mj' else ['formula', 'hand']) + (['policy'] if policy else [])
     lines = ['| tier | controller | ' + ' | '.join(c[1] for c in COLS) + ' |', '|' + '---|' * (len(COLS) + 2)]
     for t in range(4):
         for m in modes:
-            res = run('policy' if m == 'policy' else m, t, a.episodes, policy if m == 'policy' else None, workers=a.workers)
+            res = run('policy' if m == 'policy' else m, t, a.episodes, policy if m == 'policy' else None, workers=a.workers, body=a.body)
             lines.append(f'| {TIERS[t]} | {m} | ' + ' | '.join(f.format(res[k]) for k, _, f in COLS) + ' |')
             print(lines[-1], flush=True)
     if a.md:

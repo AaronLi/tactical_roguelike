@@ -145,7 +145,13 @@ def main():
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--body', default='particle', choices=['particle', 'mj'], help='mj: fine-tune the MuJoCo body on the WebAssembly build (gym/js/mjenv.js)')
+    ap.add_argument('--init', default=None, help='start from this checkpoint (a .pt: the network and its observation normalisation)')
     a = ap.parse_args()
+    global STAGES
+    if a.body == 'mj':
+        # (the MuJoCo body, fine-tuned: no helper, every tier, a single stage)
+        STAGES = [dict(body='mj', assist=0.0, tiers=[1, 1, 1, 1], hits=0.4, shoves=0.12)]
 
     out = os.path.join(RUNS, a.name)
     os.makedirs(out, exist_ok=True)
@@ -153,9 +159,13 @@ def main():
     stage = max(0, a.stage)
     env = NodeVecEnv(a.workers, a.per, dict(STAGES[stage], ctl='policy'), seed=a.seed)
     dev = torch.device(a.device)
-    agent = Agent(env.obs_dim, env.act_dim, [int(h) for h in a.hidden.split(',')]).to(dev)
+    init = torch.load(a.init, map_location=dev, weights_only=False) if a.init else None
+    agent = Agent(env.obs_dim, env.act_dim, init['hidden'] if init else [int(h) for h in a.hidden.split(',')]).to(dev)
     opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     norm, ret_rms = RunningNorm(env.obs_dim), RunningNorm(1)
+    if init:
+        agent.load_state_dict(init['agent']); norm.load(init['norm']); ret_rms.load(init['ret'])
+        print(f"from {a.init}: update {init['update']}, {init['total']:,} steps")
     update, total, in_stage = 0, 0, 0
     ck = os.path.join(out, 'latest.pt')
     if a.resume and os.path.exists(ck):
@@ -265,7 +275,7 @@ def main():
             torch.save(s, ck)
             if update % (a.save * 4) == 0:
                 torch.save(s, os.path.join(out, f'u{update}.pt'))
-            export_json(agent, norm, os.path.join(out, 'bodypolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'hidden': agent.hidden})
+            export_json(agent, norm, os.path.join(out, 'mjpolicy.json' if a.body == 'mj' else 'bodypolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'hidden': agent.hidden})
         if done_now:
             break
     env.close()
