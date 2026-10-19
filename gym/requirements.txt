@@ -1,3 +1,5 @@
 torch>=2.7
 gymnasium>=1.0
 numpy
+mujoco==3.15.0
+mujoco-warp==3.15.0
