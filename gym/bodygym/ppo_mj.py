@@ -29,6 +29,13 @@ STAGES = [dict(assist=1.0, hits=0.2, shoves=0.03), dict(assist=0.7, hits=0.3, sh
 # within 0.4 m of where the host has it
 WALK = [dict(assist=0.0, follow=1.0, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.6, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.3, hits=0.4, shoves=0.12),
         dict(assist=0.0, follow=0.1, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.0, hits=0.4, shoves=0.12)]
+# balance first (--phase balance): standing only (clips where the host doesn't move), no assist, the follow helper eased
+# to nothing, then shoved and hit harder; only then walking, follow eased off again. Passed as walking is.
+BALANCE = [dict(assist=0.0, follow=0.6, still=True, hits=0.3, shoves=0.1, shove_k=6.0), dict(assist=0.0, follow=0.3, still=True, hits=0.3, shoves=0.1, shove_k=6.0),
+           dict(assist=0.0, follow=0.1, still=True, hits=0.4, shoves=0.12, shove_k=6.0), dict(assist=0.0, follow=0.0, still=True, hits=0.4, shoves=0.12, shove_k=6.0),
+           dict(assist=0.0, follow=0.0, still=True, hits=0.5, shoves=0.2, shove_k=7.5), dict(assist=0.0, follow=0.0, still=True, hits=0.6, shoves=0.3, shove_k=9.0),
+           dict(assist=0.0, follow=0.3, still=False, hits=0.4, shoves=0.12, shove_k=6.0), dict(assist=0.0, follow=0.1, still=False, hits=0.4, shoves=0.12, shove_k=6.0),
+           dict(assist=0.0, follow=0.0, still=False, hits=0.4, shoves=0.12, shove_k=6.0)]
 MIN_UPDATES = 60
 
 
@@ -118,12 +125,13 @@ def main():
     ap.add_argument('--save', type=int, default=20)
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--seed', type=int, default=1)
-    ap.add_argument('--phase', default='stand', choices=['stand', 'walk'], help='walk: no assist, the follow helper eased off (WALK)')
+    ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
     ap.add_argument('--init', default=None, help='start from this checkpoint (widened to --hidden if that is wider)')
     ap.add_argument('--critic-warmup', type=int, default=-1, help='updates that train only the critic first (default: 15 after widening, else 0)')
     a = ap.parse_args()
     global STAGES
     if a.phase == 'walk': STAGES = WALK
+    if a.phase == 'balance': STAGES = BALANCE
 
     out = os.path.join(RUNS, a.name)
     os.makedirs(out, exist_ok=True)
@@ -222,10 +230,10 @@ def main():
         line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
-            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase != 'walk' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
+            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase == 'stand' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
             if ok or in_stage >= 4 * MIN_UPDATES:
                 stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
-                print(f'---- curriculum: stage {stage}, assist {env.cfg["assist"]}', flush=True)
+                print(f'---- curriculum: stage {stage}: {STAGES[stage]}', flush=True)
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
         if update % a.save == 0 or done_now:
             s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,

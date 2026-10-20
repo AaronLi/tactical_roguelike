@@ -277,6 +277,12 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
   bodies on an RTX 5080.
 - **PPO** runs entirely on the GPU, with a 512×256 network and about 655k samples per update. The curriculum is the
   helper: full assist, then 0.7, 0.45, 0.25, 0.1 and 0, advancing when strong and weak bodies mostly stay up.
+  - `--phase walk` eases off the follow helper (a sideways push and a turn holding the hips on the animation's).
+  - `--phase balance` stands on its own first: only clips where the host stays put, follow eased 0.6 → 0, then
+    harder and more frequent shoves and hits; only then walking, with follow eased off again.
+  - Anything the captured physics needs from the settings is kept in a GPU buffer. A plain number read there is
+    frozen into the CUDA graph, and `cfg` raises if one is read during capture. The `mjfull` run was lost to this:
+    follow stayed at 0.6 while the log showed 0.
 - **The reward:**
   - aim (as the particle body's, the slope reaching 180°)
   - following the animation (joints, and the hips' height and orientation)
@@ -289,7 +295,9 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
 ```bash
 python -m bodygym.clips --episodes 2000                      # pose clips (runs/clips/)
 python -m bodygym.ppo_mj --name mj --minutes 120             # GPU training (runs/mj/)
+python -m bodygym.ppo_mj --name mjbal --phase balance --init runs/mjfull/latest.pt --hidden 1024,512 --lr 1e-4
 python test/mjparity.py                                      # GPU observation == JS
+python test/mjreplay.py runs/mjbal/mjpolicy.json 5           # a real-build episode replayed on the GPU
 ```
 
 ### Fine-tuning on the real build (`gym/js/mjenv.js`)

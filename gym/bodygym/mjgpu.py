@@ -263,6 +263,7 @@ class MjGpuEnv:
         str0 = b.clips[:, 0, b.lay['str'][0]]
         tier_of = torch.where(str0 >= 0.7, 0, torch.where(str0 >= 0.4, 1, torch.where(str0 >= 0.3, 2, 3)))
         w = torch.tensor(c['tiers'], device=dv, dtype=torch.float32)[tier_of]
+        if c.get('still') and (w * self._still(b)).sum() > 0: w = w * self._still(b)  # (standing only: the host doesn't move)
         b.clip[idx] = torch.multinomial(w / w.sum(), n, replacement=True, generator=g)
         b.t[idx] = 0
         r = lambda: torch.rand(n, device=dv, generator=g)
@@ -300,6 +301,14 @@ class MjGpuEnv:
             else: qp[idx, j['qa']] = tg[:, i, 0]
         b.qvel[idx] = 0
         b.qfrc[idx] = 0; b.xfrc[idx] = 0
+
+    def _still(self, b):
+        """Per clip, 1 where the host stays put (the root within 5 cm of where it starts: standing, crouching, leaning,
+        turning to aim) and 0 where it walks."""
+        if getattr(b, 'still_of', None) is not b.clips:
+            r0 = b.lay['root'][0]; rt = b.clips[:, :, r0:r0 + 2]
+            b.still_w = ((rt - rt[:, :1]).norm(dim=-1).amax(1) < 0.05).float(); b.still_of = b.clips
+        return b.still_w
 
     def _anim_targets(self, b, f):
         """The clip frame's joint targets: [n, NJ, 4] (balls' quaternions; hinges' angle first; wrists and ankles 0)."""
