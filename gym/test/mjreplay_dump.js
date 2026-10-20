@@ -24,7 +24,7 @@ const { ANIM } = require('../js/clips.js');
     const h = sim.hipsAt, q = sim.hipsQ, k = rig.pol;
     f.push(h.x, h.y, h.z, q.w, q.x, q.y, q.z, rig.root.position.x, rig.root.position.z, rig.root.rotation.y);
     f.push(k.has ? k.aimAt.x : 0, k.has ? k.aimAt.y : 0, k.has ? k.aimAt.z : 0, k.has ? 1 : 0, rig.gunAimW || 0, rig.braceW || 0);
-    f.push(rig.crouchW, rig.lean, Math.hypot(rig.vel.x, rig.vel.z), env.str, Math.sin(rig.phase), Math.cos(rig.phase));
+    f.push(rig.crouchW, rig.lean, Math.hypot(rig.vel.x, rig.vel.z), env.str, Math.sin(rig.phase), Math.cos(rig.phase), 0); // (pose: none)
     return f;
   };
   const out = { gun: sim.gun, wpn: env.w, load: rig.load, limbs: rig.limbs, scale: rig.scale, qpos0: Array.from(d.qpos), qvel0: Array.from(d.qvel), frames: [frame()], acts: [], pelvis: [], obs0: Array.from(obs) };

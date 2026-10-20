@@ -31,7 +31,7 @@ HIST = 3                    # decisions the controller remembers (js/mjpolicy.js
 OFF = 0.35                  # how far (rad) the controller can move a joint's target
 G = 9.81
 LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
-TIERS = ['strong', 'weak', 'onehand', 'collapsed']
+TIERS = ['strong', 'weak', 'onehand', 'collapsed', 'unarmed']  # (the unarmed reported apart, whatever their strength)
 # the recoil each class stands in for (the game's guns, js/data.js WEAPONS): pistols from machine pistols to the .500,
 # rifles from carbines to the Barrett. Drawn on a log scale, so light and heavy both get practice.
 RECOIL = {'pistol': (0.9, 6.0), 'smg': (0.3, 1.2), 'rifle': (0.7, 7.0), 'lmg': (0.3, 1.5), 'shotgun': (2.5, 5.0)}
@@ -126,7 +126,8 @@ class Batch:
             mjm.dof_damping[j['da']:j['da'] + j['nv']] = j['kv']
         self.mjm = mjm
         self.mass = float(mjm.body_mass[1:].sum())
-        self.gun_kg0 = float(gun['kg'])
+        self.armed = gun is not None  # (unarmed: civilians, suspects who've given up or put the gun away)
+        self.gun_kg0 = float(gun['kg']) if gun else 0.0
         mjd = mujoco.MjData(mjm)
         mujoco.mj_forward(mjm, mjd)
         self.m = mjw.put_model(mjm)
@@ -138,8 +139,11 @@ class Batch:
         self.eq = t(d.eq_active) if hasattr(d, 'eq_active') else None
         names = [mjm.body(i).name for i in range(mjm.nbody)]
         self.id = {nm: i for i, nm in enumerate(names)}
-        self.muzzle_off = torch.tensor(gun['muzzle'], device=dev, dtype=torch.float32)
-        self.pistol = bool(gun['pistol'])
+        self.muzzle_off = torch.tensor(gun['muzzle'] if gun else [0, 0, 0], device=dev, dtype=torch.float32)
+        self.pistol = bool(gun and gun['pistol'])
+        # (where the gun is read from: the gun body, or for the unarmed the right hand, which then never fires and carries
+        # nothing extra, so every gun term comes to nothing)
+        self.gid = self.id['gun' if gun else 'handR']
         clips = np.fromfile(os.path.join(CLIPS, f'{cls}.bin'), dtype=np.float32).reshape(meta['episodes'], meta['steps'], meta['frame'])
         self.clips = torch.as_tensor(clips, device=dev)
         lay, o = {}, 0
@@ -167,7 +171,7 @@ class Cfg(dict):
 
 
 class MjGpuEnv:
-    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun'), device='cuda', seed=1, cfg=None, graphs=True, guns=None):
+    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun', 'unarmed'), device='cuda', seed=1, cfg=None, graphs=True, guns=None):
         wp.init()
         self.dev = torch.device(device)
         # torch and warp on one stream (so their work stays in order), and each batch's physics step recorded as a CUDA
@@ -287,7 +291,7 @@ class MjGpuEnv:
         b.vest[idx] = torch.where(geared, vests[torch.randint(0, 5, (n,), device=dv, generator=g)], torch.zeros(n, device=dv))
         b.helmet[idx] = torch.where(geared, helms[torch.randint(0, 4, (n,), device=dv, generator=g)], torch.zeros(n, device=dv))
         b.kg[idx] = b.meta['kg'] * (0.85 + 0.4 * r()); lo, hi = b.recoil_range; hi = max(lo, min(hi, c.get('recoil_max', hi)))  # (the curriculum's cap)
-        b.recoil[idx] = torch.exp(math.log(lo) + (math.log(hi) - math.log(lo)) * r())
+        b.recoil[idx] = torch.exp(math.log(lo) + (math.log(hi) - math.log(lo)) * r()) if b.armed else torch.zeros(n, device=dv)
         b.assist[idx] = c['assist'] * torch.where(r() < 0.25, r(), torch.ones(n, device=dv))  # (some with less help than the stage)
         for k in ('kick', 'onwait', 'burst'): getattr(b, k)[idx] = 0
         b.mstr[idx] = 0.85 + 0.3 * r()  # (motors a little stronger or weaker than the model says: domain randomisation)
@@ -296,7 +300,7 @@ class MjGpuEnv:
         b.act[idx] = 0; b.prev[idx] = 0
         for k in b.ms: b.ms[k][idx] = 0
         b.ms['recopen'][idx] = -1
-        b.ep_tier[idx] = tier_of[b.clip[idx]].float()
+        b.ep_tier[idx] = tier_of[b.clip[idx]].float() if b.armed else torch.full((n,), 4.0, device=dv)
         # the body at the pose, still
         f = self.frame(b)[idx]
         tg = self._anim_targets(b, f)
@@ -317,6 +321,7 @@ class MjGpuEnv:
             rt = b.clips[:, :, r0:r0 + 2]; cm = b.clips[:, :, c0:c0 + 2]
             still = (rt - rt[:, :1]).norm(dim=-1).amax(1) < 0.05
             held = (cm.amax(1) - cm.amin(1)).amax(-1) < 0.1
+            if 'pose' in b.lay: pz = b.clips[:, :, b.lay['pose'][0]]; held = held & (pz.amax(1) == pz.amin(1))  # (and the arms' pose)
             b.kinds = torch.where(still & held, 0, torch.where(still, 1, 2)); b.kinds_of = b.clips
         return b.kinds
 
@@ -358,7 +363,7 @@ class MjGpuEnv:
         kp = self.kp * stiff
         # two hands on the gun
         armL = torch.minimum(b.limbs[:, LIMBS.index('uarmL')], b.limbs[:, LIMBS.index('farmL')])
-        two = (~torch.tensor(b.pistol, device=dv)) & (brace < 0.5) & (armL >= 0.3)
+        two = (~torch.tensor(b.pistol or not b.armed, device=dv)) & (brace < 0.5) & (armL >= 0.3)
         if b.eq is not None and b.eq.shape[-1] > 0: b.eq[:, 0] = two.to(b.eq.dtype)
         broken = {s: torch.minimum(b.limbs[:, LIMBS.index('shin' + s)], b.limbs[:, LIMBS.index('thigh' + s)]) < 0.3 for s in 'LR'}
         a_off = act[:, :self.NA].clamp(-1, 1) * OFF
@@ -444,12 +449,12 @@ class MjGpuEnv:
             hips_q = nlerp(f0[:, L['hips'][0] + 3:L['hips'][0] + 7], f1[:, L['hips'][0] + 3:L['hips'][0] + 7], fr)
             S['helped'] += self._helpers(b, hips_at, hips_q)
             xf[:, ids['chest'], 1] -= b.vest * G; xf[:, ids['neck'], 1] -= b.helmet * G
-            xf[:, ids['gun'], 1] -= (b.kg - b.gun_kg0) * G
+            xf[:, b.gid, 1] -= (b.kg - b.gun_kg0) * G
             if s == 0:
                 # a shot: back along the bore and the muzzle up, for one step (as js/mjsuspect.js recoil); a hit or a shove
-                gq = b.xquat[:, ids['gun']]
+                gq = b.xquat[:, b.gid]
                 back = qrot(gq, self.ez.expand(n, 3)); side = qrot(gq, self.ex.expand(n, 3))
-                xf[:, ids['gun'], 0:3] += back * S['Fg'][:, None]; xf[:, ids['gun'], 3:6] += side * S['Tg'][:, None]
+                xf[:, b.gid, 0:3] += back * S['Fg'][:, None]; xf[:, b.gid, 3:6] += side * S['Tg'][:, None]
                 xf[:, ids['chest'], 0] += S['hdir'][:, 0] * S['Fh']; xf[:, ids['chest'], 2] += S['hdir'][:, 2] * S['Fh']
             self._physics(b)
             # how hard the head and chest come down on the floor
@@ -507,9 +512,9 @@ class MjGpuEnv:
             kn = self.knee[s]
             tg[:, kn, 0] = torch.where(broken[s], torch.minimum(tg[:, kn, 0], torch.full_like(tg[:, kn, 0], -1.1)), tg[:, kn, 0])
         # the gun hand: as far as the wrist reaches toward the target
-        gq, hq = b.xquat[:, ids['gun']], b.xquat[:, ids['handR']]
+        gq, hq = b.xquat[:, b.gid], b.xquat[:, ids['handR']]
         bore = qrot(gq, self.enz.expand(n, 3))
-        want = aim - b.xpos[:, ids['gun']]; want = want / want.norm(dim=-1, keepdim=True).clamp_min(1e-9)
+        want = aim - b.xpos[:, b.gid]; want = want / want.norm(dim=-1, keepdim=True).clamp_min(1e-9)
         b2, w2 = qrot(qconj(hq), bore), qrot(qconj(hq), want)
         pitch = torch.atan2(b2[:, 1] * w2[:, 2] - b2[:, 2] * w2[:, 1], b2[:, 1] * w2[:, 1] + b2[:, 2] * w2[:, 2])
         yw = torch.atan2(b2[:, 0] * w2[:, 1] - b2[:, 1] * w2[:, 0], b2[:, 0] * w2[:, 0] + b2[:, 1] * w2[:, 1])
@@ -553,7 +558,7 @@ class MjGpuEnv:
     def _gun(self, b, aim):
         """The bore and muzzle (world) and the aim error: angle, yaw and pitch (as js/bodypolicy.js aimError)."""
         n, dv, ids = b.n, self.dev, b.id
-        gq, gp = b.xquat[:, ids['gun']], b.xpos[:, ids['gun']]
+        gq, gp = b.xquat[:, b.gid], b.xpos[:, b.gid]
         bore = qrot(gq, self.enz.expand(n, 3))
         muzzle = gp + qrot(gq, b.muzzle_off.expand(n, 3))
         d = aim - muzzle; d = d / d.norm(dim=-1, keepdim=True).clamp_min(1e-9)
@@ -695,7 +700,9 @@ class MjGpuEnv:
             fk = b.clips[b.clip, (b.t + k).clamp(max=b.meta['steps'] - 1)]
             H0 = L['hips'][0]
             out += [to_yaw(fk[:, H0:H0 + 3] - p, yaw), rotvec(qmul(qconj(pq), fk[:, H0 + 3:H0 + 7]))]
-        out.append((b.xpos[:, 1:, 1] < 0.12).float())  # (every body: near the floor)
+        nf = (b.xpos[:, 1:, 1] < 0.12).float()  # (every body: near the floor)
+        if not b.armed: nf = torch.cat([nf[:, :b.id['handR']], torch.zeros(n, 1, device=dv), nf[:, b.id['handR']:]], -1)  # (no gun: its place kept)
+        out.append(nf)
         out.append(info.get('fmax', torch.zeros(n, self.NJ, device=dv)) / self.f)
         out += [b.mstr[:, None], torch.full((n, 1), b.fric, device=dv), b.hitlog, b.assist[:, None], b.follow[:, None]]
         pv = torch.cat(out, -1)
@@ -723,8 +730,9 @@ class MjGpuEnv:
             if done.any():
                 idx = done.nonzero(as_tuple=True)[0]
                 m = b.ms
-                ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=m['errs'][idx] / m['errn'][idx].clamp_min(1),
-                          on=m['on'][idx] / m['errn'][idx].clamp_min(1), rec=m['recs'][idx] / m['recn'][idx].clamp_min(1), shots=m['shots'][idx],
+                nan = lambda num, den: torch.where(den > 0, num / den.clamp_min(1), torch.full_like(num, float('nan')))  # (none: not counted)
+                ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=nan(m['errs'][idx], m['errn'][idx]),
+                          on=nan(m['on'][idx], m['errn'][idx]), rec=nan(m['recs'][idx], m['recn'][idx]), shots=m['shots'][idx],
                           fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx],
                           lag=m['lag'][idx] / m['len'][idx].clamp_min(1))
                 ep = {k: v.clone() for k, v in ep.items()}

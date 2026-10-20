@@ -13,19 +13,25 @@ const fs = require('fs');
 const { load } = require('./load.js');
 load();
 const T = THREE, U = G.U, M = G.MjSuspect;
-const CLASSES = { pistol: 'g19', smg: 'mp5', rifle: 'ak', lmg: 'pkm', shotgun: 'pump' };
+const CLASSES = { pistol: 'g19', smg: 'mp5', rifle: 'ak', lmg: 'pkm', shotgun: 'pump', unarmed: null };
+// the rig's poses (js/rig.js update's p.pose), as a frame records them
+const POSE_IDS = [null, 'surrender', 'behind', 'handsup', 'cower'];
 // the joints the animation sets (not the wrists and ankles: those depend on the body), in order
 const ANIM = M.JOINTS.map((j, i) => [j, i]).filter(([j]) => M.BONE_OF[j.bone]);
-const LAYOUT = [['q', ANIM.reduce((a, [j]) => a + (j.type === 'ball' ? 4 : 1), 0)], ['hips', 7], ['root', 3], ['aim', 4], ['gunAimW', 1], ['braceW', 1], ['cmd', 3], ['str', 1], ['phase', 2]];
+const LAYOUT = [['q', ANIM.reduce((a, [j]) => a + (j.type === 'ball' ? 4 : 1), 0)], ['hips', 7], ['root', 3], ['aim', 4], ['gunAimW', 1], ['braceW', 1], ['cmd', 3], ['str', 1], ['phase', 2], ['pose', 1]];
 const FRAME = LAYOUT.reduce((a, [, n]) => a + n, 0);
 const STEPS = 186, WARM = 30;
-// [crouch, lean]: standing, kneeling, peeking left and right, peeking low left and right
-const POSES = [[0, 0], [1, 0], [0, -1], [0, 1], [1, -1], [1, 1]];
+// [crouch, lean, pose]: standing, kneeling, peeking left and right, peeking low left and right; unarmed (civilians,
+// suspects who've given up or put the gun away): standing, kneeling, hands up standing and kneeling, hands behind the
+// back, cowering
+const POSES = [[0, 0, null], [1, 0, null], [0, -1, null], [0, 1, null], [1, -1, null], [1, 1, null]];
+const POSES_UNARMED = [[0, 0, null], [1, 0, null], [0, 0, 'surrender'], [0, 0, 'behind'], [1, 0, 'handsup'], [1, 0, 'cower']];
 
 function episode(rng, wpn, out, off) {
   const R = rng, rf = (a, b) => a + (b - a) * R();
-  const rig = G.Rig.create({ style: R() < 0.2 ? 'armored' : 'suspect', seed: Math.floor(R() * 1e6), dressed: true });
-  rig.setGun(wpn);
+  const armed = !!wpn;
+  const rig = G.Rig.create({ style: armed ? (R() < 0.2 ? 'armored' : 'suspect') : R() < 0.5 ? 'civ' : 'suspect', seed: Math.floor(R() * 1e6), dressed: true });
+  if (armed) rig.setGun(wpn);
   // strength: a tier, some bleeding across them
   const tier = Math.floor(R() * 4), lo = [0.7, 0.4, 0.3, 0][tier], hi = [1, 0.7, 0.4, 0.3][tier];
   const bleed = R() < 0.3 ? rf(0.02, 0.1) : 0;
@@ -35,10 +41,12 @@ function episode(rng, wpn, out, off) {
   const ty = yaw + rf(-0.3, 0.3), td = rf(3, 18);
   tgt.set(-Math.sin(ty) * td, 0, -Math.cos(ty) * td);
   const tmove = R() < 0.4, tcrouch = R() < 0.25;
-  let walk = R() < 0.25 ? new T.Vector3(rf(-1, 1), 0, rf(-1, 1)).normalize().multiplyScalar(rf(0.3, 1.3)) : null;
+  let walk = R() < 0.25 ? new T.Vector3(rf(-1, 1), 0, rf(-1, 1)).normalize().multiplyScalar(rf(0.3, armed ? 1.3 : 1.6)) : null;
   let crouch = R() < 0.3, leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0, lean = 0, cmdT = rf(1, 3), alert = R() < 0.92;
   const poseEp = R() < 0.5, poseSeq = poseEp && R() < 0.5;
-  const setPose = () => { const [c, l] = POSES[Math.floor(R() * POSES.length)]; crouch = !!c; leanT = l * rf(0.6, 1); };
+  let pose = null;
+  const setPose = () => { const P = armed ? POSES : POSES_UNARMED, [c, l, ps] = P[Math.floor(R() * P.length)]; crouch = !!c; leanT = l * rf(0.6, 1); pose = ps; };
+  if (!armed) { leanT = 0; alert = false; } // (no gun to aim, no corner to peek round)
   if (poseEp) { walk = null; setPose(); }
   const t = new Float64Array(M.JOINTS.length * 4);
   const dt = 1 / 60;
@@ -49,12 +57,12 @@ function episode(rng, wpn, out, off) {
     const tx = tgt.x - pos.x, tz = tgt.z - pos.z;
     yaw += U.angDiff(yaw, Math.atan2(-tx, -tz)) * Math.min(1, dt * 5);
     if (live && poseEp && (cmdT -= dt) <= 0) { cmdT = rf(1, 2.5); if (poseSeq) setPose(); }
-    else if (live && !poseEp && (cmdT -= dt) <= 0) { cmdT = rf(1, 3); if (R() < 0.3) crouch = R() < 0.3; if (R() < 0.3) leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0; if (walk && R() < 0.4) walk.applyAxisAngle(new T.Vector3(0, 1, 0), rf(-2, 2)); if (R() < 0.1) alert = !alert; }
+    else if (live && !poseEp && (cmdT -= dt) <= 0) { cmdT = rf(1, 3); if (R() < 0.3) crouch = R() < 0.3; if (armed && R() < 0.3) leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0; if (walk && R() < 0.4) walk.applyAxisAngle(new T.Vector3(0, 1, 0), rf(-2, 2)); if (armed && R() < 0.1) alert = !alert; }
     lean += (leanT - lean) * Math.min(1, dt * 8);
     if (walk && live && str >= 0.3) pos.addScaledVector(walk, dt * (str < 0.6 ? 0.4 + 0.6 * U.clamp(str / 0.6, 0, 1) : 1));
     const th = tcrouch ? 0.75 : 1.2, aimAt = alert ? new T.Vector3(tgt.x, th, tgt.z) : null;
     const pitch = Math.atan2(th - 1.4, Math.max(1, Math.hypot(tx, tz)));
-    rig.update(dt, { pos: pos.clone(), yaw, pitch, crouch: crouch || str < 0.4, alert, lean: str < 0.4 ? 0 : lean, str: null, aimAt });
+    rig.update(dt, { pos: pos.clone(), yaw, pitch, crouch: crouch || str < 0.4, alert, lean: str < 0.4 ? 0 : lean, str: null, aimAt, pose });
     rig.mjAnimate(dt, str, aimAt);
     if (!live || f % 2 === 1) continue;
     // a frame: the animated targets, the hips' world pose, the host's root, the target, the weights, the commands
@@ -70,6 +78,7 @@ function episode(rng, wpn, out, off) {
     out[o++] = rig.crouchW; out[o++] = rig.lean; out[o++] = Math.hypot(rig.vel.x, rig.vel.z);
     out[o++] = str;
     out[o++] = Math.sin(rig.phase); out[o++] = Math.cos(rig.phase); // (where the walk is in its cycle)
+    out[o++] = POSE_IDS.indexOf(pose);
   }
   return rig;
 }
@@ -81,12 +90,15 @@ if (require.main === module) {
   let rig = null;
   for (let e = 0; e < N; e++) rig = episode(rng, wpn, out, e * STEPS * FRAME);
   fs.writeFileSync(file, Buffer.from(out.buffer));
-  // the gun in the hand (from a standing, aiming rig with this weapon)
-  const r = G.Rig.create({ style: 'suspect', seed: 1, dressed: true }); r.setGun(wpn);
-  for (let i = 0; i < 30; i++) { r.update(1 / 60, { pos: new T.Vector3(), yaw: 0, pitch: 0, alert: true, aimAt: new T.Vector3(0, 1.2, -10) }); r.mjAnimate(1 / 60, 1, new T.Vector3(0, 1.2, -10)); }
-  const w = G.WEAPONS[wpn], d = G.Gunsmith.fromCode(wpn);
-  fs.writeFileSync(file.replace(/\.bin$/, '.json'), JSON.stringify({ cls, wpn, episodes: N, steps: STEPS, frame: FRAME, layout: LAYOUT, gun: M.gunInHand(r), kg: d.weight, recoil: w.recoil, rpm: w.rpm, auto: w.rpm >= 500 && !/PST|SG|SNP|DMR/.test(w.cls),
-    joints: ANIM.map(([j]) => j.name) }));
+  // the gun in the hand (from a standing, aiming rig with this weapon); none for the unarmed
+  let meta = { gun: null, kg: 0, recoil: 0, rpm: 1, auto: false };
+  if (wpn) {
+    const r = G.Rig.create({ style: 'suspect', seed: 1, dressed: true }); r.setGun(wpn);
+    for (let i = 0; i < 30; i++) { r.update(1 / 60, { pos: new T.Vector3(), yaw: 0, pitch: 0, alert: true, aimAt: new T.Vector3(0, 1.2, -10) }); r.mjAnimate(1 / 60, 1, new T.Vector3(0, 1.2, -10)); }
+    const w = G.WEAPONS[wpn], d = G.Gunsmith.fromCode(wpn);
+    meta = { gun: M.gunInHand(r), kg: d.weight, recoil: w.recoil, rpm: w.rpm, auto: w.rpm >= 500 && !/PST|SG|SNP|DMR/.test(w.cls) };
+  }
+  fs.writeFileSync(file.replace(/\.bin$/, '.json'), JSON.stringify({ cls, wpn, episodes: N, steps: STEPS, frame: FRAME, layout: LAYOUT, ...meta, joints: ANIM.map(([j]) => j.name) }));
   void rig;
 }
-module.exports = { CLASSES, LAYOUT, FRAME, STEPS, ANIM };
+module.exports = { CLASSES, LAYOUT, FRAME, STEPS, ANIM, POSE_IDS };

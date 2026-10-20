@@ -14,7 +14,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 GYM = os.path.normpath(os.path.join(HERE, '..'))
 CLIPS = os.path.join(GYM, 'runs', 'clips')
-CLASSES = ['pistol', 'smg', 'rifle', 'lmg', 'shotgun']
+CLASSES = ['pistol', 'smg', 'rifle', 'lmg', 'shotgun', 'unarmed']
 
 
 def main():

@@ -271,6 +271,13 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
   real rig is played through randomised episodes (strength tiers, bleeding out, walking, crouching, leaning, moving
   targets, five weapon classes) and recorded as joint targets at 30 Hz. The animation doesn't depend on the body's state,
   so playing the clips back is exact. 10,000 episodes take seconds.
+  - A sixth class, `unarmed`, covers civilians, suspects who have given up (they drop the gun) and suspects whose gun
+    is put away. Its poses: standing, kneeling, hands up standing (`surrender`) and kneeling (`handsup`), hands behind
+    the back (`behind`), and cowering. The model has no gun body; in the GPU gym the right hand stands in where the gun
+    would be read, so nothing fires and nothing extra is carried.
+  - Unarmed episodes are reported as their own row, `unarmed`, whatever their strength. The stand stages pass only if
+    that row also mostly stays up. Aim figures come only from episodes that aimed.
+  - Each frame records the pose, so a held pose means the arms didn't change either.
 - **The GPU gym** is a torch mirror of `js/mjsuspect.js` on MuJoCo Warp: motors, helpers, gear, the host's firing rule,
   recoil, hits and shoves, limb damage, rewards and per-tier metrics. Each controller step's eight physics steps (torch
   and Warp together) are recorded as one CUDA graph per weapon class. About 120k controller steps a second with 20,000
@@ -323,8 +330,9 @@ python -m bodygym.evaluate runs/mjft --body mj --md runs/mjft/eval.md
 ### In the game
 
 Copy `runs/<name>/mjpolicy.json` to `assets/mjpolicy.json`, then open the game with `?bodypolicy=mj`. MuJoCo loads from
-jsDelivr, pinned. Armed suspects who are fighting then get the MuJoCo body with the learned controller; everyone else,
-and every suspect without the flag, is as before. `node gym/demo/record.js --render --query "reel=mjl"` renders the
+jsDelivr, pinned. Everyone upright then gets the MuJoCo body with the learned controller: suspects fighting, those who
+have given up (hands up, behind the back, kneeling, cowering), and civilians. Bodies lying on the floor (cuffed, being
+taken down) keep the animation. Without the flag, everything is as before. `node gym/demo/record.js --render --query "reel=mjl"` renders the
 killhouse with it (`&mjw=` picks the weights).
 
 ## Tests
@@ -337,7 +345,8 @@ killhouse with it (`&mjw=` picks the weights).
 - `python -m bodygym.check_export runs/<name>`: the exported weights in JS against torch.
 - `node gym/test/mjsuspect.js`: the MuJoCo body on the real rig: how closely it holds the animated pose, its aim, and
   what it does lifted, shoved, weak, crouched and with a broken leg (hand-tuned motors, with and without the helper).
-- `python test/mjparity.py`: the GPU gym's observation against the game's, on the same states.
+- `python test/mjparity.py [unarmed]`: the GPU gym's observation against the game's, on the same states (armed, or
+  unarmed going from hands up to hands behind the back).
 
 ## Results
 

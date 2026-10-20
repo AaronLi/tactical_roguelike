@@ -87,13 +87,13 @@ class Stats:
     KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len', 'lag']
 
     def __init__(self):
-        self.rows = {t: {k: [] for k in self.KEYS} for t in range(4)}
+        self.rows = {t: {k: [] for k in self.KEYS} for t in range(len(TIERS))}
 
     def add(self, ep):
         if not ep: return
         tier = ep['tier'].long().cpu().numpy()
         cols = {k: ep[k].float().cpu().numpy() for k in self.KEYS}
-        for t in range(4):
+        for t in range(len(TIERS)):
             sel = tier == t
             if sel.any():
                 for k in self.KEYS: self.rows[t][k].extend(cols[k][sel].tolist())
@@ -102,7 +102,7 @@ class Stats:
         out = {}
         for t, r in self.rows.items():
             if r['ret']:
-                out[t] = {k: float(np.mean(v[-last:])) for k, v in r.items()} | {'n': len(r['ret'])}
+                out[t] = {k: float(np.nanmean(v[-last:])) if not np.isnan(v[-last:]).all() else float('nan') for k, v in r.items()} | {'n': len(r['ret'])}  # (aim: only episodes that aimed)
         return out
 
 
@@ -232,7 +232,7 @@ def main():
         line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
-            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase == 'stand' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
+            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and (4 not in sm or sm[4]['fell'] < 0.15) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase == 'stand' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
             if ok or in_stage >= 4 * MIN_UPDATES:
                 stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
                 print(f'---- curriculum: stage {stage}: {STAGES[stage]}', flush=True)

@@ -82,6 +82,15 @@
     // (in place: standing under hits and shoves, and the heaviest recoil in the game)
     Object.assign({}, SEG_MJ[1], { ctl: 'mj-learned', title: 'MuJoCo, learned: standing, shoved', sub: 'AK-47 · steel plates · hit by rounds and shoved, nothing holding it up but its feet' }),
     Object.assign({}, SEG_MJ[0], { ctl: 'mj-learned', title: 'MuJoCo, learned: heavy recoil', sub: 'Barrett (recoil 7) · steel plates · standing, firing', wpn: 'barrett' })];
+  // unarmed (?reel=mjl, after the armed): civilians and a suspect who's given up, told to put their hands up, behind
+  // their back, to kneel; and walking
+  SEG_MJL.push(
+    { title: 'MuJoCo, learned: civilian, hands up', sub: 'Unarmed · hands up, behind the back, kneeling, hands on the head, standing', body: 'mj', ctl: 'mj-learned', assist: 0, str: 1, wpn: null, vest: 'none', helmet: 'nohelm', style: 'civ',
+      route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], poses: [[1.5, 'surrender'], [4.5, 'behind'], [7.5, 'handsup'], [10, 'cower'], [12, null]], len: 14 },
+    { title: 'MuJoCo, learned: given up, weakened (45%)', sub: 'Unarmed · hands up, then behind the back, shoved twice', body: 'mj', ctl: 'mj-learned', assist: 0, str: 0.45, wpn: null, vest: 'soft', helmet: 'nohelm',
+      route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], poses: [[0.5, 'surrender'], [5, 'behind']], shoves: [3.5, 7.5], shoveK: 6, len: 11 },
+    { title: 'MuJoCo, learned: civilian walking', sub: 'Unarmed · walking through the rooms', body: 'mj', ctl: 'mj-learned', assist: 0, str: 1, wpn: null, vest: 'none', helmet: 'nohelm', style: 'civ',
+      route: [[2.5, 3], [5, 3], [8, 3], [8, 5]], targets: [], len: 12 });
   const REEL = Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG;
 
   // ---------------------------------------------------------------- the engine, set up as the game does
@@ -150,10 +159,10 @@
   async function runSegment(seg, k, frameOut) {
     const KG = G.Body.GEAR_KG;
     const rig = G.Rig.create({ style: seg.style || 'suspect', seed: 1000 + k * 17, dressed: true });
-    rig.powered = true; rig.setGun(seg.wpn);
+    rig.powered = true; if (seg.wpn) rig.setGun(seg.wpn); // (none: a civilian, or a suspect who's given up)
     rig.setKit(G.Rig.armourKit(seg.vest === 'none' ? null : seg.vest, seg.helmet === 'nohelm' ? null : seg.helmet, seg.style === 'armored'));
     G.R.dynRoot.add(rig.root);
-    const wdef = G.WEAPONS[seg.wpn], build = G.Gunsmith.fromCode(seg.wpn);
+    const wdef = seg.wpn ? G.WEAPONS[seg.wpn] : { name: 'Unarmed', recoil: 0, rpm: 0, cls: '' }, build = seg.wpn ? G.Gunsmith.fromCode(seg.wpn) : { weight: 0 };
     const load = { vest: KG[seg.vest] || 0, helmet: KG[seg.helmet] || 0, gun: build.weight };
     if (seg.ctl === 'learned') { if (!net) throw new Error('no policy weights'); G.BodyPolicy.attach(rig, { recoil: wdef.recoil }, load); }
     if (seg.body === 'mj') { rig.mj = true; rig.assist = seg.assist || 0; rig.follow = seg.assist ? 1 : 0; rig.limbs = seg.limbs || null; rig.load = load; rig.wpn = { recoil: wdef.recoil }; if (seg.ctl === 'mj-learned') G.MjPolicy.attach(rig); }
@@ -229,9 +238,12 @@
         st.event = { text: 'SHOVED', t: 0.8 };
       }
       if (st.event && (st.event.t -= DT) <= 0) st.event = null;
-      const aimAt = cur ? cur.aim.clone() : null;
+      const aimAt = cur && seg.wpn ? cur.aim.clone() : null;
+      // told what to do: hands up, behind the back, kneel, cower (seg.poses: [from s, pose])
+      let pose = null;
+      if (seg.poses) for (const [ts, ps] of seg.poses) if (t >= ts) pose = ps;
       const pitch = aimAt ? Math.atan2(aimAt.y - 1.4 * rig.scale, Math.max(1, Math.hypot(aimAt.x - pos.x, aimAt.z - pos.z))) : 0;
-      rig.update(DT, { pos: pos.clone(), yaw, pitch, crouch, alert: true, lean: str < 0.4 ? 0 : lean, str, aimAt });
+      rig.update(DT, { pos: pos.clone(), yaw, pitch, crouch, alert: !!seg.wpn, lean: str < 0.4 ? 0 : lean, str, aimAt, pose });
       // the host's firing (js/server.js onTarget, kickOf, kickBack)
       const mm = U.clamp(str / 0.6, 0, 1);
       kick *= Math.exp(-(str >= 0.4 ? 7 : 4) * (0.4 + 0.6 * mm) * DT);

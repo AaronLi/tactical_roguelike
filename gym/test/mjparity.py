@@ -1,7 +1,7 @@
 """The MuJoCo body's observation: the GPU gym (bodygym/mjgpu.py) against the game's (js/mjpolicy.js), on the same states.
 A suspect is run in Node on the WebAssembly build (gym/test/mjparity_dump.js); its states go into a GPU batch, and the
 two observations must agree, number by number.
-    python test/mjparity.py
+    python test/mjparity.py [unarmed]
 """
 import json
 import os
@@ -16,10 +16,12 @@ sys.path.insert(0, os.path.join(HERE, '..'))
 from bodygym.mjgpu import MjGpuEnv, LIMBS  # noqa: E402
 import mujoco_warp as mjw  # noqa: E402
 
-dump = json.loads(subprocess.run(['node', os.path.join(HERE, 'mjparity_dump.js')], capture_output=True, text=True, check=True, cwd=os.path.join(HERE, '..', '..')).stdout)
+UNARMED = 'unarmed' in sys.argv
+dump = json.loads(subprocess.run(['node', os.path.join(HERE, 'mjparity_dump.js')] + (['unarmed'] if UNARMED else []), capture_output=True, text=True, check=True, cwd=os.path.join(HERE, '..', '..')).stdout)
 S = dump['states']
 n = len(S)
-env = MjGpuEnv(per_class=n, classes=('rifle',), graphs=False, guns={'rifle': dump['gun']})
+cls = 'unarmed' if UNARMED else 'rifle'
+env = MjGpuEnv(per_class=n, classes=(cls,), graphs=False, guns=None if UNARMED else {cls: dump['gun']})
 b = env.batches[0]
 dv = env.dev
 T = lambda x: torch.tensor(np.array(x, dtype=np.float32), device=dv)
