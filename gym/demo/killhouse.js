@@ -153,7 +153,7 @@
     const wdef = G.WEAPONS[seg.wpn], build = G.Gunsmith.fromCode(seg.wpn);
     const load = { vest: KG[seg.vest] || 0, helmet: KG[seg.helmet] || 0, gun: build.weight };
     if (seg.ctl === 'learned') { if (!net) throw new Error('no policy weights'); G.BodyPolicy.attach(rig, { recoil: wdef.recoil }, load); }
-    if (seg.body === 'mj') { rig.mj = true; rig.assist = seg.assist || 0; rig.follow = 1; rig.limbs = seg.limbs || null; rig.load = load; rig.wpn = { recoil: wdef.recoil }; if (seg.ctl === 'mj-learned') G.MjPolicy.attach(rig); }
+    if (seg.body === 'mj') { rig.mj = true; rig.assist = seg.assist || 0; rig.follow = seg.assist ? 1 : 0; rig.limbs = seg.limbs || null; rig.load = load; rig.wpn = { recoil: wdef.recoil }; if (seg.ctl === 'mj-learned') G.MjPolicy.attach(rig); }
     const route = seg.route.map(([x, z]) => new T.Vector3(m(x - 0.5) + 1, 0, m(z - 0.5) + 1));
     const pos = route[0].clone(), last = route[route.length - 1];
     const tgs = seg.targets.map(([x, z, delay]) => Object.assign(makeTarget(m(x - 0.5) + 1, m(z - 0.5) + 1, last), { delay }));

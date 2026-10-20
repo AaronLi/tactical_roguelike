@@ -13,7 +13,8 @@
 //   hands, feet and head from the pelvis (yaw frame); which feet are down
 //   the gun: bore and the way to the target (yaw frame), distance, aim error (yaw, pitch), time since the last shot
 //   strength, the ten limbs' health, the gun (kg, recoil, pistol), armour (vest, helmet), the helper, two hands on the
-//   gun, aim weight, brace weight; the animation's crouch, lean and speed; and its own last action
+//   gun, aim weight, brace weight; the animation's crouch, lean and speed; its own last action; and where the host is
+//   taking them: their velocity and turning rate, and the animated hips' velocity, over the last 1/30 s
 (function (root) {
   const T = THREE;
   const M = () => root.G.MjSuspect;
@@ -22,7 +23,7 @@
   const quatAt = (a, i, out) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]);
   function sizes() {
     const J = M().JOINTS, nb = J.filter((j) => j.type === 'ball').length, nh = J.length - nb, nv = M().NA;
-    return { nb, nh, nv, OBS: 1 + 3 + 3 + 3 + (nb * 4 + nh) + nv + nv + 6 + 15 + 2 + 10 + 20 + 3 + (nv + 4), ACT: nv + 4 };
+    return { nb, nh, nv, OBS: 1 + 3 + 3 + 3 + (nb * 4 + nh) + nv + nv + 6 + 15 + 2 + 10 + 20 + 3 + (nv + 4) + 6, ACT: nv + 4 };
   }
   // the turn from quaternion a to b (both THREE), as a rotation vector in a's frame, into out
   function turn(a, b, out) {
@@ -82,6 +83,16 @@
     o[k++] = rig.crouchW; o[k++] = rig.lean; o[k++] = Math.min(Math.hypot(rig.vel.x, rig.vel.z), 6) / 3;
     const a = sim.act;
     for (let i = 0; i < ACT; i++) o[k++] = a ? a[i] : 0;
+    // where the host is taking them (over the last 1/30 s: the trail's entry nearest that long ago)
+    const tr = sim.trail || [], now = tr[tr.length - 1];
+    let then = null;
+    for (const e of tr) if (now && now.t - e.t >= 1 / 30 - 1e-6) then = e;
+    if (now && then) {
+      const h = now.t - then.t, vx = (now.x - then.x) / h, vz = (now.z - then.z) / h;
+      o[k++] = (vx * c - vz * s) / 3; o[k++] = (vx * s + vz * c) / 3;
+      o[k++] = Math.atan2(Math.sin(now.y - then.y), Math.cos(now.y - then.y)) / h;
+      yawv((now.h.x - then.h.x) / h / 3, (now.h.y - then.h.y) / h / 3, (now.h.z - then.h.z) / h / 3);
+    } else { for (let i = 0; i < 6; i++) o[k++] = 0; }
     if (k !== OBS) throw new Error(`observe: ${k} != ${OBS}`);
     return o;
   }

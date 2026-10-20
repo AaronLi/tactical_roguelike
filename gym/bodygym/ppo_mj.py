@@ -25,7 +25,25 @@ from .ppo import Agent, export_json
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
 STAGES = [dict(assist=1.0, hits=0.2, shoves=0.03), dict(assist=0.7, hits=0.3, shoves=0.05), dict(assist=0.45, hits=0.3, shoves=0.07),
           dict(assist=0.25, hits=0.4, shoves=0.1), dict(assist=0.1, hits=0.4, shoves=0.1), dict(assist=0.0, hits=0.4, shoves=0.12)]
+# walking (--phase walk): no assist, the follow helper eased to nothing; passed when falls are rare and the body keeps
+# within 0.4 m of where the host has it
+WALK = [dict(assist=0.0, follow=1.0, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.6, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.3, hits=0.4, shoves=0.12),
+        dict(assist=0.0, follow=0.1, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.0, hits=0.4, shoves=0.12)]
 MIN_UPDATES = 60
+
+
+def widen(src, dst):
+    """Grow a trained Agent into a wider one that computes exactly the same thing to start with: the old weights in the
+    corner of each layer, the new units' outgoing weights zero (and their incoming small and random)."""
+    for net in ('actor', 'critic'):
+        old = [m for m in getattr(src, net) if isinstance(m, nn.Linear)]
+        new = [m for m in getattr(dst, net) if isinstance(m, nn.Linear)]
+        with torch.no_grad():
+            for i, (o, n) in enumerate(zip(old, new)):
+                n.weight.mul_(0.1 if i < len(new) - 1 else 0.0); n.bias.zero_()
+                n.weight[:, o.in_features:] = 0  # (what new units feed forward: nothing, yet)
+                n.weight[:o.out_features, :o.in_features] = o.weight; n.bias[:o.out_features] = o.bias
+    dst.log_std.data.copy_(src.log_std.data)
 
 
 class TorchNorm:
@@ -57,7 +75,7 @@ class TorchNorm:
 
 
 class Stats:
-    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len']
+    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len', 'lag']
 
     def __init__(self):
         self.rows = {t: {k: [] for k in self.KEYS} for t in range(4)}
@@ -99,7 +117,11 @@ def main():
     ap.add_argument('--save', type=int, default=20)
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--phase', default='stand', choices=['stand', 'walk'], help='walk: no assist, the follow helper eased off (WALK)')
+    ap.add_argument('--init', default=None, help='start from this checkpoint (widened to --hidden if that is wider)')
     a = ap.parse_args()
+    global STAGES
+    if a.phase == 'walk': STAGES = WALK
 
     out = os.path.join(RUNS, a.name)
     os.makedirs(out, exist_ok=True)
@@ -108,8 +130,18 @@ def main():
     env = MjGpuEnv(per_class=a.per, seed=a.seed, cfg=dict(STAGES[stage]))
     dev = env.dev
     agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')]).to(dev)
-    opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     norm, ret_var = TorchNorm(env.OBS, dev), TorchNorm(1, dev)
+    if a.init:
+        s0 = torch.load(a.init, map_location=dev, weights_only=False)
+        src = Agent(s0['obs'], env.ACT, s0['hidden']).to(dev); src.load_state_dict(s0['agent'])
+        if list(s0['hidden']) == agent.hidden and s0['obs'] == env.OBS: agent.load_state_dict(s0['agent'])
+        else: widen(src, agent)
+        norm.load(s0['norm']); ret_var.load(s0['ret'])
+        if s0['obs'] < env.OBS:  # (new inputs, appended: their running statistics start fresh)
+            k = env.OBS - s0['obs']
+            norm.mean = torch.cat([norm.mean, torch.zeros(k, device=dev, dtype=norm.mean.dtype)]); norm.var = torch.cat([norm.var, torch.ones(k, device=dev, dtype=norm.var.dtype)])
+        print(f"from {a.init} ({s0['hidden']} -> {agent.hidden}): {s0['total']:,} steps before", flush=True)
+    opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     update, total, in_stage = 0, 0, 0
     ck = os.path.join(out, 'latest.pt')
     if a.resume and os.path.exists(ck):
@@ -176,10 +208,10 @@ def main():
         for t, m in sm.items():
             w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
-        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} fell {m['fell']:.2f} help {m['helped']:.2f}" for t, m in sm.items())
-        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
+        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
+        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
-            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and sm.get(0, {}).get('on', 0) >= 0.4
+            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase != 'walk' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
             if ok or in_stage >= 4 * MIN_UPDATES:
                 stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
                 print(f'---- curriculum: stage {stage}, assist {env.cfg["assist"]}', flush=True)
@@ -189,7 +221,7 @@ def main():
                  'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT}
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
-            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'hidden': agent.hidden, 'body': 'mujoco'})
+            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco'})
         if done_now: break
     log.close()
     print(f'done: {total:,} steps in {(time.time() - t0) / 60:.1f} min -> {out}')

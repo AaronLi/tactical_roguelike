@@ -32,13 +32,17 @@ b.shotT[:] = T([s['shotT'] for s in S]); b.act = T([s['act'] for s in S])
 F = b.meta['frame']; L = b.lay
 f = torch.zeros(n, F, device=dv)
 f[:, L['hips'][0]:L['hips'][1]] = T([s['hips'] for s in S]); f[:, L['cmd'][0]:L['cmd'][1]] = T([s['cmd'] for s in S])
+fp = f.clone()
+now, then = T([s['trail']['now'] for s in S]), T([s['trail']['then'] for s in S])
+f[:, L['root'][0]:L['root'][1]] = now[:, 0:3]; fp[:, L['root'][0]:L['root'][1]] = then[:, 0:3]
+fp[:, L['hips'][0]:L['hips'][0] + 3] = f[:, L['hips'][0]:L['hips'][0] + 3] - (now[:, 3:6] - then[:, 3:6])
 info = dict(str=T([s['str'] for s in S]), yaw=T([s['yaw'] for s in S]), aim=T([s['aim'] for s in S]), has=T([s['has'] for s in S]) > 0.5,
-            gaw=T([s['gunAimW'] for s in S]), brace=T([s['braceW'] for s in S]), f0=f, two=T([s['two'] for s in S]) > 0.5, impact=torch.zeros(n, device=dv))
+            gaw=T([s['gunAimW'] for s in S]), brace=T([s['braceW'] for s in S]), f0=f, fp=fp, two=T([s['two'] for s in S]) > 0.5, impact=torch.zeros(n, device=dv))
 obs, _ = env._observe(b, info)
 js = T([s['obs'] for s in S])
 d = (obs - js).abs()
 names = (['pelvis y'] + ['up'] * 3 + ['vel'] * 3 + ['spin'] * 3 + ['joint q'] * 40 + ['joint v'] * 33 + ['joint err'] * 33 + ['hips at'] * 3 + ['hips turn'] * 3
-         + ['ends'] * 15 + ['feet down'] * 2 + ['gun'] * 10 + ['person'] * 20 + ['cmd'] * 3 + ['act'] * env.ACT)
+         + ['ends'] * 15 + ['feet down'] * 2 + ['gun'] * 10 + ['person'] * 20 + ['cmd'] * 3 + ['act'] * env.ACT + ['host motion'] * 6)
 worst = d.max(0).values
 bad = [(i, names[i] if i < len(names) else '?', float(worst[i])) for i in range(env.OBS) if worst[i] > 1e-3]
 print(f'{n} states, {env.OBS} numbers each: max |GPU - JS| = {float(d.max()):.2e}')

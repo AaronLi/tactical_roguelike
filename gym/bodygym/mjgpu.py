@@ -160,7 +160,7 @@ class MjGpuEnv:
         self.NA = sum(j['nv'] for j in self.J)
         self.ACT = self.NA + 4
         nb = sum(1 for j in self.J if j['type'] == 'ball'); nh = self.NJ - nb
-        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT
+        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT + 6
         self.batches = [Batch(c, per_class, self.J, self.dev, seed * 100 + i, (guns or {}).get(c)) for i, c in enumerate(classes)]
         self.N = per_class * len(classes)
         self.cfg = dict(assist=1.0, follow=1.0, limb_p=0.35, gear_p=0.5, hits=0.4, shoves=0.1, shove_k=6.0, tiers=[1, 1, 1, 1])
@@ -220,7 +220,7 @@ class MjGpuEnv:
         b.act = z(self.ACT); b.prev = z(self.ACT)
         b.kick = z(); b.cool = z(); b.onwait = z(); b.burst = z(); b.shotT = z() + 9
         b.target = z(self.NJ, 4)
-        b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len')}
+        b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len', 'lag')}
         b.ms['recopen'] -= 1
         b.ep_tier = z()
         b.helped_step = z()
@@ -299,7 +299,10 @@ class MjGpuEnv:
         # muscles: torque limits (strength, limb damage), stiffness from the action
         hv = b.limbs[:, self.limb_idx]
         h = torch.where(hv < 0.3, hv * 0.5, hv).clamp_min(0.02)
-        fmax = self.f * str_.clamp_min(0.02)[:, None] * h
+        # strength's share of the torque, by muscle group (as js/mjsuspect.js strengthOf)
+        sm = lambda a, b_, x: ((x - a) / (b_ - a)).clamp(0, 1) ** 2 * (3 - 2 * ((x - a) / (b_ - a)).clamp(0, 1))
+        s_leg, s_arm = 0.15 + 0.85 * sm(0.15, 0.6, str_), 0.3 + 0.7 * sm(0.1, 0.6, str_)
+        fmax = self.f * torch.where(self.group >= 2, s_arm[:, None], s_leg[:, None]) * h
         stiff = torch.pow(2.0, act[:, self.NA + self.group].clamp(-1, 1))
         kp = self.kp * stiff
         # two hands on the gun
@@ -356,7 +359,7 @@ class MjGpuEnv:
         b.helped_step = S['helped'] / SUB
         b.target = S['tg'].clone()
         b.t += 1
-        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, two=two, impact=S['impact'].clone(), fmax=fmax)
+        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, fp=f0, two=two, impact=S['impact'].clone(), fmax=fmax)
 
     def _sub(self, b):
         """The eight physics steps of a controller step, from b.S only (so they can be captured as one CUDA graph)."""
@@ -538,6 +541,12 @@ class MjGpuEnv:
         cmd = f[:, L['cmd'][0]:L['cmd'][1]]
         o += [cmd[:, 0:2], (cmd[:, 2:3].clamp(max=6) / 3)]
         o.append(b.act)
+        # where the host is taking them: their velocity and turning rate, the animated hips' velocity (over 1/30 s)
+        fp, R0, H0 = info['fp'], L['root'][0], L['hips'][0]
+        rv = torch.stack([f[:, R0] - fp[:, R0], torch.zeros_like(f[:, R0]), f[:, R0 + 1] - fp[:, R0 + 1]], -1) * 30
+        ry = to_yaw(rv, yaw) / 3
+        dyaw = f[:, R0 + 2] - fp[:, R0 + 2]
+        o += [ry[:, 0:1], ry[:, 2:3], (torch.atan2(torch.sin(dyaw), torch.cos(dyaw)) * 30)[:, None], to_yaw((f[:, H0:H0 + 3] - fp[:, H0:H0 + 3]) * 30, yaw) / 3]
         out = torch.cat(o, -1)
         assert out.shape[1] == self.OBS, out.shape
         return out, (ang, ey, ep)
@@ -560,13 +569,17 @@ class MjGpuEnv:
         dh = b.xpos[:, P, 1] - f[:, L['hips'][0] + 1]
         dq = rotvec(qmul(qconj(b.xquat[:, P]), f[:, L['hips'][0] + 3:L['hips'][0] + 7])).norm(dim=-1)
         r += 0.3 * torch.exp(-(dh / 0.1) ** 2) * torch.exp(-(dq / 0.3) ** 2)
+        # keeping up: the body where the host has the suspect (the animation's hips, on the floor), on its own feet
+        lag = (b.xpos[:, P, [0, 2]] - f[:, [L['hips'][0], L['hips'][0] + 2]]).norm(dim=-1)
+        r += 0.4 * torch.exp(-(lag / 0.25) ** 2)
+        lost = lag > 1.5
         # standing, while they have the strength to (blended across the collapse point: no cliff)
         wup = ((str_ - 0.25) / 0.15).clamp(0, 1)
         up = qrot(b.xquat[:, P], torch.tensor([0., 1., 0.], device=dv).expand(n, 3))[:, 1]
         r += 0.2 * wup * up + 0.1 * wup
         head = b.xpos[:, b.id['neck'], 1]
         fell = (wup > 0.5) & (head < 0.75) & (b.limbs[:, :4].min(-1).values >= 0.3)
-        r -= 10 * wup * fell.float()
+        r -= 10 * wup * fell.float() + 5 * lost.float()
         r -= (1 - wup) * 0.5 * (info['impact'] - 1.5).clamp_min(0) ** 2
         # the helper, and effort
         r -= 1.0 * b.helped_step
@@ -576,7 +589,7 @@ class MjGpuEnv:
         r = torch.where(bad, torch.full_like(r, -10), r)
         # metrics
         m = b.ms
-        m['ret'] += r; m['len'] += 1; m['helped'] += b.helped_step
+        m['ret'] += r; m['len'] += 1; m['helped'] += b.helped_step; m['lag'] += lag
         m['errs'] += torch.where(engaged, ang, torch.zeros_like(ang)); m['errn'] += engaged.float(); m['on'] += (engaged & (ang < 4)).float()
         ro = m['recopen'] >= 0
         m['recopen'] = torch.where(ro, m['recopen'] + SUB * STEP, m['recopen'])
@@ -585,7 +598,7 @@ class MjGpuEnv:
         m['recopen'] = torch.where(done_rec, torch.full_like(ang, -1), m['recopen'])
         m['fell'] = torch.maximum(m['fell'], fell.float()); m['impact'] = torch.maximum(m['impact'], info['impact'])
         trunc = b.t >= b.meta['steps'] - 1
-        term = fell | bad
+        term = fell | bad | lost
         return r, term, trunc
 
     # ---------------------------------------------------------------- the public face
@@ -603,7 +616,7 @@ class MjGpuEnv:
         f = self.frame(b); L = b.lay
         n = b.n
         return dict(str=f[:, L['str'][0]], yaw=f[:, L['root'][0] + 2], aim=f[:, L['aim'][0]:L['aim'][0] + 3], has=f[:, L['aim'][0] + 3] > 0.5,
-                    gaw=f[:, L['gunAimW'][0]], brace=f[:, L['braceW'][0]], f0=f, two=torch.zeros(n, dtype=torch.bool, device=self.dev),
+                    gaw=f[:, L['gunAimW'][0]], brace=f[:, L['braceW'][0]], f0=f, fp=f, two=torch.zeros(n, dtype=torch.bool, device=self.dev),
                     impact=torch.zeros(n, device=self.dev))
 
     def step(self, act):
@@ -621,7 +634,8 @@ class MjGpuEnv:
                 m = b.ms
                 ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=m['errs'][idx] / m['errn'][idx].clamp_min(1),
                           on=m['on'][idx] / m['errn'][idx].clamp_min(1), rec=m['recs'][idx] / m['recn'][idx].clamp_min(1), shots=m['shots'][idx],
-                          fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx])
+                          fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx],
+                          lag=m['lag'][idx] / m['len'][idx].clamp_min(1))
                 ep = {k: v.clone() for k, v in ep.items()}
                 self._sample(b, idx)
                 mjw.forward(b.m, b.d)

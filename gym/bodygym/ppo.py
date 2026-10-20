@@ -90,7 +90,7 @@ class Agent(nn.Module):
 class TierStats:
     """What finished episodes came to, by strength tier."""
 
-    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'effort']
+    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'effort', 'lag']
 
     def __init__(self):
         self.rows = {t: [] for t in range(4)}
@@ -258,7 +258,7 @@ def main():
         for t, m in sm.items():
             w.writerow([update, total, round(mins, 2), stage, sps, TIERS[t], m['n']] + [round(m[k], 4) for k in TierStats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
-        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} rec {m['rec']:.2f} fell {m['fell']:.2f}" for t, m in sm.items())
+        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} rec {m['rec']:.2f} fell {m['fell']:.2f}" + (f" lag {m['lag']:.2f}" if m['lag'] == m['lag'] else '') for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:6.1f}M {mins:5.1f}m s{stage} {sps:6d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES[stage]:
             act = [t for t, wt in enumerate(STAGES[stage]['tiers']) if wt > 0 and t in sm]

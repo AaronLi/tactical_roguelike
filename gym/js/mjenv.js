@@ -10,7 +10,7 @@ load();
 const T = THREE, U = G.U, M = () => G.MjSuspect, P = () => G.MjPolicy;
 const CLASSES = { pistol: ['g19', 'usp', 'm1911'], smg: ['mp5', 'uzi', 'mac10'], rifle: ['ak', 'm4', 'scar'], lmg: ['pkm', 'm249'], shotgun: ['pump', 'saiga'] };
 const LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck'];
-const DEFAULT_CFG = { assist: 0, follow: 1, limb_p: 0.35, gear_p: 0.5, hits: 0.4, shoves: 0.12, shove_k: 6, tiers: [1, 1, 1, 1], boxes: 0.3, len: 6 };
+const DEFAULT_CFG = { assist: 0, follow: 0, limb_p: 0.35, gear_p: 0.5, hits: 0.4, shoves: 0.12, shove_k: 6, tiers: [1, 1, 1, 1], boxes: 0.3, len: 6 };
 
 class MjEnv {
   constructor(seed = 1) { this.rng = U.rng(seed); this.cfg = Object.assign({}, DEFAULT_CFG); this.act = new Float32Array(P().sizes().ACT); this.obs = new Float32Array(P().sizes().OBS); }
@@ -51,7 +51,7 @@ class MjEnv {
     this.walk = R() < 0.25 ? new T.Vector3(this.rf(-1, 1), 0, this.rf(-1, 1)).normalize().multiplyScalar(this.rf(0.3, 1.3)) : null;
     this.crouch = R() < 0.3; this.leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * this.rf(0.5, 1) : 0; this.lean = 0; this.cmdT = this.rf(1, 3); this.alert = R() < 0.92;
     this.kick = 0; this.onWait = 0; this.cool = this.rf(0.2, 0.6); this.burst = 0; this.t = 0; this.steps = 0;
-    this.m = { ret: 0, errs: 0, errn: 0, on: 0, shots: 0, recs: 0, recn: 0, recopen: -1, fell: 0, impact: 0, helped: 0 };
+    this.m = { ret: 0, errs: 0, errn: 0, on: 0, shots: 0, recs: 0, recn: 0, recopen: -1, fell: 0, impact: 0, helped: 0, lag: 0 };
     this.act.fill(0); this.prevA = new Float32Array(this.act.length);
     // settle at the pose (a few frames, the animation running)
     for (let i = 0; i < 30; i++) this.frame(true);
@@ -141,6 +141,11 @@ class MjEnv {
     const pq = new T.Quaternion(d.xquat[id.pelvis * 4 + 1], d.xquat[id.pelvis * 4 + 2], d.xquat[id.pelvis * 4 + 3], d.xquat[id.pelvis * 4]);
     const dh = d.xpos[id.pelvis * 3 + 1] - sim.hipsAt.y, dq = P().turn(pq, sim.hipsQ, new T.Vector3()).length();
     r += 0.3 * Math.exp(-((dh / 0.1) ** 2)) * Math.exp(-((dq / 0.3) ** 2));
+    // keeping up with where the host has them, on its own feet
+    const lag = Math.hypot(d.xpos[id.pelvis * 3] - sim.hipsAt.x, d.xpos[id.pelvis * 3 + 2] - sim.hipsAt.z), lost = lag > 1.5;
+    r += 0.4 * Math.exp(-((lag / 0.25) ** 2));
+    if (lost) r -= 5;
+    this.m.lag += lag;
     const wup = U.clamp((str - 0.25) / 0.15, 0, 1), up = new T.Vector3(0, 1, 0).applyQuaternion(pq).y;
     r += 0.2 * wup * up + 0.1 * wup;
     const L = rig.limbs || {}, legs = Math.min(...['thighL', 'shinL', 'thighR', 'shinR'].map((l) => (L[l] == null ? 1 : L[l])));
@@ -156,14 +161,14 @@ class MjEnv {
     if (this.m.recopen >= 0) { this.m.recopen += 1 / 30; if (engaged && (e < 4 || this.m.recopen > 1)) { this.m.recs += Math.min(1, this.m.recopen); this.m.recn++; this.m.recopen = -1; } }
     const bad = !Number.isFinite(d.qpos[0]) || Math.abs(d.qpos[1]) > 50;
     if (bad) r = -10;
-    const term = fell || bad, trunc = !term && this.steps >= 185;
+    const term = fell || bad || lost, trunc = !term && this.steps >= 185;
     P().observe(rig, sim, this.obs);
     return { obs: this.obs, r, term, trunc };
   }
   summary() {
     const m = this.m;
     return { tier: this.tier, str0: this.str, ret: m.ret, len: this.steps, err: m.errn ? m.errs / m.errn : NaN, on: m.errn ? m.on / m.errn : NaN,
-      rec: m.recn ? m.recs / m.recn : NaN, shots: m.shots, fell: m.fell, impact: m.impact, effort: 0, kg: this.rig.load.gun };
+      rec: m.recn ? m.recs / m.recn : NaN, shots: m.shots, fell: m.fell, impact: m.impact, effort: 0, kg: this.rig.load.gun, lag: this.steps ? m.lag / this.steps : NaN };
   }
 }
 module.exports = { MjEnv, loadMujoco, DEFAULT_CFG };

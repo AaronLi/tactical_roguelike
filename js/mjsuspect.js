@@ -10,10 +10,10 @@
 //   - the motors' torque limits are set by strength and limb damage (rig.limbs), the gun's weight is on the hand,
 //     armour on the chest and head, and the off hand holds the forend while they're two-handed.
 //   - a controller (rig.ctl: the learned one) can move each joint's target and stiffen or relax muscle groups.
-//   - helpers, applied to the hips: `follow` keeps the body with the host's position and facing (sideways and
-//     turning only, as stepping would: the host decides where suspects are), and `assist` holds it up and upright (a
-//     training wheel, eased to nothing in training). Both only while they're standing: a foot planted, the hips up,
-//     the trunk upright. A body that's down gets no help at all (no dragging, no turning, no lifting).
+//   - helpers, applied to the hips: training wheels only, off in the game (rig.follow, rig.assist: 0). `follow`
+//     moves the body sideways and turns it toward the host's position and facing; `assist` holds it up and upright.
+//     Training eases both to nothing: the controller walks the body where the host has the suspect, on its own feet.
+//     Even in training they act only while standing (a foot planted, the hips up, the trunk upright).
 //   - shots (recoil) and hits are impulses on the gun and the chest.
 //   - it steps in fixed 1/240 s steps (4 a frame at 60 fps, 8 per controller decision at 30 Hz), then poses the rig's
 //     bones and the gun from the bodies.
@@ -145,6 +145,11 @@
     }
   }
   const WRIST_X = JOINTS.findIndex((j) => j.name === 'handR_x'), KNEE = { L: JOINTS.findIndex((j) => j.name === 'shinL_x'), R: JOINTS.findIndex((j) => j.name === 'shinR_x') };
+  // How much of their torque strength leaves them, by muscle group: not a straight line to nothing. Legs and trunk
+  // are about full from 0.6, 59% at 0.4, 37% at 0.3 (struggling to stay up: the game's collapse point) and too weak
+  // to stand below 0.2; arms keep more (65% at 0.35: a pistol can still come up). The GPU gym has the same curve.
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  function strengthOf(str, group) { return group >= 2 ? 0.3 + 0.7 * smooth(0.1, 0.6, str) : 0.15 + 0.85 * smooth(0.15, 0.6, str); }
   // what the person can do: every joint's torque limit by strength and limb damage; the controller's stiffness (it can
   // stiffen or relax a muscle group's spring, 0.5x to 2x, within the torque it has); the joints' damping (MuJoCo's own, so the
   // integrator takes it implicitly: done by hand, between the light pelvis and the stiff hips, it shakes itself apart)
@@ -152,7 +157,7 @@
     const L = rig.limbs || {}, act = sim.act, dd = sim.model.dof_damping;
     for (let i = 0; i < JOINTS.length; i++) {
       const j = JOINTS[i], hv = L[LIMB[i]], h = hv == null ? 1 : Math.max(0.02, hv < 0.3 ? hv * 0.5 : hv);
-      sim.fmax[i] = j.f * Math.max(0.02, str) * h;
+      sim.fmax[i] = j.f * strengthOf(str, GROUP[i]) * h;
       sim.stiff[i] = act ? Math.pow(2, Math.max(-1, Math.min(1, act[NA + GROUP[i]]))) : 1;
       for (let c = 0; c < j.nv; c++) dd[j.da + c] = j.kv; // (the same whatever the stiffness: the GPU gym can't vary it per body)
     }
@@ -199,6 +204,10 @@
     sim.lastHips = (sim.lastHips || new T.Vector3()).copy(_p);
     const hipsAt = _p.clone(), hipsQ = rig.hips.getWorldQuaternion(new T.Quaternion());
     sim.hipsAt = hipsAt; sim.hipsQ = hipsQ; // (the animation's hips: the helpers pull toward them, the controller sees them)
+    // where the host has had them lately (the controller sees how they're moving and turning: js/mjpolicy.js)
+    sim.clock = (sim.clock || 0) + dt;
+    (sim.trail || (sim.trail = [])).push({ t: sim.clock, h: hipsAt.clone(), x: rig.root.position.x, z: rig.root.position.z, y: rig.root.rotation.y });
+    if (sim.trail.length > 8) sim.trail.shift();
     targets(rig, sim, aimAt);
     muscles(rig, sim, str);
     // two hands on the gun: the off hand on the forend, while they have the strength (or never, with a pistol)
@@ -229,7 +238,7 @@
     xf[b] = xf[b + 1] = xf[b + 2] = xf[b + 3] = xf[b + 4] = xf[b + 5] = 0;
     xf[id.chest * 6 + 1] = -(L.vest || 0) * g; xf[id.neck * 6 + 1] = -(L.helmet || 0) * g;
     if (!sim.grounded) return;
-    const follow = o.follow == null ? (rig.follow == null ? 1 : rig.follow) : o.follow, assist = o.assist == null ? (rig.assist || 0) : o.assist;
+    const follow = o.follow == null ? (rig.follow || 0) : o.follow, assist = o.assist == null ? (rig.assist || 0) : o.assist; // (both training wheels: 0 in the game)
     const px = data.xpos[id.pelvis * 3], py = data.xpos[id.pelvis * 3 + 1], pz = data.xpos[id.pelvis * 3 + 2];
     const v = data.qvel; // (root: linear velocity in the world frame, then angular in the body's)
     let used = 0;
@@ -320,7 +329,7 @@
     mj = await loader();
     return mj;
   }
-  const api = { load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, animated, BONE_OF, JOINTS, GROUP, OFF, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
+  const api = { strengthOf, load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, animated, BONE_OF, JOINTS, GROUP, OFF, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
   if (root.G) root.G.MjSuspect = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
