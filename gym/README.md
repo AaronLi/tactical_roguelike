@@ -297,8 +297,10 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
       for it, standing and kneeling in turn.
     - Progress videos: every `--videos` minutes (10 by default) the trainer renders the weights at that checkpoint
       (`gym/demo/progress.js --once`, in the background) into `gym/progress/<name>/`: the video, the weights beside
-      it, each segment's numbers, and the standing tests' table. A last one when it finishes. `--video-segs` picks
-      the killhouse segments.
+      it, each segment's numbers (whether it stayed up, and when it fell), and the standing tests' table. A last one
+      when it finishes. The reel is the stage it's on (killhouse `?reel=stage`): the poses that stage trains, each held
+      and shoved as hard as it shoves, armed and unarmed; changing between them, and walking, only once the
+      curriculum has reached them; no targets yet. `--video-segs` names killhouse segments instead.
     - `--last-stage 9` stops before walking (standing only); `--no-timeout` keeps it on a stage until it passes,
       instead of moving on after 240 updates.
   - Half the pose clips are pose episodes: one pose held, or a new one every 1–2.5 s. The gym sorts every clip into

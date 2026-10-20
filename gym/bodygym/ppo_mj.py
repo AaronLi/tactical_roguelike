@@ -11,6 +11,7 @@ Writes runs/<name>/: latest.pt, metrics.csv (per update and tier), mjpolicy.json
 """
 import argparse
 import csv
+import json
 import os
 import subprocess
 import time
@@ -161,7 +162,7 @@ def main():
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--last-stage', type=int, default=-1, help='go no further than this stage (balance: 9 is the last in place, before walking)')
     ap.add_argument('--videos', type=float, default=10, help='minutes between progress videos, rendered at a checkpoint into gym/progress/<name>/ (0: none)')
-    ap.add_argument('--video-segs', default='13,14,11,12,6,7', help='killhouse reel segments (gym/demo/killhouse.js ?reel=mjl)')
+    ap.add_argument('--video-segs', default='', help='killhouse reel segments (gym/demo/killhouse.js ?reel=mjl); by default the reel of the stage it is on')
     ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
     ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
@@ -234,7 +235,9 @@ def main():
             if not wait: return  # (one at a time; the last one waits its turn)
             video['proc'].wait()
         lg = open(os.path.join(out, 'videos.log'), 'a')
-        video['proc'] = subprocess.Popen(['node', os.path.join(ROOT, 'gym', 'demo', 'progress.js'), a.name, '--once', '--keep', '--segs', a.video_segs, '--port', '8095'],
+        # (the reel of the stage it's on, unless --video-segs names the killhouse's segments)
+        reel = ['--segs', a.video_segs] if a.video_segs else ['--cfg', json.dumps(dict(env.cfg) | {'stage': stage})]
+        video['proc'] = subprocess.Popen(['node', os.path.join(ROOT, 'gym', 'demo', 'progress.js'), a.name, '--once', '--keep', '--port', '8095'] + reel,
                                          cwd=ROOT, stdout=lg, stderr=subprocess.STDOUT)
         video['at'] = time.time()
         if wait: video['proc'].wait()

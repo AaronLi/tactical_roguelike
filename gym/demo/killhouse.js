@@ -95,7 +95,36 @@
       route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], kneels: [[2.5, true], [5.5, false], [8.5, true], [11, false]], shoves: [4, 12.5], shoveK: 4, len: 14 },
     { title: 'MuJoCo, learned: civilian walking', sub: 'Unarmed · walking through the rooms', body: 'mj', ctl: 'mj-learned', assist: 0, str: 1, wpn: null, vest: 'none', helmet: 'nohelm', style: 'civ',
       route: [[2.5, 3], [5, 3], [8, 3], [8, 5]], targets: [], len: 12 });
-  const REEL = Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG;
+  // The trainer's current stage (?reel=stage&cfg=<its settings, JSON>; bodygym/ppo_mj.py passes them with each progress
+  // video): only what training has reached. The poses it trains, each held and shoved as hard as that stage shoves
+  // (k up to shove_k, about 5.5 N s a unit), armed and unarmed; changing between them once it's on to that; walking
+  // once it walks. No targets: aim and shooting come later.
+  function stageReel(c) {
+    const sk = c.shove_k || 6, hits = c.hits ? 1 / c.hits : 0, ns = (k) => (k * 5.5).toFixed(0);
+    const poses = (c.poses || ['stand', 'kneel', 'hands up', 'behind back', 'hands up kneeling', 'cower']).filter((p) => ['stand', 'kneel', 'hands up', 'behind back', 'hands up kneeling', 'cower'].includes(p));
+    const POSE = { 'hands up': 'surrender', 'behind back': 'behind', 'hands up kneeling': 'handsup', cower: 'cower' };
+    const who = [{ wpn: 'ak', vest: 'steel', helmet: 'ach', style: 'suspect', str: 1, name: 'AK-47 · steel plates' }, { wpn: null, vest: 'none', helmet: 'nohelm', style: 'civ', str: 0.6, name: 'unarmed · strength 60%' }];
+    // (already facing the way they'll stand: +x, toward face)
+    const base = { body: 'mj', ctl: 'mj-learned', assist: 0, route: [[8, 3], [8.01, 3]], face: [40, 7], targets: [], hits, warm: true }; // (face: metres)
+    const shoved = (a, b) => `shoved at ${ns(a)} and ${ns(b)} N s${hits ? ', hit by rounds' : ''}`;
+    const out = [], stage = c.stage == null ? '' : `stage ${c.stage}: `;
+    for (const w of who) for (const p of poses) {
+      if (w.wpn && POSE[p]) continue; // (hands up, behind the back, cowering: the unarmed)
+      const kneel = p === 'kneel', ps = POSE[p];
+      out.push(Object.assign({}, base, w, { title: `MuJoCo, learned: ${stage}${p}, held`, sub: `${w.name} · ${shoved(0.4 * sk, 0.7 * sk)}`, kneels: kneel ? [[0, true]] : null, poses: ps ? [[0, ps]] : null,
+        shoves: [3, 6.5], shoveKs: [0.4 * sk, 0.7 * sk], len: 10 }));
+    }
+    if (c.clips === 'still' || c.clips === 'all') for (const w of who) {
+      out.push(Object.assign({}, base, w, { title: `MuJoCo, learned: ${stage}standing and kneeling in turn`, sub: `${w.name} · told to kneel and stand · ${shoved(0.4 * sk, 0.7 * sk)}`,
+        kneels: [[2, true], [4.5, false], [7, true], [9.5, false], [12, true]], shoves: [5.5, 10.5], shoveKs: [0.4 * sk, 0.7 * sk], len: 14 }));
+    }
+    if (c.clips === 'all') for (const w of who) {
+      out.push(Object.assign({}, base, w, { title: `MuJoCo, learned: ${stage}walking`, sub: `${w.name} · walking through the rooms`, route: [[2.5, 3], [5, 3], [8, 3], [8, 5]], face: null, hits: 0, len: 12 }));
+    }
+    return out;
+  }
+  const STAGE_REEL = Q.get('reel') === 'stage' ? stageReel(JSON.parse(Q.get('cfg') || '{}')) : null;
+  const REEL = STAGE_REEL || (Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG);
 
   // ---------------------------------------------------------------- the engine, set up as the game does
   let map, net = null;
@@ -198,6 +227,14 @@
       if (auto && (burst = burst > 0 ? burst - 1 : 4) > 0) cool = gap; else { cool = Math.max(gap, 0.35); burst = 0; }
     };
     const frames = Math.round(seg.len / DT);
+    // (seg.warm: a second of the animation first, so the body is built in the pose the segment starts in, as the
+    // standing tests do: gym/test/standsuite.js)
+    if (seg.warm) {
+      let kn0 = false, ps0 = null;
+      if (seg.kneels) for (const [ts, kn] of seg.kneels) if (ts <= 0) kn0 = kn;
+      if (seg.poses) for (const [ts, ps] of seg.poses) if (ts <= 0) ps0 = ps;
+      for (let i = 0; i < 60; i++) rig.update(DT, { pos: pos.clone(), yaw, pitch: 0, crouch: kn0 || str < 0.4, alert: !!seg.wpn, lean: 0, str: null, aimAt: null, pose: ps0 });
+    }
     for (; f < frames; f++) {
       t += DT;
       if (seg.bleed) str = Math.max(0.1, seg.str - seg.bleed * t);
@@ -240,7 +277,7 @@
       }
       if (seg.shoves) for (const ts of seg.shoves) if (t - DT < ts && t >= ts && (rig.rd || rig.mjSim)) {
         const sd = ts === seg.shoves[0] ? 1 : -1, d = new T.Vector3(Math.cos(yaw) * sd, 0, -Math.sin(yaw) * sd);
-        if (rig.mjSim) { G.MjSuspect.hit(rig, rig.mjSim, d, seg.shoveK || 10); st.event = { text: 'SHOVED', t: 0.8 }; continue; }
+        if (rig.mjSim) { G.MjSuspect.hit(rig, rig.mjSim, d, seg.shoveKs ? seg.shoveKs[seg.shoves.indexOf(ts)] : seg.shoveK || 10); st.event = { text: 'SHOVED', t: 0.8 }; continue; }
         for (const [i, w] of [[0, 0.6], [1, 0.5], [2, 0.5], [3, 1], [4, 1], [5, 1], [6, 1.1], [7, 1.2], [8, 0.8], [9, 0.8], [10, 0.7], [11, 0.7]]) rig.rd.prev[i].addScaledVector(d, -0.032 * w);
         st.event = { text: 'SHOVED', t: 0.8 };
       }
@@ -266,6 +303,8 @@
         onWait = on ? 0 : onWait + DT;
         if (cool <= 0 && (on || (clear && onWait > 0.8)) && rig.pol.gunAimW > 0.3) fire();
       }
+      // (down: the simulated head below 0.75 m, as the gyms count a fall)
+      if (rig.mjSim && st.fellT == null && rig.mjSim.data.xpos[rig.mjSim.id.neck * 3 + 1] < 0.75) st.fellT = t;
       targetsUpdate(tgs, DT);
       G.R.update(DT);
       flashUpdate(DT);
@@ -388,8 +427,8 @@
     if (RECORD) await fetch(`/rec/start?name=${encodeURIComponent(name)}&fps=${FPS}`, { method: 'POST' });
     const t0 = performance.now(), results = [];
     let frames = 0;
-    if (REEL === SEG_MJ || REEL === SEG_MJL) { const { default: loader } = await import('/gym/node_modules/@mujoco/mujoco/mujoco.js'); await G.MjSuspect.load(loader); log('mujoco loaded'); }
-    if (REEL === SEG_MJL) { const u = Q.get('mjw') || '/gym/runs/mj/mjpolicy.json', j = await (await fetch(u)).json(); G.MjPolicy.setNet(j); log(`mj policy: ${u} ${JSON.stringify(j.meta)}`); }
+    if (REEL === SEG_MJ || REEL === SEG_MJL || REEL === STAGE_REEL) { const { default: loader } = await import('/gym/node_modules/@mujoco/mujoco/mujoco.js'); await G.MjSuspect.load(loader); log('mujoco loaded'); }
+    if (REEL === SEG_MJL || REEL === STAGE_REEL) { const u = Q.get('mjw') || '/gym/runs/mj/mjpolicy.json', j = await (await fetch(u)).json(); G.MjPolicy.setNet(j); log(`mj policy: ${u} ${JSON.stringify(j.meta)}`); }
     for (let k = 0; k < REEL.length; k++) {
       if (ONLY && !ONLY.includes(k + 1)) continue;
       const seg = REEL[k];
@@ -400,7 +439,7 @@
         if (frames % 30 === 0) status(`segment ${kk + 1}/${REEL.length}  ${s.t.toFixed(1)} s  (${frames} frames, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
       });
       results.push({ seg: k + 1, title: seg.title, shots: st.shots, hits: st.hits, err: st.errN ? +(st.errSum / st.errN).toFixed(2) : null });
-      log(`segment ${k + 1} ${seg.title}: ${st.hits}/${st.shots} hits, mean aim error ${st.errN ? (st.errSum / st.errN).toFixed(1) : '-'} deg${st.resets != null ? `, snap resets ${st.resets}, follow push while down ${st.downHelp} N s` : ''}`);
+      log(`segment ${k + 1} ${seg.title}: ${seg.body === 'mj' ? (st.fellT == null ? 'stayed up' : `fell at ${st.fellT.toFixed(1)} s`) + ', ' : ''}${st.hits}/${st.shots} hits, mean aim error ${st.errN ? (st.errSum / st.errN).toFixed(1) : '-'} deg${st.resets != null ? `, snap resets ${st.resets}, follow push while down ${st.downHelp} N s` : ''}`);
     }
     if (RECORD) { const r = await (await fetch('/rec/end', { method: 'POST' })).text(); log('recorded ' + r); }
     window.killhouseDone = results;
