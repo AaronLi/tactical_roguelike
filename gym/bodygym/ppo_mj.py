@@ -41,10 +41,13 @@ BALANCE = [_S('static', 0.6, 2.0, 0.3, 0.1), _S('static', 0.3, 2.0, 0.3, 0.1), _
            _S('static', 0.0, 4.0), _S('static', 0.0), _S('static', 0.0, 99.0, 0.5, 0.2, 7.5),
            _S('still', 0.2), _S('still', 0.0), _S('still', 0.0, 99.0, 0.6, 0.3, 9.0),
            _S('all', 0.3), _S('all', 0.1), _S('all', 0.0)]
-# the basics (--phase basic): standing and kneeling only, armed and unarmed, no helper. Each held, then shoved
-# harder; then changing between the two; then that shoved harder.
-_B = lambda clips, hits=0.4, shoves=0.12, shove_k=6.0: dict(assist=0.0, follow=0.0, clips=clips, poses=['stand', 'kneel'], recoil_max=99.0, hits=hits, shoves=shoves, shove_k=shove_k)
-BASIC = [_B('static'), _B('static', 0.5, 0.2, 7.5), _B('still'), _B('still', 0.5, 0.2, 7.5)]
+# the basics (--phase basic): standing and kneeling only, armed and unarmed, no helper. Each held under shoves, the shoves
+# growing from the old 6 (up to 33 N s) to 18 (100 N s, a person's step and then some), the weak end raised and from any
+# side; then changing between the two under the same. (gate_push: the share of hard shoves a stage must survive.)
+_B = lambda clips, hits=0.4, shoves=0.12, shove_k=6.0, lo=0.0, every_side=False, gate=0.8: dict(
+    assist=0.0, follow=0.0, clips=clips, poses=['stand', 'kneel'], recoil_max=99.0, hits=hits, shoves=shoves, shove_k=shove_k, shove_lo=lo, shove_all=every_side, gate_push=gate)
+BASIC = [_B('static'), _B('static', 0.5, 0.2, 7.5), _B('static', 0.5, 0.2, 12, 0.3, True, 0.7), _B('static', 0.5, 0.25, 18, 0.3, True, 0.6),
+         _B('still'), _B('still', 0.5, 0.2, 12, 0.3, True, 0.7), _B('still', 0.5, 0.25, 18, 0.3, True, 0.6)]
 MIN_UPDATES = 60
 
 
@@ -167,7 +170,7 @@ def main():
     ap.add_argument('--leg-off', type=float, default=0.35, help='how far (rad) the controller may move the thighs and knees off the animation (the rest: 0.35); a checkpoint trained with less is rescaled to behave the same to start')
     ap.add_argument('--leg-std', type=float, default=1.5, help='when --leg-off grows a checkpoint, the legs exploring this many times as far as it did (in radians)')
     ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
-    ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves')
+    ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves (unless the stage sets its own)')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance', 'basic'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
@@ -314,7 +317,7 @@ def main():
             # and unarmed bodies rarely fall unprovoked, survive hard shoves, and keep where they're put
             lag_max = 0.15 if env.cfg.get('clips', 'all') in ('static', 'still') else 0.4
             gate = [t for t in (0, 1, 4) if t in sm]
-            ok = all(t in sm for t in (0, 1)) and all(sm[t]['falls_u'] < a.gate_falls and not sm[t]['push'] < a.gate_push and sm[t]['lag'] < lag_max for t in gate)
+            ok = all(t in sm for t in (0, 1)) and all(sm[t]['falls_u'] < a.gate_falls and not sm[t]['push'] < env.cfg.get('gate_push', a.gate_push) and sm[t]['lag'] < lag_max for t in gate)
             if ok or (in_stage >= 4 * MIN_UPDATES and not a.no_timeout):
                 stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
                 print(f'---- curriculum: stage {stage}: {STAGES[stage]}', flush=True)

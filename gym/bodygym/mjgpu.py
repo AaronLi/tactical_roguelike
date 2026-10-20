@@ -430,8 +430,12 @@ class MjGpuEnv:
         hit = rr() < c['hits'] * SUB * STEP
         shove = rr() < c['shoves'] * SUB * STEP
         ang = yaw + torch.where(rr() < 0.5, -1.0, 1.0) * (0.3 + 0.6 * rr())
+        # (a shove from any direction when cfg shove_all: to step, they have to be pushed every way, not only from the front)
+        if c.get('shove_all'): ang = torch.where(shove, 2 * math.pi * rr(), ang)
         hit_dir = torch.stack([torch.sin(ang), torch.zeros_like(ang), torch.cos(ang)], -1)  # (from the shooter to them)
-        hit_k = torch.where(hit, 1.0, 0.0) + torch.where(shove, c['shove_k'] * rr(), 0.0)
+        # (a shove between shove_lo and 1 of shove_k: its weak end raised, so none is too slight to need more than standing)
+        lo = float(c.get('shove_lo', 0.0))
+        hit_k = torch.where(hit, 1.0, 0.0) + torch.where(shove, c['shove_k'] * (lo + (1 - lo) * rr()), 0.0)
         S = b.S
         b.hitlog = torch.cat([hit_k[:, None], hit_dir[:, 0:1], hit_dir[:, 2:3]], -1)
         S['f0'].copy_(f0); S['f1'].copy_(f1); S['yaw'].copy_(yaw); S['aim'].copy_(aim); S['has'].copy_(has.float()); S['gaw'].copy_(gaw)

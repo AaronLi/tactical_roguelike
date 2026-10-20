@@ -4,7 +4,7 @@
 // compare. Armed (an AK, steel plates and helmet) and unarmed, at full strength and at 60%:
 //   - holds: standing, and kneeling, for 20 s
 //   - changes: kneel and stand in turn, 2 s each, six times
-//   - pushes: one shove into the chest from in front, behind, left or right, from 5.5 to 44 N s, standing and kneeling
+//   - pushes: one shove into the chest from in front, behind, left or right, from 5.5 to 110 N s, standing and kneeling
 // A fall: the head below 0.75 m. Prints a table (and --json writes the results).
 //   node gym/test/standsuite.js <mjpolicy.json> [--parts 8] [--json out.json] [--md out.md]
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
@@ -20,7 +20,7 @@ function tests() {
       for (const kneel of [false, true]) out.push({ kind: 'hold', armed, str, kneel, len: HOLD });
       out.push({ kind: 'changes', armed, str, len: 1 + 6 * 4, kneels: Array.from({ length: 12 }, (_, i) => [1 + i * 2, i % 2 === 0]) });
     }
-    for (const kneel of [false, true]) for (const dir of Object.keys(DIRS)) for (const k of kneel ? [2, 4, 6, 8] : [1, 2, 3, 4, 6, 8]) out.push({ kind: 'push', armed, str: 1, kneel, dir, k, at: 1.5, len: 4.5 });
+    for (const kneel of [false, true]) for (const dir of Object.keys(DIRS)) for (const k of kneel ? [2, 4, 6, 8, 12, 16, 20] : [1, 2, 3, 4, 6, 8, 12, 16, 20]) out.push({ kind: 'push', armed, str: 1, kneel, dir, k, at: 1.5, len: 4.5 });
   }
   return out.map((t, i) => Object.assign(t, { i }));
 }

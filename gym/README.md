@@ -305,6 +305,10 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
       is going (its position plus its velocity over the fall time of a pendulum that height). Stepping the foot to it,
       or turning the leg under it, earns it. `stepped` in the log is the share of survived shoves in which a foot moved
       more than 10 cm, and its mean move.
+    - The shoves: a hit is 1 unit and a shove up to `shove_k` units (5.5 N s a unit), between `shove_lo` and 1 of that,
+      from any side with `shove_all`. The basic stages grow `shove_k` from 6 (33 N s, which a body can stand through)
+      to 12 and 18 (up to 100 N s, which it can't: it has to step), with the weak end raised to 0.3 and a stage-set
+      share of them to survive (`gate_push`: 0.7, then 0.6).
     - Progress videos: every `--videos` minutes (10 by default) the trainer renders the weights at that checkpoint
       (`gym/demo/progress.js --once`, in the background) into `gym/progress/<name>/`: the video, the weights beside
       it, each segment's numbers (whether it stayed up, and when it fell), and the standing tests' table. A last one
