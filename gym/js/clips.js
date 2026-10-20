@@ -4,6 +4,8 @@
 // targets (js/mjsuspect.js animated) and what goes with them. The animation doesn't depend on the body's state (it's
 // the host's commands, posed), so the GPU can play these back instead of running Three.js. Episodes as gym/js/env.js
 // draws them: every strength tier (some bleeding out across them), walking, crouching, leaning, a target that moves.
+// Half are pose episodes, standing in place: one pose held throughout (standing, kneeling, peeking either way, peeking
+// low), or a new one every 1 to 2.5 s (the transitions between them).
 //   node gym/js/clips.js <class> <episodes> <seed> <out.bin>      (gym/bodygym/clips.py runs these in parallel)
 // Per class (a weapon standing in for its kind) the gun's place in the hand is written alongside (<out>.json).
 // A frame is FRAME floats: see LAYOUT.
@@ -17,6 +19,8 @@ const ANIM = M.JOINTS.map((j, i) => [j, i]).filter(([j]) => M.BONE_OF[j.bone]);
 const LAYOUT = [['q', ANIM.reduce((a, [j]) => a + (j.type === 'ball' ? 4 : 1), 0)], ['hips', 7], ['root', 3], ['aim', 4], ['gunAimW', 1], ['braceW', 1], ['cmd', 3], ['str', 1], ['phase', 2]];
 const FRAME = LAYOUT.reduce((a, [, n]) => a + n, 0);
 const STEPS = 186, WARM = 30;
+// [crouch, lean]: standing, kneeling, peeking left and right, peeking low left and right
+const POSES = [[0, 0], [1, 0], [0, -1], [0, 1], [1, -1], [1, 1]];
 
 function episode(rng, wpn, out, off) {
   const R = rng, rf = (a, b) => a + (b - a) * R();
@@ -33,6 +37,9 @@ function episode(rng, wpn, out, off) {
   const tmove = R() < 0.4, tcrouch = R() < 0.25;
   let walk = R() < 0.25 ? new T.Vector3(rf(-1, 1), 0, rf(-1, 1)).normalize().multiplyScalar(rf(0.3, 1.3)) : null;
   let crouch = R() < 0.3, leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0, lean = 0, cmdT = rf(1, 3), alert = R() < 0.92;
+  const poseEp = R() < 0.5, poseSeq = poseEp && R() < 0.5;
+  const setPose = () => { const [c, l] = POSES[Math.floor(R() * POSES.length)]; crouch = !!c; leanT = l * rf(0.6, 1); };
+  if (poseEp) { walk = null; setPose(); }
   const t = new Float64Array(M.JOINTS.length * 4);
   const dt = 1 / 60;
   for (let f = 0; f < (WARM + STEPS) * 2; f++) {
@@ -41,7 +48,8 @@ function episode(rng, wpn, out, off) {
     if (tmove && live) { if (R() < dt * 0.7) tvel.set(rf(-1, 1), 0, rf(-1, 1)).multiplyScalar(rf(0, 3)); tgt.addScaledVector(tvel, dt); const d = Math.hypot(tgt.x - pos.x, tgt.z - pos.z); if (d < 2.5 || d > 25) tvel.negate(); }
     const tx = tgt.x - pos.x, tz = tgt.z - pos.z;
     yaw += U.angDiff(yaw, Math.atan2(-tx, -tz)) * Math.min(1, dt * 5);
-    if (live && (cmdT -= dt) <= 0) { cmdT = rf(1, 3); if (R() < 0.3) crouch = R() < 0.3; if (R() < 0.3) leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0; if (walk && R() < 0.4) walk.applyAxisAngle(new T.Vector3(0, 1, 0), rf(-2, 2)); if (R() < 0.1) alert = !alert; }
+    if (live && poseEp && (cmdT -= dt) <= 0) { cmdT = rf(1, 2.5); if (poseSeq) setPose(); }
+    else if (live && !poseEp && (cmdT -= dt) <= 0) { cmdT = rf(1, 3); if (R() < 0.3) crouch = R() < 0.3; if (R() < 0.3) leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0; if (walk && R() < 0.4) walk.applyAxisAngle(new T.Vector3(0, 1, 0), rf(-2, 2)); if (R() < 0.1) alert = !alert; }
     lean += (leanT - lean) * Math.min(1, dt * 8);
     if (walk && live && str >= 0.3) pos.addScaledVector(walk, dt * (str < 0.6 ? 0.4 + 0.6 * U.clamp(str / 0.6, 0, 1) : 1));
     const th = tcrouch ? 0.75 : 1.2, aimAt = alert ? new T.Vector3(tgt.x, th, tgt.z) : null;

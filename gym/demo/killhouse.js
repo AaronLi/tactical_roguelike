@@ -78,7 +78,10 @@
   // leg, with nothing holding it up but its feet. The first segment is the hand-tuned motors for comparison.
   const LEARNED = [0, 1, 3, 5, 6, 7, 9, 10].map((i) => Object.assign({}, SEG[i], { body: 'mj', ctl: 'mj-learned', assist: 0, title: 'MuJoCo, learned: ' + SEG[i].title.replace(/: learned$/, '') }));
   const SEG_MJL = [Object.assign({}, SEG_MJ[1], { title: 'MuJoCo, hand-tuned, no help (for comparison)' }), ...LEARNED.slice(0, 7),
-    Object.assign({}, SEG_MJ[4], { ctl: 'mj-learned', title: 'MuJoCo, learned: a broken leg' }), LEARNED[7]];
+    Object.assign({}, SEG_MJ[4], { ctl: 'mj-learned', title: 'MuJoCo, learned: a broken leg' }), LEARNED[7],
+    // (in place: standing under hits and shoves, and the heaviest recoil in the game)
+    Object.assign({}, SEG_MJ[1], { ctl: 'mj-learned', title: 'MuJoCo, learned: standing, shoved', sub: 'AK-47 · steel plates · hit by rounds and shoved, nothing holding it up but its feet' }),
+    Object.assign({}, SEG_MJ[0], { ctl: 'mj-learned', title: 'MuJoCo, learned: heavy recoil', sub: 'Barrett (recoil 7) · steel plates · standing, firing', wpn: 'barrett' })];
   const REEL = Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG;
 
   // ---------------------------------------------------------------- the engine, set up as the game does

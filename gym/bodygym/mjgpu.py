@@ -32,6 +32,9 @@ OFF = 0.35                  # how far (rad) the controller can move a joint's ta
 G = 9.81
 LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
 TIERS = ['strong', 'weak', 'onehand', 'collapsed']
+# the recoil each class stands in for (the game's guns, js/data.js WEAPONS): pistols from machine pistols to the .500,
+# rifles from carbines to the Barrett. Drawn on a log scale, so light and heavy both get practice.
+RECOIL = {'pistol': (0.9, 6.0), 'smg': (0.3, 1.2), 'rifle': (0.7, 7.0), 'lmg': (0.3, 1.5), 'shotgun': (2.5, 5.0)}
 
 
 def node(js):
@@ -144,6 +147,7 @@ class Batch:
             lay[k] = (o, o + w); o += w
         self.lay = lay
         self.recoil0, self.rpm, self.auto = meta['recoil'], meta['rpm'], meta['auto']
+        self.recoil_range = RECOIL.get(cls, (meta['recoil'] * 0.7, meta['recoil'] * 1.3))
         self.gen = torch.Generator(device=dev); self.gen.manual_seed(seed)
 
 
@@ -263,7 +267,9 @@ class MjGpuEnv:
         str0 = b.clips[:, 0, b.lay['str'][0]]
         tier_of = torch.where(str0 >= 0.7, 0, torch.where(str0 >= 0.4, 1, torch.where(str0 >= 0.3, 2, 3)))
         w = torch.tensor(c['tiers'], device=dv, dtype=torch.float32)[tier_of]
-        if c.get('still') and (w * self._still(b)).sum() > 0: w = w * self._still(b)  # (standing only: the host doesn't move)
+        if c.get('clips', 'all') != 'all':  # (a curriculum's share of the clips: see _kinds)
+            keep = (self._kinds(b) <= {'static': 0, 'still': 1}[c['clips']]).float()
+            if (w * keep).sum() > 0: w = w * keep
         b.clip[idx] = torch.multinomial(w / w.sum(), n, replacement=True, generator=g)
         b.t[idx] = 0
         r = lambda: torch.rand(n, device=dv, generator=g)
@@ -280,7 +286,8 @@ class MjGpuEnv:
         vests = torch.tensor([0, 2.5, 8, 11, 16], device=dv); helms = torch.tensor([0, 1.4, 1.8, 2.6], device=dv)
         b.vest[idx] = torch.where(geared, vests[torch.randint(0, 5, (n,), device=dv, generator=g)], torch.zeros(n, device=dv))
         b.helmet[idx] = torch.where(geared, helms[torch.randint(0, 4, (n,), device=dv, generator=g)], torch.zeros(n, device=dv))
-        b.kg[idx] = b.meta['kg'] * (0.85 + 0.4 * r()); b.recoil[idx] = b.recoil0 * (0.7 + 0.6 * r())
+        b.kg[idx] = b.meta['kg'] * (0.85 + 0.4 * r()); lo, hi = b.recoil_range; hi = max(lo, min(hi, c.get('recoil_max', hi)))  # (the curriculum's cap)
+        b.recoil[idx] = torch.exp(math.log(lo) + (math.log(hi) - math.log(lo)) * r())
         b.assist[idx] = c['assist'] * torch.where(r() < 0.25, r(), torch.ones(n, device=dv))  # (some with less help than the stage)
         for k in ('kick', 'onwait', 'burst'): getattr(b, k)[idx] = 0
         b.mstr[idx] = 0.85 + 0.3 * r()  # (motors a little stronger or weaker than the model says: domain randomisation)
@@ -302,13 +309,16 @@ class MjGpuEnv:
         b.qvel[idx] = 0
         b.qfrc[idx] = 0; b.xfrc[idx] = 0
 
-    def _still(self, b):
-        """Per clip, 1 where the host stays put (the root within 5 cm of where it starts: standing, crouching, leaning,
-        turning to aim) and 0 where it walks."""
-        if getattr(b, 'still_of', None) is not b.clips:
-            r0 = b.lay['root'][0]; rt = b.clips[:, :, r0:r0 + 2]
-            b.still_w = ((rt - rt[:, :1]).norm(dim=-1).amax(1) < 0.05).float(); b.still_of = b.clips
-        return b.still_w
+    def _kinds(self, b):
+        """Per clip: 0 a pose held in place (the host stays within 5 cm, kneeling and leaning don't change; turning to
+        aim is allowed), 1 in place but changing pose, 2 walking."""
+        if getattr(b, 'kinds_of', None) is not b.clips:
+            r0, c0 = b.lay['root'][0], b.lay['cmd'][0]
+            rt = b.clips[:, :, r0:r0 + 2]; cm = b.clips[:, :, c0:c0 + 2]
+            still = (rt - rt[:, :1]).norm(dim=-1).amax(1) < 0.05
+            held = (cm.amax(1) - cm.amin(1)).amax(-1) < 0.1
+            b.kinds = torch.where(still & held, 0, torch.where(still, 1, 2)); b.kinds_of = b.clips
+        return b.kinds
 
     def _anim_targets(self, b, f):
         """The clip frame's joint targets: [n, NJ, 4] (balls' quaternions; hinges' angle first; wrists and ankles 0)."""

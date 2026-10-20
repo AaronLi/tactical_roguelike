@@ -278,8 +278,17 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
 - **PPO** runs entirely on the GPU, with a 512×256 network and about 655k samples per update. The curriculum is the
   helper: full assist, then 0.7, 0.45, 0.25, 0.1 and 0, advancing when strong and weak bodies mostly stay up.
   - `--phase walk` eases off the follow helper (a sideways push and a turn holding the hips on the animation's).
-  - `--phase balance` stands on its own first: only clips where the host stays put, follow eased 0.6 → 0, then
-    harder and more frequent shoves and hits; only then walking, with follow eased off again.
+  - `--phase balance` builds up to walking from poses held in place:
+    1. Held poses only (standing, kneeling, peeking either way, peeking low), firing with recoil capped at 2, and
+       follow eased 0.6 → 0.
+    2. Recoil raised to 4, then to the full range (the Barrett's 7).
+    3. Harder and more frequent shoves and hits.
+    4. Changing between poses in place.
+    5. Walking, with follow eased off again.
+  - Half the pose clips are pose episodes: one pose held, or a new one every 1–2.5 s. The gym sorts every clip into
+    held, changing in place, or walking.
+  - Recoil is drawn per episode on a log scale over the range each class stands in for, from the game's guns: SMGs and
+    LMGs 0.3–1.5, pistols 0.9–6, rifles 0.7–7, shotguns 2.5–5.
   - Anything the captured physics needs from the settings is kept in a GPU buffer. A plain number read there is
     frozen into the CUDA graph, and `cfg` raises if one is read during capture. The `mjfull` run was lost to this:
     follow stayed at 0.6 while the log showed 0.
@@ -295,9 +304,9 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
 ```bash
 python -m bodygym.clips --episodes 2000                      # pose clips (runs/clips/)
 python -m bodygym.ppo_mj --name mj --minutes 120             # GPU training (runs/mj/)
-python -m bodygym.ppo_mj --name mjbal --phase balance --init runs/mjfull/latest.pt --hidden 1024,512 --lr 1e-4
+python -m bodygym.ppo_mj --name mjpose --phase balance --init runs/mjfull/latest.pt --hidden 1024,512 --lr 1e-4
 python test/mjparity.py                                      # GPU observation == JS
-python test/mjreplay.py runs/mjbal/mjpolicy.json 5           # a real-build episode replayed on the GPU
+python test/mjreplay.py runs/mjpose/mjpolicy.json 5           # a real-build episode replayed on the GPU
 ```
 
 ### Fine-tuning on the real build (`gym/js/mjenv.js`)

@@ -29,13 +29,15 @@ STAGES = [dict(assist=1.0, hits=0.2, shoves=0.03), dict(assist=0.7, hits=0.3, sh
 # within 0.4 m of where the host has it
 WALK = [dict(assist=0.0, follow=1.0, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.6, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.3, hits=0.4, shoves=0.12),
         dict(assist=0.0, follow=0.1, hits=0.4, shoves=0.12), dict(assist=0.0, follow=0.0, hits=0.4, shoves=0.12)]
-# balance first (--phase balance): standing only (clips where the host doesn't move), no assist, the follow helper eased
-# to nothing, then shoved and hit harder; only then walking, follow eased off again. Passed as walking is.
-BALANCE = [dict(assist=0.0, follow=0.6, still=True, hits=0.3, shoves=0.1, shove_k=6.0), dict(assist=0.0, follow=0.3, still=True, hits=0.3, shoves=0.1, shove_k=6.0),
-           dict(assist=0.0, follow=0.1, still=True, hits=0.4, shoves=0.12, shove_k=6.0), dict(assist=0.0, follow=0.0, still=True, hits=0.4, shoves=0.12, shove_k=6.0),
-           dict(assist=0.0, follow=0.0, still=True, hits=0.5, shoves=0.2, shove_k=7.5), dict(assist=0.0, follow=0.0, still=True, hits=0.6, shoves=0.3, shove_k=9.0),
-           dict(assist=0.0, follow=0.3, still=False, hits=0.4, shoves=0.12, shove_k=6.0), dict(assist=0.0, follow=0.1, still=False, hits=0.4, shoves=0.12, shove_k=6.0),
-           dict(assist=0.0, follow=0.0, still=False, hits=0.4, shoves=0.12, shove_k=6.0)]
+# balance first (--phase balance): no assist. Poses held in place (standing, kneeling, peeking, peeking low), firing,
+# the recoil capped at 2 (rifles and pistols, not magnums or rifles' heavy end), with the follow helper eased to
+# nothing; then heavier recoil, up to the Barrett's 7; then shoved and hit harder; then changing between poses in place;
+# only then walking, follow eased off again. Passed as walking is.
+_S = lambda clips, follow, rmax=99.0, hits=0.4, shoves=0.12, shove_k=6.0: dict(assist=0.0, follow=follow, clips=clips, recoil_max=rmax, hits=hits, shoves=shoves, shove_k=shove_k)
+BALANCE = [_S('static', 0.6, 2.0, 0.3, 0.1), _S('static', 0.3, 2.0, 0.3, 0.1), _S('static', 0.1, 2.0), _S('static', 0.0, 2.0),
+           _S('static', 0.0, 4.0), _S('static', 0.0), _S('static', 0.0, 99.0, 0.5, 0.2, 7.5),
+           _S('still', 0.2), _S('still', 0.0), _S('still', 0.0, 99.0, 0.6, 0.3, 9.0),
+           _S('all', 0.3), _S('all', 0.1), _S('all', 0.0)]
 MIN_UPDATES = 60
 
 
