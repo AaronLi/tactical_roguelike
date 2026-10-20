@@ -38,3 +38,4 @@ reports/rig-parity/
 gym/.venv/
 gym/runs/
 __pycache__/
+gym/progress/

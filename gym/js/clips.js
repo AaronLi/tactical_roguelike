@@ -14,7 +14,7 @@ const T = THREE, U = G.U, M = G.MjSuspect;
 const CLASSES = { pistol: 'g19', smg: 'mp5', rifle: 'ak', lmg: 'pkm', shotgun: 'pump' };
 // the joints the animation sets (not the wrists and ankles: those depend on the body), in order
 const ANIM = M.JOINTS.map((j, i) => [j, i]).filter(([j]) => M.BONE_OF[j.bone]);
-const LAYOUT = [['q', ANIM.reduce((a, [j]) => a + (j.type === 'ball' ? 4 : 1), 0)], ['hips', 7], ['root', 3], ['aim', 4], ['gunAimW', 1], ['braceW', 1], ['cmd', 3], ['str', 1]];
+const LAYOUT = [['q', ANIM.reduce((a, [j]) => a + (j.type === 'ball' ? 4 : 1), 0)], ['hips', 7], ['root', 3], ['aim', 4], ['gunAimW', 1], ['braceW', 1], ['cmd', 3], ['str', 1], ['phase', 2]];
 const FRAME = LAYOUT.reduce((a, [, n]) => a + n, 0);
 const STEPS = 186, WARM = 30;
 
@@ -61,6 +61,7 @@ function episode(rng, wpn, out, off) {
     out[o++] = rig.gunAimW || 0; out[o++] = rig.braceW || 0;
     out[o++] = rig.crouchW; out[o++] = rig.lean; out[o++] = Math.hypot(rig.vel.x, rig.vel.z);
     out[o++] = str;
+    out[o++] = Math.sin(rig.phase); out[o++] = Math.cos(rig.phase); // (where the walk is in its cycle)
   }
   return rig;
 }

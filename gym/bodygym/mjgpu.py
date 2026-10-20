@@ -27,6 +27,7 @@ ROOT = os.path.normpath(os.path.join(GYM, '..'))
 CLIPS = os.path.join(GYM, 'runs', 'clips')
 STEP = 1 / 240
 SUB = 8                     # physics steps per controller step (30 Hz)
+HIST = 3                    # decisions the controller remembers (js/mjpolicy.js HIST)
 OFF = 0.35                  # how far (rad) the controller can move a joint's target
 G = 9.81
 LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
@@ -160,7 +161,10 @@ class MjGpuEnv:
         self.NA = sum(j['nv'] for j in self.J)
         self.ACT = self.NA + 4
         nb = sum(1 for j in self.J if j['type'] == 'ball'); nh = self.NJ - nb
-        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT + 6
+        self.SNAP = nb * 4 + nh + 3 + 3 + self.ACT
+        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT + 6 + 2 + HIST * self.SNAP
+        self.NQ = nb * 4 + nh
+        self.PRIV = 12 + 17 + self.NJ + 7  # (the critic's extra: see _privileged)
         self.batches = [Batch(c, per_class, self.J, self.dev, seed * 100 + i, (guns or {}).get(c)) for i, c in enumerate(classes)]
         self.N = per_class * len(classes)
         self.cfg = dict(assist=1.0, follow=1.0, limb_p=0.35, gear_p=0.5, hits=0.4, shoves=0.1, shove_k=6.0, tiers=[1, 1, 1, 1])
@@ -207,9 +211,12 @@ class MjGpuEnv:
         self.pose_idx_b = torch.tensor([i for i in B if self.pose_mask[i]], device=dv)
         self.pose_idx_h = torch.tensor([k for k, i in enumerate(H) if self.pose_mask[i]], device=dv)
         self.state = {}
+        self.updates = 0
         for b in self.batches:
             self._alloc(b)
             b.graph = None
+            b.fric_geoms = [i for i in range(b.mjm.ngeom) if b.mjm.geom(i).name in ('floor', 'soleL', 'soleR')]
+            b.fric = 0.9
 
     # ---------------------------------------------------------------- per-batch state
     def _alloc(self, b):
@@ -224,8 +231,10 @@ class MjGpuEnv:
         b.ms['recopen'] -= 1
         b.ep_tier = z()
         b.helped_step = z()
+        b.hist = z(HIST, self.SNAP); b.fresh = torch.ones(n, dtype=torch.bool, device=dv)
+        b.mstr = torch.ones(n, device=dv); b.hitlog = z(3)
         F = b.meta['frame']
-        b.S = dict(f0=z(F), f1=z(F), yaw=z(), aim=z(3), has=z(), gaw=z(), kp=z(self.NJ), fmax=z(self.NJ), a_off=z(self.NA), brk=z(2), Fg=z(), Tg=z(), Fh=z(), hdir=z(3),
+        b.S = dict(frw=z(SUB), f0=z(F), f1=z(F), yaw=z(), aim=z(3), has=z(), gaw=z(), kp=z(self.NJ), fmax=z(self.NJ), a_off=z(self.NA), brk=z(2), Fg=z(), Tg=z(), Fh=z(), hdir=z(3),
                    helped=z(), impact=z(), tg=z(self.NJ, 4))
 
     def frame(self, b, t=None):
@@ -258,6 +267,8 @@ class MjGpuEnv:
         b.kg[idx] = b.meta['kg'] * (0.85 + 0.4 * r()); b.recoil[idx] = b.recoil0 * (0.7 + 0.6 * r())
         b.assist[idx] = c['assist'] * torch.where(r() < 0.25, r(), torch.ones(n, device=dv))  # (some with less help than the stage)
         for k in ('kick', 'onwait', 'burst'): getattr(b, k)[idx] = 0
+        b.mstr[idx] = 0.85 + 0.3 * r()  # (motors a little stronger or weaker than the model says: domain randomisation)
+        b.fresh[idx] = True
         b.cool[idx] = 0.2 + 0.4 * r(); b.shotT[idx] = 9
         b.act[idx] = 0; b.prev[idx] = 0
         for k in b.ms: b.ms[k][idx] = 0
@@ -302,7 +313,11 @@ class MjGpuEnv:
         # strength's share of the torque, by muscle group (as js/mjsuspect.js strengthOf)
         sm = lambda a, b_, x: ((x - a) / (b_ - a)).clamp(0, 1) ** 2 * (3 - 2 * ((x - a) / (b_ - a)).clamp(0, 1))
         s_leg, s_arm = 0.15 + 0.85 * sm(0.15, 0.6, str_), 0.3 + 0.7 * sm(0.1, 0.6, str_)
-        fmax = self.f * torch.where(self.group >= 2, s_arm[:, None], s_leg[:, None]) * h
+        fmax = self.f * torch.where(self.group >= 2, s_arm[:, None], s_leg[:, None]) * h * b.mstr[:, None]
+        # the animation reaches the motors a frame at a time: as at 120, 60 or 30 fps (the game's frame rate varies)
+        chunk = torch.tensor([2, 4, 8], device=dv)[torch.randint(0, 3, (n,), device=dv, generator=b.gen)]
+        sidx = torch.arange(1, SUB + 1, device=dv)[None, :]
+        b.S['frw'].copy_((torch.ceil(sidx / chunk[:, None]) * chunk[:, None]).clamp(max=SUB) / SUB)
         stiff = torch.pow(2.0, act[:, self.NA + self.group].clamp(-1, 1))
         kp = self.kp * stiff
         # two hands on the gun
@@ -346,6 +361,7 @@ class MjGpuEnv:
         hit_dir = torch.stack([torch.sin(ang), torch.zeros_like(ang), torch.cos(ang)], -1)  # (from the shooter to them)
         hit_k = torch.where(hit, 1.0, 0.0) + torch.where(shove, c['shove_k'] * rr(), 0.0)
         S = b.S
+        b.hitlog = torch.cat([hit_k[:, None], hit_dir[:, 0:1], hit_dir[:, 2:3]], -1)
         S['f0'].copy_(f0); S['f1'].copy_(f1); S['yaw'].copy_(yaw); S['aim'].copy_(aim); S['has'].copy_(has.float()); S['gaw'].copy_(gaw)
         S['kp'].copy_(kp); S['fmax'].copy_(fmax); S['a_off'].copy_(a_off); S['brk'].copy_(torch.stack([broken['L'], broken['R']], -1).float())
         S['Fg'].copy_((deg * 0.9 / STEP / 40) * fired.float()); S['Tg'].copy_((deg * 0.12 / STEP / 40) * fired.float())
@@ -368,7 +384,7 @@ class MjGpuEnv:
         broken = {'L': S['brk'][:, 0] > 0.5, 'R': S['brk'][:, 1] > 0.5}
         S['helped'].zero_(); S['impact'].zero_()
         for s in range(SUB):
-            fr = (s + 1) / SUB
+            fr = S['frw'][:, s:s + 1]  # [n, 1]
             tg = self._targets(b, f0, f1, fr, yaw, aim, has, gaw, broken)
             # motors (as js/mjsuspect.js motors): hinges, then ball joints, all at once
             qp, qf, bias = b.qpos, b.qfrc, b.bias
@@ -441,7 +457,7 @@ class MjGpuEnv:
         dv = self.dev
         t0, t1 = self._anim_targets(b, f0), self._anim_targets(b, f1)
         tg = t0.clone()
-        tg[:, self.B] = nlerp(t0[:, self.B], t1[:, self.B], fr)
+        tg[:, self.B] = nlerp(t0[:, self.B], t1[:, self.B], fr[:, :, None])
         tg[:, self.H, 0] = t0[:, self.H, 0] * (1 - fr) + t1[:, self.H, 0] * fr
         n, ids = b.n, b.id
         for s in 'LR':
@@ -512,7 +528,7 @@ class MjGpuEnv:
         return bore, muzzle, ang, yaw, pitch
 
     # ---------------------------------------------------------------- the observation (js/mjpolicy.js observe)
-    def _observe(self, b, info):
+    def _observe(self, b, info, push=True):
         n, ids, J = b.n, b.id, self.J
         yaw = info['yaw']
         P = ids['pelvis']
@@ -547,7 +563,14 @@ class MjGpuEnv:
         ry = to_yaw(rv, yaw) / 3
         dyaw = f[:, R0 + 2] - fp[:, R0 + 2]
         o += [ry[:, 0:1], ry[:, 2:3], (torch.atan2(torch.sin(dyaw), torch.cos(dyaw)) * 30)[:, None], to_yaw((f[:, H0:H0 + 3] - fp[:, H0:H0 + 3]) * 30, yaw) / 3]
-        out = torch.cat(o, -1)
+        o.append(f[:, L['phase'][0]:L['phase'][1]])
+        # the last decisions' snapshots (as js/mjpolicy.js): joint angles, up, spin, action
+        head = torch.cat(o, -1)
+        snap = torch.cat([head[:, 10:10 + self.NQ], head[:, 1:4], head[:, 7:10], b.act], -1)
+        if b.fresh.any():
+            b.hist[b.fresh] = snap[b.fresh][:, None].expand(-1, HIST, -1); b.fresh[:] = False
+        out = torch.cat([head, b.hist.reshape(n, -1)], -1)
+        if push: b.hist = torch.cat([b.hist[:, 1:], snap[:, None]], 1)
         assert out.shape[1] == self.OBS, out.shape
         return out, (ang, ey, ep)
 
@@ -603,14 +626,43 @@ class MjGpuEnv:
 
     # ---------------------------------------------------------------- the public face
     def reset(self):
-        outs = []
+        outs, privs = [], []
+        self.updates = 0
+        self._friction()
         for b in self.batches:
             idx = torch.arange(b.n, device=self.dev)
             self._sample(b, idx)
             mjw.forward(b.m, b.d)
             info = self._peek(b)
-            outs.append(self._observe(b, info)[0])
+            outs.append(self._observe(b, info, push=False)[0]); privs.append(self._privileged(b, info))
+        self.priv = torch.cat(privs)
         return torch.cat(outs)
+
+    def _friction(self):
+        """The floor and the soles: friction from 0.5 to 1.2, a new value per weapon class every few steps."""
+        for b in self.batches:
+            fr = 0.5 + 0.7 * torch.rand((), device=self.dev, generator=b.gen)
+            gf = wp.to_torch(b.m.geom_friction)  # [1, ngeom, 3]
+            for g in b.fric_geoms: gf[0, g, 0] = fr
+            b.fric = float(fr)
+
+    def _privileged(self, b, info):
+        """What the critic sees and the controller doesn't (training only): where the animation goes in the next
+        0.13 and 0.27 s, which parts are on the floor, every joint's torque limit, the motors' strength, the friction,
+        this step's hit or shove, the helpers."""
+        n, dv, L, P = b.n, self.dev, b.lay, b.id['pelvis']
+        p, pq, yaw = b.xpos[:, P], b.xquat[:, P], info['yaw']
+        out = []
+        for k in (4, 8):
+            fk = b.clips[b.clip, (b.t + k).clamp(max=b.meta['steps'] - 1)]
+            H0 = L['hips'][0]
+            out += [to_yaw(fk[:, H0:H0 + 3] - p, yaw), rotvec(qmul(qconj(pq), fk[:, H0 + 3:H0 + 7]))]
+        out.append((b.xpos[:, 1:, 1] < 0.12).float())  # (every body: near the floor)
+        out.append(info.get('fmax', torch.zeros(n, self.NJ, device=dv)) / self.f)
+        out += [b.mstr[:, None], torch.full((n, 1), b.fric, device=dv), b.hitlog, b.assist[:, None], torch.full((n, 1), float(self.cfg.get('follow', 1)), device=dv)]
+        pv = torch.cat(out, -1)
+        assert pv.shape[1] == self.PRIV, pv.shape
+        return pv
 
     def _peek(self, b):
         f = self.frame(b); L = b.lay
@@ -620,12 +672,13 @@ class MjGpuEnv:
                     impact=torch.zeros(n, device=self.dev))
 
     def step(self, act):
-        obs, rews, dones, eps = [], [], [], []
+        obs, rews, dones, eps, privs = [], [], [], [], []
         o = 0
         for b in self.batches:
             a = act[o:o + b.n].clamp(-1, 1); o += b.n
             info = self._batch_step(b, a)
             ob, aimerr = self._observe(b, info)
+            pv = self._privileged(b, info)
             r, term, trunc = self._reward(b, info, aimerr, a)
             done = term | trunc
             ep = None
@@ -639,12 +692,17 @@ class MjGpuEnv:
                 ep = {k: v.clone() for k, v in ep.items()}
                 self._sample(b, idx)
                 mjw.forward(b.m, b.d)
-                ob2, _ = self._observe(b, self._peek(b))
+                pk = self._peek(b)
+                ob2, _ = self._observe(b, pk, push=False)
                 ob[idx] = ob2[idx]
-            obs.append(ob); rews.append(r); dones.append(done); eps.append(ep)
+                pv[idx] = self._privileged(b, pk)[idx]
+            obs.append(ob); rews.append(r); dones.append(done); eps.append(ep); privs.append(pv)
         ep = {}
         for e in eps:
             if e is None: continue
             for k, v in e.items(): ep.setdefault(k, []).append(v)
         ep = {k: torch.cat(v) for k, v in ep.items()}
+        self.priv = torch.cat(privs)  # (for the critic only: never the controller)
+        self.updates += 1
+        if self.updates % 4 == 0: self._friction()
         return torch.cat(obs), torch.cat(rews), torch.cat(dones), ep

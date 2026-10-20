@@ -72,12 +72,13 @@ def mlp(i, o, h, out_std=1.0):
 
 
 class Agent(nn.Module):
-    def __init__(self, obs, act, hidden=(256, 256), log_std=-1.2):
+    def __init__(self, obs, act, hidden=(256, 256), log_std=-1.2, cobs=None):
         super().__init__()
         self.hidden = list(hidden)
         # (the actor starts out near zero: the hand-tuned controller, a little explored around)
         self.actor = mlp(obs, act, hidden, 0.01)
-        self.critic = mlp(obs, 1, hidden, 1.0)
+        # (the critic can see more than the actor: cobs, the observation and privileged extras, in training only)
+        self.critic = mlp(cobs or obs, 1, hidden, 1.0)
         self.log_std = nn.Parameter(torch.full((act,), log_std))
 
     def value(self, x):
@@ -147,6 +148,7 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--body', default='particle', choices=['particle', 'mj'], help='mj: fine-tune the MuJoCo body on the WebAssembly build (gym/js/mjenv.js)')
     ap.add_argument('--init', default=None, help='start from this checkpoint (a .pt: the network and its observation normalisation)')
+    ap.add_argument('--critic-warmup', type=int, default=0, help='updates that train only the critic first (fine-tuning with a fresh critic)')
     a = ap.parse_args()
     global STAGES
     if a.body == 'mj':
@@ -164,7 +166,12 @@ def main():
     opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     norm, ret_rms = RunningNorm(env.obs_dim), RunningNorm(1)
     if init:
-        agent.load_state_dict(init['agent']); norm.load(init['norm']); ret_rms.load(init['ret'])
+        sd = init['agent']
+        if sd['critic.0.weight'].shape[1] != env.obs_dim:  # (trained with a privileged critic: take the actor; the critic starts over)
+            sd = {k: v for k, v in sd.items() if not k.startswith('critic.')}
+            agent.load_state_dict(sd, strict=False); a.critic_warmup = max(a.critic_warmup, 15)
+        else: agent.load_state_dict(sd)
+        nm = init['norm']; norm.load({k: (v[:env.obs_dim] if hasattr(v, '__len__') and len(v) > env.obs_dim else v) for k, v in nm.items()}); ret_rms.load(init['ret'])
         print(f"from {a.init}: update {init['update']}, {init['total']:,} steps")
     update, total, in_stage = 0, 0, 0
     ck = os.path.join(out, 'latest.pt')
@@ -241,7 +248,7 @@ def main():
                 v = agent.value(bo[j])
                 vc = bv[j] + (v - bv[j]).clamp(-a.clip, a.clip)
                 vl = 0.5 * torch.max((v - bret[j]) ** 2, (vc - bret[j]) ** 2).mean()
-                loss = pg + a.vf * vl - a.ent * d.entropy().sum(-1).mean()
+                loss = (pg if update >= a.critic_warmup else 0 * pg) + a.vf * vl - a.ent * d.entropy().sum(-1).mean()
                 opt.zero_grad(); loss.backward()
                 nn.utils.clip_grad_norm_(agent.parameters(), 0.5)
                 opt.step()

@@ -32,7 +32,12 @@ b.shotT[:] = T([s['shotT'] for s in S]); b.act = T([s['act'] for s in S])
 F = b.meta['frame']; L = b.lay
 f = torch.zeros(n, F, device=dv)
 f[:, L['hips'][0]:L['hips'][1]] = T([s['hips'] for s in S]); f[:, L['cmd'][0]:L['cmd'][1]] = T([s['cmd'] for s in S])
+f[:, L['phase'][0]:L['phase'][1]] = T([s['phase'] for s in S])
 fp = f.clone()
+# the history as the JS had it before observing (empty: filled with the present, on both sides)
+for i, s in enumerate(S):
+    if s['hist']: b.hist[i] = T(s['hist']); b.fresh[i] = False
+    else: b.fresh[i] = True
 now, then = T([s['trail']['now'] for s in S]), T([s['trail']['then'] for s in S])
 f[:, L['root'][0]:L['root'][1]] = now[:, 0:3]; fp[:, L['root'][0]:L['root'][1]] = then[:, 0:3]
 fp[:, L['hips'][0]:L['hips'][0] + 3] = f[:, L['hips'][0]:L['hips'][0] + 3] - (now[:, 3:6] - then[:, 3:6])
@@ -42,7 +47,7 @@ obs, _ = env._observe(b, info)
 js = T([s['obs'] for s in S])
 d = (obs - js).abs()
 names = (['pelvis y'] + ['up'] * 3 + ['vel'] * 3 + ['spin'] * 3 + ['joint q'] * 40 + ['joint v'] * 33 + ['joint err'] * 33 + ['hips at'] * 3 + ['hips turn'] * 3
-         + ['ends'] * 15 + ['feet down'] * 2 + ['gun'] * 10 + ['person'] * 20 + ['cmd'] * 3 + ['act'] * env.ACT + ['host motion'] * 6)
+         + ['ends'] * 15 + ['feet down'] * 2 + ['gun'] * 10 + ['person'] * 20 + ['cmd'] * 3 + ['act'] * env.ACT + ['host motion'] * 6 + ['phase'] * 2 + ['history'] * (3 * env.SNAP))
 worst = d.max(0).values
 bad = [(i, names[i] if i < len(names) else '?', float(worst[i])) for i in range(env.OBS) if worst[i] > 1e-3]
 print(f'{n} states, {env.OBS} numbers each: max |GPU - JS| = {float(d.max()):.2e}')

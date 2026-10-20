@@ -3,13 +3,13 @@
 // a recorder the page sends its frames to, which ffmpeg turns into a video. Frame-exact: the page steps the game
 // at a fixed 1/60 s and sends every other frame, however long each takes to draw, so the video plays at true speed.
 //   node gym/demo/record.js [port]       then open http://localhost:8090/gym/demo/killhouse.html?record
-//   node gym/demo/record.js --render [--port 8091] [--query "seg=1,2&name=x"]
+//   node gym/demo/record.js --render [--port 8091] [--query "seg=1,2&name=x"] [--out gym/progress/run]
 //                                        the same, rendered in a headless Edge or Chrome (no background throttling,
 //                                        so it runs flat out), exiting once the video's written
 //   POST /rec/start?name=x&fps=30   POST /rec/frame (a JPEG)   POST /rec/end  ->  gym/runs/video/x.mp4
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), { spawn } = require('child_process');
-const ROOT = path.resolve(__dirname, '..', '..'), OUT = path.join(ROOT, 'gym', 'runs', 'video');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+const ROOT = path.resolve(__dirname, '..', '..'), OUT = path.resolve(ROOT, opt('--out', path.join('gym', 'runs', 'video'))); // (--out: where videos go)
 const RENDER = argv.includes('--render');
 const PORT = parseInt(opt('--port', RENDER ? '8091' : argv.find((a) => /^\d+$/.test(a)) || process.env.PORT || '8090'), 10);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.wasm': 'application/wasm', '.mjs': 'text/javascript' };

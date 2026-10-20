@@ -14,16 +14,19 @@
 //   the gun: bore and the way to the target (yaw frame), distance, aim error (yaw, pitch), time since the last shot
 //   strength, the ten limbs' health, the gun (kg, recoil, pistol), armour (vest, helmet), the helper, two hands on the
 //   gun, aim weight, brace weight; the animation's crouch, lean and speed; its own last action; and where the host is
-//   taking them: their velocity and turning rate, and the animated hips' velocity, over the last 1/30 s
+//   taking them: their velocity and turning rate, and the animated hips' velocity, over the last 1/30 s; where the
+//   animated walk is in its cycle (sine, cosine); and the last three decisions' snapshots (joint angles, which way is
+//   up for the pelvis, its spin, the action), oldest first (at the start: the present, three times)
 (function (root) {
   const T = THREE;
   const M = () => root.G.MjSuspect;
+  const HIST = 3; // decisions remembered
   const LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck'];
   const _q = new T.Quaternion(), _q2 = new T.Quaternion(), _qc = new T.Quaternion(), _qt = new T.Quaternion(), _v = new T.Vector3();
   const quatAt = (a, i, out) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]);
   function sizes() {
     const J = M().JOINTS, nb = J.filter((j) => j.type === 'ball').length, nh = J.length - nb, nv = M().NA;
-    return { nb, nh, nv, OBS: 1 + 3 + 3 + 3 + (nb * 4 + nh) + nv + nv + 6 + 15 + 2 + 10 + 20 + 3 + (nv + 4) + 6, ACT: nv + 4 };
+    return { nb, nh, nv, OBS: 1 + 3 + 3 + 3 + (nb * 4 + nh) + nv + nv + 6 + 15 + 2 + 10 + 20 + 3 + (nv + 4) + 6 + 2 + HIST * (nb * 4 + nh + 3 + 3 + nv + 4), SNAP: nb * 4 + nh + 3 + 3 + nv + 4, ACT: nv + 4 };
   }
   // the turn from quaternion a to b (both THREE), as a rotation vector in a's frame, into out
   function turn(a, b, out) {
@@ -34,6 +37,7 @@
   }
   function observe(rig, sim, out) {
     const { OBS, ACT } = sizes(), o = out || new Float32Array(OBS), d = sim.data, J = M().JOINTS, id = sim.id;
+    if (o.length < OBS) throw new Error('observe: buffer too small');
     const yaw = rig.root.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
     let k = 0;
     // world -> yaw frame (the inverse of turning by yaw about y)
@@ -93,6 +97,14 @@
       o[k++] = Math.atan2(Math.sin(now.y - then.y), Math.cos(now.y - then.y)) / h;
       yawv((now.h.x - then.h.x) / h / 3, (now.h.y - then.h.y) / h / 3, (now.h.z - then.h.z) / h / 3);
     } else { for (let i = 0; i < 6; i++) o[k++] = 0; }
+    o[k++] = Math.sin(rig.phase); o[k++] = Math.cos(rig.phase);
+    // the last decisions: this one's snapshot (joint angles, up, spin, action) joins the history after it's read
+    const { SNAP } = sizes(), nq = SNAP - 3 - 3 - ACT, snap = new Float32Array(SNAP);
+    snap.set(o.subarray(10, 10 + nq), 0); snap.set(o.subarray(1, 4), nq); snap.set(o.subarray(7, 10), nq + 3); snap.set(o.subarray(k - 8 - ACT, k - 8), nq + 6);
+    const hist = sim.hist || (sim.hist = []);
+    while (hist.length < HIST) hist.push(snap.slice());
+    for (const h of hist) { o.set(h, k); k += SNAP; }
+    hist.push(snap); hist.shift();
     if (k !== OBS) throw new Error(`observe: ${k} != ${OBS}`);
     return o;
   }
@@ -118,7 +130,7 @@
     return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { net = root.G.BodyPolicy.fromJSON(j); on = true; return true; })
       .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
   }
-  const api = { sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
+  const api = { HIST, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
   if (root.G) root.G.MjPolicy = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

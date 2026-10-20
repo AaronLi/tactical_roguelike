@@ -41,7 +41,7 @@ def widen(src, dst):
         with torch.no_grad():
             for i, (o, n) in enumerate(zip(old, new)):
                 n.weight.mul_(0.1 if i < len(new) - 1 else 0.0); n.bias.zero_()
-                n.weight[:, o.in_features:] = 0  # (what new units feed forward: nothing, yet)
+                n.weight[:, o.in_features:] = 0  # (what new units and new inputs feed forward: nothing, yet)
                 n.weight[:o.out_features, :o.in_features] = o.weight; n.bias[:o.out_features] = o.bias
     dst.log_std.data.copy_(src.log_std.data)
 
@@ -113,12 +113,14 @@ def main():
     ap.add_argument('--clip', type=float, default=0.2)
     ap.add_argument('--vf', type=float, default=0.5)
     ap.add_argument('--target-kl', type=float, default=0.03)
-    ap.add_argument('--stage', type=int, default=-1)
+    ap.add_argument('--stage', type=int, default=-1, help='hold the curriculum at this stage')
+    ap.add_argument('--from-stage', type=int, default=0, help='start the curriculum at this stage (it still advances)')
     ap.add_argument('--save', type=int, default=20)
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--phase', default='stand', choices=['stand', 'walk'], help='walk: no assist, the follow helper eased off (WALK)')
     ap.add_argument('--init', default=None, help='start from this checkpoint (widened to --hidden if that is wider)')
+    ap.add_argument('--critic-warmup', type=int, default=-1, help='updates that train only the critic first (default: 15 after widening, else 0)')
     a = ap.parse_args()
     global STAGES
     if a.phase == 'walk': STAGES = WALK
@@ -126,16 +128,20 @@ def main():
     out = os.path.join(RUNS, a.name)
     os.makedirs(out, exist_ok=True)
     torch.manual_seed(a.seed)
-    stage = max(0, a.stage)
+    stage = a.stage if a.stage >= 0 else a.from_stage
     env = MjGpuEnv(per_class=a.per, seed=a.seed, cfg=dict(STAGES[stage]))
     dev = env.dev
-    agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')]).to(dev)
-    norm, ret_var = TorchNorm(env.OBS, dev), TorchNorm(1, dev)
+    agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')], cobs=env.OBS + env.PRIV).to(dev)
+    norm, ret_var, pnorm = TorchNorm(env.OBS, dev), TorchNorm(1, dev), TorchNorm(env.PRIV, dev)
+    cin = lambda o, pv: torch.cat([o, pnorm(pv)], -1)  # (the critic's input: the observation and the privileged extras)
     if a.init:
         s0 = torch.load(a.init, map_location=dev, weights_only=False)
-        src = Agent(s0['obs'], env.ACT, s0['hidden']).to(dev); src.load_state_dict(s0['agent'])
-        if list(s0['hidden']) == agent.hidden and s0['obs'] == env.OBS: agent.load_state_dict(s0['agent'])
-        else: widen(src, agent)
+        src = Agent(s0['obs'], env.ACT, s0['hidden'], cobs=s0.get('cobs')).to(dev); src.load_state_dict(s0['agent'])
+        if 'pnorm' in s0: pnorm.load(s0['pnorm'])
+        if list(s0['hidden']) == agent.hidden and s0['obs'] == env.OBS and s0.get('cobs') == env.OBS + env.PRIV: agent.load_state_dict(s0['agent'])
+        else:
+            widen(src, agent)
+            if a.critic_warmup < 0: a.critic_warmup = 15  # (a grown critic, new inputs: let it and the input statistics settle first)
         norm.load(s0['norm']); ret_var.load(s0['ret'])
         if s0['obs'] < env.OBS:  # (new inputs, appended: their running statistics start fresh)
             k = env.OBS - s0['obs']
@@ -147,13 +153,14 @@ def main():
     if a.resume and os.path.exists(ck):
         s = torch.load(ck, map_location=dev, weights_only=False)
         agent.load_state_dict(s['agent']); opt.load_state_dict(s['opt']); norm.load(s['norm']); ret_var.load(s['ret'])
+        if 'pnorm' in s: pnorm.load(s['pnorm'])
         update, total, stage = s['update'], s['total'], s['stage'] if a.stage < 0 else a.stage
         env.cfg.update(STAGES[stage])
         print(f'resumed {ck}: update {update}, {total:,} steps, stage {stage}')
     N, S = env.N, a.steps
-    obs_b = torch.zeros((S, N, env.OBS), device=dev); act_b = torch.zeros((S, N, env.ACT), device=dev)
+    obs_b = torch.zeros((S, N, env.OBS), device=dev); act_b = torch.zeros((S, N, env.ACT), device=dev); cob_b = torch.zeros((S, N, env.OBS + env.PRIV), device=dev)
     logp_b, rew_b, done_b, val_b = (torch.zeros((S, N), device=dev) for _ in range(4))
-    raw = env.reset(); norm.update(raw)
+    raw = env.reset(); norm.update(raw); pnorm.update(env.priv)
     ret_acc = torch.zeros(N, device=dev)
     stats = Stats()
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline='')
@@ -167,13 +174,13 @@ def main():
         frac = 1.0 if not a.minutes else max(0.05, 1 - (time.time() - t0) / (a.minutes * 60))
         for g in opt.param_groups: g['lr'] = a.lr * frac
         for t in range(S):
-            o = norm(raw)
+            o = norm(raw); co = cin(o, env.priv)
             with torch.no_grad():
                 d = agent.dist(o); act = d.sample()
-                logp_b[t], val_b[t] = d.log_prob(act).sum(-1), agent.value(o)
-            obs_b[t], act_b[t] = o, act
+                logp_b[t], val_b[t] = d.log_prob(act).sum(-1), agent.value(co)
+            obs_b[t], act_b[t], cob_b[t] = o, act, co
             raw, r, done, ep = env.step(act)
-            norm.update(raw)
+            norm.update(raw); pnorm.update(env.priv)
             ret_acc = ret_acc * a.gamma + r
             ret_var.update(ret_acc[:, None]); ret_acc[done] = 0
             rew_b[t] = r / float(ret_var.var.sqrt()[0] + 1e-8)
@@ -181,13 +188,13 @@ def main():
             stats.add(ep)
         total += N * S
         with torch.no_grad():
-            nv = agent.value(norm(raw)); adv = torch.zeros_like(rew_b); last = torch.zeros(N, device=dev)
+            nv = agent.value(cin(norm(raw), env.priv)); adv = torch.zeros_like(rew_b); last = torch.zeros(N, device=dev)
             for t in reversed(range(S)):
                 nxt = nv if t == S - 1 else val_b[t + 1]; nd = 1.0 - done_b[t]
                 last = rew_b[t] + a.gamma * nxt * nd - val_b[t] + a.gamma * a.lam * nd * last
                 adv[t] = last
             ret = adv + val_b
-        bo, ba, bl, badv, bret, bv = (x.reshape(N * S, *x.shape[2:]) for x in (obs_b, act_b, logp_b, adv, ret, val_b))
+        bo, ba, bl, badv, bret, bv, bc = (x.reshape(N * S, *x.shape[2:]) for x in (obs_b, act_b, logp_b, adv, ret, val_b, cob_b))
         mb = N * S // a.minibatches
         kls, vls = [], []
         for _ in range(a.epochs):
@@ -197,12 +204,13 @@ def main():
                 d = agent.dist(bo[j]); lp = d.log_prob(ba[j]).sum(-1); ratio = (lp - bl[j]).exp()
                 ad = badv[j]; ad = (ad - ad.mean()) / (ad.std() + 1e-8)
                 pg = torch.max(-ad * ratio, -ad * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
-                v = agent.value(bo[j]); vc = bv[j] + (v - bv[j]).clamp(-a.clip, a.clip)
+                v = agent.value(bc[j]); vc = bv[j] + (v - bv[j]).clamp(-a.clip, a.clip)
                 vl = 0.5 * torch.max((v - bret[j]) ** 2, (vc - bret[j]) ** 2).mean()
-                loss = pg + a.vf * vl
+                loss = (pg if update >= max(0, a.critic_warmup) else 0 * pg) + a.vf * vl
                 opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(agent.parameters(), 0.5); opt.step()
                 with torch.no_grad(): kls.append(float(((ratio - 1) - (lp - bl[j])).mean())); vls.append(float(vl))
-            if a.target_kl and np.mean(kls[-a.minibatches:]) > a.target_kl: break
+                if a.target_kl and kls[-1] > 2 * a.target_kl: break  # (far past it: stop now, not at the epoch's end)
+            if a.target_kl and (np.mean(kls[-a.minibatches:]) > a.target_kl or kls[-1] > 2 * a.target_kl): break
         update += 1; in_stage += 1
         sm = stats.summary(); mins = (time.time() - t0) / 60; sps = int(N * S / (time.time() - tu)); std = float(agent.log_std.detach().exp().mean())
         for t, m in sm.items():
@@ -217,8 +225,8 @@ def main():
                 print(f'---- curriculum: stage {stage}, assist {env.cfg["assist"]}', flush=True)
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
         if update % a.save == 0 or done_now:
-            s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'update': update, 'total': total, 'stage': stage,
-                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT}
+            s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,
+                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV}
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
             export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco'})

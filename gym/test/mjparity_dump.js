@@ -25,6 +25,7 @@ const { loadMujoco } = require('../js/load.js');
       aim: [p.aimAt.x, p.aimAt.y, p.aimAt.z], has: 1, str: rig.pol.str, shotT: rig.pol.shotT, gunAimW: rig.gunAimW, braceW: rig.braceW,
       cmd: [rig.crouchW, rig.lean, Math.hypot(rig.vel.x, rig.vel.z)], two: d.eq_active[0], limbs: P.LIMBS.map((l) => (rig.limbs[l] == null ? 1 : rig.limbs[l])),
       kg: rig.load.gun, recoil: rig.wpn.recoil, vest: rig.load.vest, helmet: rig.load.helmet, assist: rig.assist,
+      hist: (s.hist || []).map((h) => Array.from(h)), phase: [Math.sin(rig.phase), Math.cos(rig.phase)],
       obs: Array.from(P.observe(rig, s)),
       trail: (() => { const tr = s.trail, now = tr[tr.length - 1]; let th = null; for (const e of tr) if (now.t - e.t >= 1 / 30 - 1e-6) th = e; return { now: [now.x, now.z, now.y, now.h.x, now.h.y, now.h.z], then: [th.x, th.z, th.y, th.h.x, th.h.y, th.h.z] }; })(),
     });
