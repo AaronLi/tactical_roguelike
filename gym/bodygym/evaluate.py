@@ -61,7 +61,7 @@ def main():
     policy = None
     if a.run:
         s = torch.load(os.path.join(a.run, a.ckpt), map_location='cpu', weights_only=False)
-        agent = Agent(s['obs'], s['act'], s['hidden']); agent.load_state_dict(s['agent']); agent.eval()
+        agent = Agent(s['obs'], s['act'], s['hidden'], cobs=s.get('cobs')); agent.load_state_dict(s['agent']); agent.eval()
         norm = RunningNorm(s['obs']); norm.load(s['norm'])
         policy = (agent, norm)
         print(f"{a.run}: update {s['update']}, {s['total']:,} steps, stage {s['stage']}")

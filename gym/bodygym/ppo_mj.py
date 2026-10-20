@@ -172,7 +172,10 @@ def main():
     while True:
         tu = time.time()
         frac = 1.0 if not a.minutes else max(0.05, 1 - (time.time() - t0) / (a.minutes * 60))
-        for g in opt.param_groups: g['lr'] = a.lr * frac
+        # (and eased in over the first 20 policy updates: a fresh optimiser's first steps move every weight by about
+        # the whole learning rate, too much for a network that already knows what it's doing)
+        ramp = min(1.0, max(0.05, (update - max(0, a.critic_warmup) + 1) / 20))
+        for g in opt.param_groups: g['lr'] = a.lr * frac * ramp
         for t in range(S):
             o = norm(raw); co = cin(o, env.priv)
             with torch.no_grad():

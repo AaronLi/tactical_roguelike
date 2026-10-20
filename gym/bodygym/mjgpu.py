@@ -147,6 +147,21 @@ class Batch:
         self.gen = torch.Generator(device=dev); self.gen.manual_seed(seed)
 
 
+class Cfg(dict):
+    """The env's settings, unreadable while the physics is being recorded as a CUDA graph: a number read there would be
+    baked into the graph, and the curriculum changing it later would quietly change nothing (it once kept the follow
+    helper on through a whole run that logged it as off)."""
+    sealed = False
+
+    def __getitem__(self, k):
+        if self.sealed: raise RuntimeError(f'cfg[{k!r}] read inside the captured physics: put it in a buffer')
+        return super().__getitem__(k)
+
+    def get(self, k, d=None):
+        if self.sealed: raise RuntimeError(f'cfg[{k!r}] read inside the captured physics: put it in a buffer')
+        return super().get(k, d)
+
+
 class MjGpuEnv:
     def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun'), device='cuda', seed=1, cfg=None, graphs=True, guns=None):
         wp.init()
@@ -167,7 +182,7 @@ class MjGpuEnv:
         self.PRIV = 12 + 17 + self.NJ + 7  # (the critic's extra: see _privileged)
         self.batches = [Batch(c, per_class, self.J, self.dev, seed * 100 + i, (guns or {}).get(c)) for i, c in enumerate(classes)]
         self.N = per_class * len(classes)
-        self.cfg = dict(assist=1.0, follow=1.0, limb_p=0.35, gear_p=0.5, hits=0.4, shoves=0.1, shove_k=6.0, tiers=[1, 1, 1, 1])
+        self.cfg = Cfg(assist=1.0, follow=1.0, limb_p=0.35, gear_p=0.5, hits=0.4, shoves=0.1, shove_k=6.0, tiers=[1, 1, 1, 1])
         self.cfg.update(cfg or {})
         dv = self.dev
         J = self.J
@@ -223,7 +238,7 @@ class MjGpuEnv:
         n, dv = b.n, self.dev
         z = lambda *s: torch.zeros(n, *s, device=dv)
         b.clip = torch.zeros(n, dtype=torch.long, device=dv); b.t = torch.zeros(n, dtype=torch.long, device=dv)
-        b.limbs = torch.ones(n, len(LIMBS), device=dv); b.vest = z(); b.helmet = z(); b.kg = z(); b.recoil = z(); b.assist = z()
+        b.limbs = torch.ones(n, len(LIMBS), device=dv); b.vest = z(); b.helmet = z(); b.kg = z(); b.recoil = z(); b.assist = z(); b.follow = z()
         b.act = z(self.ACT); b.prev = z(self.ACT)
         b.kick = z(); b.cool = z(); b.onwait = z(); b.burst = z(); b.shotT = z() + 9
         b.target = z(self.NJ, 4)
@@ -307,6 +322,7 @@ class MjGpuEnv:
         aim = f0[:, L['aim'][0]:L['aim'][0] + 3]; has = f0[:, L['aim'][0] + 3] > 0.5
         gaw = f0[:, L['gunAimW'][0]]; brace = f0[:, L['braceW'][0]]
         b.act = act
+        b.follow.fill_(float(c.get('follow', 1)))  # (the curriculum's: a buffer, so the captured physics sees it change)
         # muscles: torque limits (strength, limb damage), stiffness from the action
         hv = b.limbs[:, self.limb_idx]
         h = torch.where(hv < 0.3, hv * 0.5, hv).clamp_min(0.02)
@@ -316,6 +332,7 @@ class MjGpuEnv:
         fmax = self.f * torch.where(self.group >= 2, s_arm[:, None], s_leg[:, None]) * h * b.mstr[:, None]
         # the animation reaches the motors a frame at a time: as at 120, 60 or 30 fps (the game's frame rate varies)
         chunk = torch.tensor([2, 4, 8], device=dv)[torch.randint(0, 3, (n,), device=dv, generator=b.gen)]
+        if self.cfg.get('chunk'): chunk = torch.full((n,), int(self.cfg['chunk']), device=dv)  # (pinned: the replay test)
         sidx = torch.arange(1, SUB + 1, device=dv)[None, :]
         b.S['frw'].copy_((torch.ceil(sidx / chunk[:, None]) * chunk[:, None]).clamp(max=SUB) / SUB)
         stiff = torch.pow(2.0, act[:, self.NA + self.group].clamp(-1, 1))
@@ -383,6 +400,7 @@ class MjGpuEnv:
         f0, f1, yaw, aim, has, gaw, kp, fmax, a_off = S['f0'], S['f1'], S['yaw'], S['aim'], S['has'] > 0.5, S['gaw'], S['kp'], S['fmax'], S['a_off']
         broken = {'L': S['brk'][:, 0] > 0.5, 'R': S['brk'][:, 1] > 0.5}
         S['helped'].zero_(); S['impact'].zero_()
+        self.cfg.sealed = True
         for s in range(SUB):
             fr = S['frw'][:, s:s + 1]  # [n, 1]
             tg = self._targets(b, f0, f1, fr, yaw, aim, has, gaw, broken)
@@ -420,6 +438,7 @@ class MjGpuEnv:
                 y = b.xpos[:, ids[nm], 1]
                 S['impact'].copy_(torch.maximum(S['impact'], torch.where(y < 0.35, (-b.qvel[:, 1]).clamp_min(0), torch.zeros_like(y))))
         S['tg'].copy_(tg)
+        self.cfg.sealed = False
 
     def _capture(self, b):
         """Record _sub as a CUDA graph (torch's work and MuJoCo Warp's on one stream)."""
@@ -490,7 +509,7 @@ class MjGpuEnv:
         gf = grounded.float()
         p, v = xp[:, ids['pelvis']], b.qvel
         pq = b.xquat[:, ids['pelvis']]
-        follow = self.cfg['follow']
+        follow = b.follow  # (never self.cfg here: a number read inside the captured graph is frozen at capture)
         fx = (at[:, 0] - p[:, 0]) * 900 - v[:, 0] * 160; fz = (at[:, 2] - p[:, 2]) * 900 - v[:, 2] * 160
         l = torch.hypot(fx, fz); cap = 0.6 * M * G * follow
         k = torch.where(l > cap, cap / l.clamp_min(1e-9), torch.ones_like(l)) * gf
@@ -659,7 +678,7 @@ class MjGpuEnv:
             out += [to_yaw(fk[:, H0:H0 + 3] - p, yaw), rotvec(qmul(qconj(pq), fk[:, H0 + 3:H0 + 7]))]
         out.append((b.xpos[:, 1:, 1] < 0.12).float())  # (every body: near the floor)
         out.append(info.get('fmax', torch.zeros(n, self.NJ, device=dv)) / self.f)
-        out += [b.mstr[:, None], torch.full((n, 1), b.fric, device=dv), b.hitlog, b.assist[:, None], torch.full((n, 1), float(self.cfg.get('follow', 1)), device=dv)]
+        out += [b.mstr[:, None], torch.full((n, 1), b.fric, device=dv), b.hitlog, b.assist[:, None], b.follow[:, None]]
         pv = torch.cat(out, -1)
         assert pv.shape[1] == self.PRIV, pv.shape
         return pv
