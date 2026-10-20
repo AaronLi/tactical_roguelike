@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .mjgpu import MjGpuEnv, TIERS
+from .mjgpu import MjGpuEnv, TIERS, POSES, NP
 from .ppo import Agent, export_json
 
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
@@ -86,26 +86,53 @@ class TorchNorm:
 
 
 class Stats:
+    """What finished episodes came to, by tier (the unarmed their own). Body control comes first: falls per minute
+    (unprovoked, and after a push), hard shoves survived, holding still (feet sliding, stray steps, sway). These are
+    sums over the last `last` episodes, not averages of per-episode figures, so short (fallen) episodes don't weigh
+    more. Aim and shooting are kept for later."""
     KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len', 'lag', 'shot_err', 'hit', 'throw']
+    SUMS = ['secs', 'fall_u', 'fall_p', 'push_n', 'push_ok', 'still_s', 'slip', 'steps', 'sway2']
+    DERIVED = ['falls_u', 'falls_p', 'push', 'slip_cm', 'steps_min', 'sway_cm']
 
     def __init__(self):
-        self.rows = {t: {k: [] for k in self.KEYS} for t in range(len(TIERS))}
+        self.rows = {t: {k: [] for k in self.KEYS + self.SUMS} for t in range(len(TIERS))}
+        self.pose = {k: np.zeros(NP) for k in ('ptime', 'pfall')} | {k: np.zeros(NP * NP) for k in ('tn', 'tfall')}
 
     def add(self, ep):
         if not ep: return
         tier = ep['tier'].long().cpu().numpy()
-        cols = {k: ep[k].float().cpu().numpy() for k in self.KEYS}
+        cols = {k: ep[k].float().cpu().numpy() for k in self.KEYS + self.SUMS}
         for t in range(len(TIERS)):
             sel = tier == t
             if sel.any():
-                for k in self.KEYS: self.rows[t][k].extend(cols[k][sel].tolist())
+                for k in self.KEYS + self.SUMS: self.rows[t][k].extend(cols[k][sel].tolist())
+        for k in self.pose: self.pose[k] += ep[k].float().sum(0).cpu().numpy()
 
     def summary(self, last=2000):
         out = {}
+        q = lambda a, b: a / b if b > 0 else float('nan')
         for t, r in self.rows.items():
-            if r['ret']:
-                out[t] = {k: float(np.nanmean(v[-last:])) if not np.isnan(v[-last:]).all() else float('nan') for k, v in r.items()} | {'n': len(r['ret'])}  # (aim: only episodes that aimed)
+            if not r['ret']: continue
+            o = {k: float(np.nanmean(r[k][-last:])) if not np.isnan(r[k][-last:]).all() else float('nan') for k in self.KEYS}  # (aim: only episodes that aimed)
+            sm = {k: float(np.sum(r[k][-last:])) for k in self.SUMS}
+            o |= {'falls_u': q(60 * sm['fall_u'], sm['secs']), 'falls_p': q(60 * sm['fall_p'], sm['secs']), 'push': q(sm['push_ok'], sm['push_n']),
+                  'slip_cm': q(100 * 60 * sm['slip'], sm['still_s']), 'steps_min': q(60 * sm['steps'], sm['still_s']),
+                  'sway_cm': 100 * float(np.sqrt(q(sm['sway2'], sm['still_s'])))}
+            out[t] = o | {'n': len(r['ret'])}
         return out
+
+    def write_poses(self, out):
+        """By pose (time, unprovoked falls, per minute) and by change of pose (how often, falls within 2 s), into
+        poses.csv and transitions.csv: this stage's episodes so far."""
+        P = self.pose
+        with open(os.path.join(out, 'poses.csv'), 'w', newline='') as f:
+            w = csv.writer(f); w.writerow(['pose', 'minutes', 'falls', 'falls_per_min'])
+            for i, nm in enumerate(POSES):
+                if P['ptime'][i] > 0: w.writerow([nm, round(P['ptime'][i] / 60, 1), int(P['pfall'][i]), round(60 * P['pfall'][i] / P['ptime'][i], 3)])
+        with open(os.path.join(out, 'transitions.csv'), 'w', newline='') as f:
+            w = csv.writer(f); w.writerow(['from', 'to', 'count', 'falls', 'fall_share'])
+            for k in np.argsort(-(P['tfall'] / np.maximum(P['tn'], 1))):
+                if P['tn'][k] > 0: w.writerow([POSES[k // NP], POSES[k % NP], int(P['tn'][k]), int(P['tfall'][k]), round(P['tfall'][k] / P['tn'][k], 4)])
 
 
 def main():
@@ -131,6 +158,8 @@ def main():
     ap.add_argument('--last-stage', type=int, default=-1, help='go no further than this stage (balance: 9 is the last in place, before walking)')
     ap.add_argument('--videos', type=float, default=10, help='minutes between progress videos, rendered at a checkpoint into gym/progress/<name>/ (0: none)')
     ap.add_argument('--video-segs', default='13,14,11,12,6,7', help='killhouse reel segments (gym/demo/killhouse.js ?reel=mjl)')
+    ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
+    ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
@@ -181,7 +210,7 @@ def main():
     stats = Stats()
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline='')
     w = csv.writer(log)
-    hdr = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'tier', 'n'] + Stats.KEYS + ['std', 'vloss', 'kl']
+    hdr = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'tier', 'n'] + Stats.DERIVED + Stats.KEYS + ['std', 'vloss', 'kl']
     first = ''
     if log.tell():
         with open(os.path.join(out, 'metrics.csv'), encoding='utf8') as f: first = f.readline().strip()
@@ -253,13 +282,17 @@ def main():
         update += 1; in_stage += 1
         sm = stats.summary(); mins = (time.time() - t0) / 60; sps = int(N * S / (time.time() - tu)); std = float(agent.log_std.detach().exp().mean())
         for t, m in sm.items():
-            w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
+            w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.DERIVED + Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
-        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} hit {m['hit']:.2f} thr {m['throw']:4.1f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
+        line = ' | '.join(f"{TIERS[t][:6]} falls/min {m['falls_u']:.2f}+{m['falls_p']:.2f} push {m['push']:.0%} slip {m['slip_cm']:3.0f}cm steps {m['steps_min']:4.1f} sway {m['sway_cm']:4.1f} lag {m['lag']:.2f}" for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         top = len(STAGES) - 1 if a.last_stage < 0 else min(a.last_stage, len(STAGES) - 1)
         if stage < top and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
-            ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and (4 not in sm or sm[4]['fell'] < 0.15) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase == 'stand' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
+            # passed on body control alone (aim and shooting wait until it can stand, change pose and walk): strong, weak
+            # and unarmed bodies rarely fall unprovoked, survive hard shoves, and keep where they're put
+            lag_max = 0.15 if env.cfg.get('clips', 'all') in ('static', 'still') else 0.4
+            gate = [t for t in (0, 1, 4) if t in sm]
+            ok = all(t in sm for t in (0, 1)) and all(sm[t]['falls_u'] < a.gate_falls and not sm[t]['push'] < a.gate_push and sm[t]['lag'] < lag_max for t in gate)
             if ok or (in_stage >= 4 * MIN_UPDATES and not a.no_timeout):
                 stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
                 print(f'---- curriculum: stage {stage}: {STAGES[stage]}', flush=True)
@@ -270,6 +303,7 @@ def main():
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
             export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco'})
+            stats.write_poses(out)
             if time.time() - video['at'] >= a.videos * 60 or done_now: render(wait=done_now)
         if done_now: break
     log.close()

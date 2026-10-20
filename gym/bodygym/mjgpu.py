@@ -31,7 +31,11 @@ HIST = 3                    # decisions the controller remembers (js/mjpolicy.js
 OFF = 0.35                  # how far (rad) the controller can move a joint's target
 G = 9.81
 LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
-TIERS = ['strong', 'weak', 'onehand', 'collapsed', 'unarmed']  # (the unarmed reported apart, whatever their strength)
+TIERS = ['strong', 'weak', 'onehand', 'collapsed', 'unarmed']
+# what a body is doing, for the body-control metrics (by the clip frame's commands and pose)
+POSES = ['stand', 'kneel', 'peek', 'low peek', 'hands up', 'behind back', 'hands up kneeling', 'cower', 'walking']
+NP = len(POSES)
+PUSH_K = 2.0  # (a shove this hard or harder, about 11 N s, counts for push survival)  # (the unarmed reported apart, whatever their strength)
 # the recoil each class stands in for (the game's guns, js/data.js WEAPONS): pistols from machine pistols to the .500,
 # rifles from carbines to the Barrett. Drawn on a log scale, so light and heavy both get practice.
 RECOIL = {'pistol': (0.9, 6.0), 'smg': (0.3, 1.2), 'rifle': (0.7, 7.0), 'lmg': (0.3, 1.5), 'shotgun': (2.5, 5.0)}
@@ -251,8 +255,11 @@ class MjGpuEnv:
         b.kick = z(); b.cool = z(); b.onwait = z(); b.burst = z(); b.shotT = z() + 9
         b.target = z(self.NJ, 4)
         b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len', 'lag',
-                                 'sherr', 'shhit', 'thrs', 'thrn', 'thropen', 'thrbase', 'thrpk')}
-        b.ms['recopen'] -= 1; b.ms['thropen'] -= 1
+                                 'sherr', 'shhit', 'thrs', 'thrn', 'thropen', 'thrbase', 'thrpk',
+                                 'secs', 'tsince', 'fall_u', 'fall_p', 'pwin', 'push_n', 'push_ok', 'plab', 'tfrom', 'tto', 'tchg',
+                                 'still_s', 'slip', 'steps', 'sway2')}
+        b.ms.update(ptime=z(NP), pfall=z(NP), tn=z(NP * NP), tfall=z(NP * NP), fprev=z(4), fdown=z(2))
+        b.ms['recopen'] -= 1; b.ms['thropen'] -= 1; b.ms['pwin'] -= 1; b.ms['plab'] -= 1; b.ms['tsince'] += 9; b.ms['tchg'] += 9
         b.ep_tier = z()
         b.helped_step = z()
         b.hist = z(HIST, self.SNAP); b.fresh = torch.ones(n, dtype=torch.bool, device=dv)
@@ -300,7 +307,7 @@ class MjGpuEnv:
         b.cool[idx] = 0.2 + 0.4 * r(); b.shotT[idx] = 9
         b.act[idx] = 0; b.prev[idx] = 0
         for k in b.ms: b.ms[k][idx] = 0
-        b.ms['recopen'][idx] = -1; b.ms['thropen'][idx] = -1
+        b.ms['recopen'][idx] = -1; b.ms['thropen'][idx] = -1; b.ms['pwin'][idx] = -1; b.ms['plab'][idx] = -1; b.ms['tsince'][idx] = 9; b.ms['tchg'][idx] = 9
         b.ep_tier[idx] = tier_of[b.clip[idx]].float() if b.armed else torch.full((n,), 4.0, device=dv)
         # the body at the pose, still
         f = self.frame(b)[idx]
@@ -420,7 +427,7 @@ class MjGpuEnv:
         b.helped_step = S['helped'] / SUB
         b.target = S['tg'].clone()
         b.t += 1
-        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, fp=f0, two=two, impact=S['impact'].clone(), fmax=fmax, fired=fired, shot_e=e_deg)
+        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, fp=f0, two=two, impact=S['impact'].clone(), fmax=fmax, fired=fired, shot_e=e_deg, hit_k=hit_k)
 
     def _sub(self, b):
         """The eight physics steps of a controller step, from b.S only (so they can be captured as one CUDA graph)."""
@@ -682,7 +689,69 @@ class MjGpuEnv:
         m['thrpk'] = torch.where(fired & engaged, (ang - shot_e).clamp_min(0), torch.where(fired | shut, torch.zeros_like(ang), m['thrpk']))
         trunc = b.t >= b.meta['steps'] - 1
         term = fell | bad | lost
+        self._control_metrics(b, info, fell)
         return r, term, trunc
+
+    def _label(self, b, f):
+        """What each body is doing (an index into POSES), from a clip frame."""
+        L = b.lay; c0 = L['cmd'][0]
+        kneel, lean, speed = f[:, c0] > 0.5, f[:, c0 + 1].abs() > 0.3, f[:, c0 + 2]
+        lab = torch.where(kneel, torch.where(lean, 3, 1), torch.where(lean, 2, 0))
+        if 'pose' in L:
+            pz = f[:, L['pose'][0]].round().long()
+            lab = torch.where(pz > 0, pz + 3, lab)
+        return torch.where(speed > 0.2, NP - 1, lab)
+
+    def _control_metrics(self, b, info, down):
+        """Body control, aim aside: falls per minute, unprovoked (nothing hit or shoved them in the last 1.5 s) or after a
+        push; surviving hard shoves (PUSH_K and up, for 1.5 s); falls by pose and by the change of pose they came within
+        2 s of; and holding still: feet sliding, stray steps, sway."""
+        m, n, dv, dt = b.ms, b.n, self.dev, SUB * STEP
+        ar = torch.arange(n, device=dv)
+        f = info['f0']; lab = self._label(b, f)
+        m['secs'] += dt
+        hk = info['hit_k']
+        m['tsince'] = torch.where(hk > 0, torch.zeros_like(hk), m['tsince'] + dt)
+        # pose time, and changes of pose
+        first = m['plab'] < 0
+        prev = torch.where(first, lab.float(), m['plab']).long()
+        chg = (prev != lab) & ~first
+        m['tn'][ar[chg], (prev * NP + lab)[chg]] += 1
+        m['tfrom'] = torch.where(chg, prev.float(), m['tfrom']); m['tto'] = torch.where(chg, lab.float(), m['tto'])
+        m['tchg'] = torch.where(chg, torch.zeros_like(m['tchg']), m['tchg'] + dt)
+        m['plab'] = lab.float()
+        m['ptime'][ar, lab] += dt
+        # a hard shove opens a window; 1.5 s up and it's survived (a new one closes the last, survived)
+        pw = m['pwin'] >= 0
+        hard = hk >= PUSH_K
+        m['pwin'] = torch.where(pw, m['pwin'] + dt, m['pwin'])
+        ok = pw & ~down & ((m['pwin'] >= 1.5) | hard)
+        m['push_ok'] += ok.float(); m['push_n'] += ok.float()
+        m['push_n'] += (pw & down).float()
+        m['pwin'] = torch.where(hard & ~down, torch.zeros_like(m['pwin']), torch.where(ok | down, torch.full_like(m['pwin'], -1), m['pwin']))
+        # falls
+        prov = m['tsince'] < 1.5
+        fu, fp = down & ~prov, down & prov
+        m['fall_u'] += fu.float(); m['fall_p'] += fp.float()
+        m['pfall'][ar[fu], lab[fu]] += 1
+        tf = fu & (m['tchg'] < 2)
+        m['tfall'][ar[tf], (m['tfrom'] * NP + m['tto']).long()[tf]] += 1
+        # holding still: feet sliding while down, feet lifting, the hips swaying
+        r2 = b.lay['root'][0] + 2
+        turn = torch.atan2(torch.sin(f[:, r2] - info['fp'][:, r2]), torch.cos(f[:, r2] - info['fp'][:, r2])).abs() / dt
+        # (not walking, not turning to face something, and not just pushed: stepping to catch a shove is good)
+        still = (f[:, b.lay['cmd'][0] + 2] < 0.05) & (lab != NP - 1) & (turn < 0.2) & ~prov & (m['tchg'] >= 1.0)  # (nor changing pose: the animation moves the feet)
+        ids, xp = b.id, b.xpos
+        feet = torch.cat([xp[:, ids['footL'], 0::2], xp[:, ids['footR'], 0::2]], -1)  # [n, 4]: xz, xz
+        fd = torch.stack([xp[:, ids['footL'], 1] < 0.08, xp[:, ids['footR'], 1] < 0.08], -1).float()
+        valid = (m['secs'] > dt + 1e-6)[:, None]
+        both = (fd * m['fdown'] > 0.5) & valid & still[:, None]
+        slide = (feet - m['fprev']).reshape(n, 2, 2).norm(dim=-1)
+        m['slip'] += (slide * (both & (slide > 0.003)).float()).sum(-1)  # (a slide, not jitter)
+        m['steps'] += ((m['fdown'] > 0.5) & (fd < 0.5) & valid & still[:, None]).float().sum(-1)
+        v2 = b.qvel[:, 0] ** 2 + b.qvel[:, 2] ** 2
+        m['sway2'] += torch.where(still, v2 * dt, torch.zeros_like(v2)); m['still_s'] += still.float() * dt
+        m['fprev'] = feet.clone(); m['fdown'] = fd
 
     # ---------------------------------------------------------------- the public face
     def reset(self):
@@ -751,6 +820,7 @@ class MjGpuEnv:
                 ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=nan(m['errs'][idx], m['errn'][idx]),
                           on=nan(m['on'][idx], m['errn'][idx]), rec=nan(m['recs'][idx], m['recn'][idx]), shots=m['shots'][idx],
                           shot_err=nan(m['sherr'][idx], m['shots'][idx]), hit=nan(m['shhit'][idx], m['shots'][idx]), throw=nan(m['thrs'][idx], m['thrn'][idx]),
+                          **{k: m[k][idx] for k in ('secs', 'fall_u', 'fall_p', 'push_n', 'push_ok', 'still_s', 'slip', 'steps', 'sway2', 'ptime', 'pfall', 'tn', 'tfall')},
                           fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx],
                           lag=m['lag'][idx] / m['len'][idx].clamp_min(1))
                 ep = {k: v.clone() for k, v in ep.items()}
