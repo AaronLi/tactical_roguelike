@@ -12,6 +12,7 @@ Writes runs/<name>/: latest.pt, metrics.csv (per update and tier), mjpolicy.json
 import argparse
 import csv
 import os
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -23,6 +24,7 @@ from .mjgpu import MjGpuEnv, TIERS
 from .ppo import Agent, export_json
 
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
+ROOT = os.path.normpath(os.path.join(RUNS, '..', '..'))
 STAGES = [dict(assist=1.0, hits=0.2, shoves=0.03), dict(assist=0.7, hits=0.3, shoves=0.05), dict(assist=0.45, hits=0.3, shoves=0.07),
           dict(assist=0.25, hits=0.4, shoves=0.1), dict(assist=0.1, hits=0.4, shoves=0.1), dict(assist=0.0, hits=0.4, shoves=0.12)]
 # walking (--phase walk): no assist, the follow helper eased to nothing; passed when falls are rare and the body keeps
@@ -127,6 +129,8 @@ def main():
     ap.add_argument('--save', type=int, default=20)
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--last-stage', type=int, default=-1, help='go no further than this stage (balance: 9 is the last in place, before walking)')
+    ap.add_argument('--videos', type=float, default=10, help='minutes between progress videos, rendered at a checkpoint into gym/progress/<name>/ (0: none)')
+    ap.add_argument('--video-segs', default='13,14,11,12,6,7', help='killhouse reel segments (gym/demo/killhouse.js ?reel=mjl)')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
@@ -188,6 +192,18 @@ def main():
         log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     if log.tell() == 0: w.writerow(hdr)
     t0 = time.time()
+    # progress videos: the weights at a checkpoint, rendered in the background (gym/demo/progress.js --once), kept with them
+    video = {'proc': None, 'at': -1e9}
+    def render(wait=False):
+        if not a.videos: return
+        if video['proc'] and video['proc'].poll() is None:
+            if not wait: return  # (one at a time; the last one waits its turn)
+            video['proc'].wait()
+        lg = open(os.path.join(out, 'videos.log'), 'a')
+        video['proc'] = subprocess.Popen(['node', os.path.join(ROOT, 'gym', 'demo', 'progress.js'), a.name, '--once', '--keep', '--segs', a.video_segs, '--port', '8095'],
+                                         cwd=ROOT, stdout=lg, stderr=subprocess.STDOUT)
+        video['at'] = time.time()
+        if wait: video['proc'].wait()
     print(f'{N} bodies, batch {N * S:,}, obs {env.OBS}, act {env.ACT}; stage {stage} (assist {env.cfg["assist"]})', flush=True)
     while True:
         tu = time.time()
@@ -254,6 +270,7 @@ def main():
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
             export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco'})
+            if time.time() - video['at'] >= a.videos * 60 or done_now: render(wait=done_now)
         if done_now: break
     log.close()
     print(f'done: {total:,} steps in {(time.time() - t0) / 60:.1f} min -> {out}')

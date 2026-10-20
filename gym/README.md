@@ -292,6 +292,9 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
     3. Harder and more frequent shoves and hits.
     4. Changing between poses in place.
     5. Walking, with follow eased off again.
+    - Progress videos: every `--videos` minutes (10 by default) the trainer renders the weights at that checkpoint
+      (`gym/demo/progress.js --once`, in the background) into `gym/progress/<name>/`: the video, the weights beside
+      it, and each segment's numbers. A last one when it finishes. `--video-segs` picks the killhouse segments.
     - `--last-stage 9` stops before walking (standing only); `--no-timeout` keeps it on a stage until it passes,
       instead of moving on after 240 updates.
   - Half the pose clips are pose episodes: one pose held, or a new one every 1–2.5 s. The gym sorts every clip into
