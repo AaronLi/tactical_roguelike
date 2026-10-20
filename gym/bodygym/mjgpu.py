@@ -28,7 +28,7 @@ CLIPS = os.path.join(GYM, 'runs', 'clips')
 STEP = 1 / 240
 SUB = 8                     # physics steps per controller step (30 Hz)
 HIST = 3                    # decisions the controller remembers (js/mjpolicy.js HIST)
-OFF = 0.35                  # how far (rad) the controller can move a joint's target
+OFF = 0.35                  # how far (rad) the controller can move a joint's target (the legs: cfg legoff, see js/mjsuspect.js legOff)
 G = 9.81
 LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
 TIERS = ['strong', 'weak', 'onehand', 'collapsed', 'unarmed']
@@ -225,6 +225,10 @@ class MjGpuEnv:
         self.H_qa = torch.tensor([J[i]['qa'] for i in H], device=dv); self.H_da = torch.tensor([J[i]['da'] for i in H], device=dv); self.H_aa = torch.tensor([J[i]['aa'] for i in H], device=dv)
         self.B_qa = torch.tensor([[J[i]['qa'] + c for c in range(4)] for i in B], device=dv); self.B_da = torch.tensor([[J[i]['da'] + c for c in range(3)] for i in B], device=dv)
         self.B_aa = torch.tensor([[J[i]['aa'] + c for c in range(3)] for i in B], device=dv)
+        # how far each action slot moves its joint's target: the legs (thighs and knees: to step, to catch a fall) further
+        self.leg_slots = [J[i]['aa'] + c for i, j in enumerate(J) if j['bone'].startswith(('thigh', 'shin')) for c in range(3 if j['type'] == 'ball' else 1)]
+        self.OFFV = torch.full((self.NA,), OFF, device=dv)
+        self.OFFV[self.leg_slots] = float(self.cfg.get('legoff', OFF))
         self.knees = torch.tensor([self.knee['L'], self.knee['R']], device=dv)
         self.H_knee = torch.tensor([H.index(self.knee['L']), H.index(self.knee['R'])], device=dv)
         # where the clip's frame holds each animated joint: balls (4 numbers), hinges (1)
@@ -258,7 +262,10 @@ class MjGpuEnv:
                                  'sherr', 'shhit', 'thrs', 'thrn', 'thropen', 'thrbase', 'thrpk',
                                  'secs', 'tsince', 'fall_u', 'fall_p', 'pwin', 'push_n', 'push_ok', 'plab', 'tfrom', 'tto', 'tchg',
                                  'still_s', 'slip', 'steps', 'sway2')}
-        b.ms.update(ptime=z(NP), pfall=z(NP), tn=z(NP * NP), tfall=z(NP * NP), fprev=z(4), fdown=z(2))
+        b.ms.update(ptime=z(NP), pfall=z(NP), tn=z(NP * NP), tfall=z(NP * NP), fprev=z(4), fdown=z(2), fbase=z(4))
+        for k in ('tpush', 'smax', 'step_sum', 'step_n', 'step_big'): b.ms[k] = z()
+        b.ms['tpush'] += 9
+        b.com_prev = z(3); b.mass_v = torch.tensor(b.mjm.body_mass, device=dv, dtype=torch.float32); b.xipos = wp.to_torch(b.d.xipos)
         b.ms['recopen'] -= 1; b.ms['thropen'] -= 1; b.ms['pwin'] -= 1; b.ms['plab'] -= 1; b.ms['tsince'] += 9; b.ms['tchg'] += 9
         b.ep_tier = z()
         b.helped_step = z()
@@ -310,7 +317,7 @@ class MjGpuEnv:
         b.cool[idx] = 0.2 + 0.4 * r(); b.shotT[idx] = 9
         b.act[idx] = 0; b.prev[idx] = 0
         for k in b.ms: b.ms[k][idx] = 0
-        b.ms['recopen'][idx] = -1; b.ms['thropen'][idx] = -1; b.ms['pwin'][idx] = -1; b.ms['plab'][idx] = -1; b.ms['tsince'][idx] = 9; b.ms['tchg'][idx] = 9
+        b.ms['recopen'][idx] = -1; b.ms['thropen'][idx] = -1; b.ms['pwin'][idx] = -1; b.ms['plab'][idx] = -1; b.ms['tpush'][idx] = 9; b.ms['tsince'][idx] = 9; b.ms['tchg'][idx] = 9
         b.ep_tier[idx] = tier_of[b.clip[idx]].float() if b.armed else torch.full((n,), 4.0, device=dv)
         # the body at the pose, still
         f = self.frame(b)[idx]
@@ -387,7 +394,7 @@ class MjGpuEnv:
         two = (~torch.tensor(b.pistol or not b.armed, device=dv)) & (brace < 0.5) & (armL >= 0.3)
         if b.eq is not None and b.eq.shape[-1] > 0: b.eq[:, 0] = two.to(b.eq.dtype)
         broken = {s: torch.minimum(b.limbs[:, LIMBS.index('shin' + s)], b.limbs[:, LIMBS.index('thigh' + s)]) < 0.3 for s in 'LR'}
-        a_off = act[:, :self.NA].clamp(-1, 1) * OFF
+        a_off = act[:, :self.NA].clamp(-1, 1) * self.OFFV
         ids = b.id
         helped = torch.zeros(n, device=dv)
         impact = torch.zeros(n, device=dv)
@@ -654,15 +661,31 @@ class MjGpuEnv:
         eb = rotvec(qmul(qconj(b.qpos[:, self.B_qa]), tg[:, self.B])).norm(dim=-1)  # [n, balls] (all balls count)
         eh = (tg[:, self.H, 0] - b.qpos[:, self.H_qa]).abs()[:, self.pose_idx_h]
         err = (eb.sum(-1) + eh.sum(-1)) / float(self.pose_mask.sum())
-        r += 0.3 * torch.exp(-(err / 0.3) ** 2)
+        # (for a second after a hard shove, the animation counts for a quarter: to recover, the body has to leave it)
+        hurt = (b.ms['tpush'] < 1.0) | (info['hit_k'] >= PUSH_K)
+        relax = torch.where(hurt, torch.full_like(err, 0.25), torch.ones_like(err))
+        r += 0.3 * relax * torch.exp(-(err / 0.3) ** 2)
         P = b.id['pelvis']; f = info['f0']; L = b.lay
         dh = b.xpos[:, P, 1] - f[:, L['hips'][0] + 1]
         dq = rotvec(qmul(qconj(b.xquat[:, P]), f[:, L['hips'][0] + 3:L['hips'][0] + 7])).norm(dim=-1)
-        r += 0.3 * torch.exp(-(dh / 0.1) ** 2) * torch.exp(-(dq / 0.3) ** 2)
+        r += 0.3 * relax * torch.exp(-(dh / 0.1) ** 2) * torch.exp(-(dq / 0.3) ** 2)
         # keeping up: the body where the host has the suspect (the animation's hips, on the floor), on its own feet
         lag = (b.xpos[:, P, [0, 2]] - f[:, [L['hips'][0], L['hips'][0] + 2]]).norm(dim=-1)
-        r += 0.4 * torch.exp(-(lag / 0.25) ** 2)
+        r += 0.4 * relax * torch.exp(-(lag / 0.25) ** 2)
         lost = lag > 1.5
+        # the capture point: the centre of mass where it will be in a moment (its position plus its velocity over the time
+        # a pendulum of that height takes to fall), wanted over something the body is standing or kneeling on: the nearest
+        # foot (down) or knee (down). Stepping the foot to it, or turning the leg under it, is what earns it.
+        mass = b.mass_v[None, :, None]
+        com = (b.xipos * mass).sum(1) / mass.sum(1)
+        v = torch.where(b.ms['secs'][:, None] > 0, (com - b.com_prev) / (SUB * STEP), torch.zeros_like(com))
+        b.com_prev = com.clone()
+        cp = com[:, [0, 2]] + v[:, [0, 2]] * torch.sqrt(com[:, 1:2].clamp_min(0.2) / 9.81)
+        sup = torch.stack([b.xpos[:, b.id[k]] for k in ('footL', 'footR', 'shinL', 'shinR')], 1)  # [n, 4, 3]
+        down = torch.stack([sup[:, 0, 1] < 0.09, sup[:, 1, 1] < 0.09, sup[:, 2, 1] < 0.16, sup[:, 3, 1] < 0.16], -1)
+        dcp = (sup[:, :, [0, 2]] - cp[:, None]).norm(dim=-1)
+        dcp = torch.where(down, dcp, torch.full_like(dcp, 1.0)).amin(-1)
+        r += 0.5 * torch.exp(-(dcp / 0.2) ** 2)
         # standing, while they have the strength to (blended across the collapse point: no cliff)
         wup = ((str_ - 0.25) / 0.15).clamp(0, 1)
         up = qrot(b.xquat[:, P], torch.tensor([0., 1., 0.], device=dv).expand(n, 3))[:, 1]
@@ -724,6 +747,9 @@ class MjGpuEnv:
         f = info['f0']; lab = self._label(b, f)
         m['secs'] += dt
         hk = info['hit_k']
+        ids, xp = b.id, b.xpos
+        feet = torch.cat([xp[:, ids['footL'], 0::2], xp[:, ids['footR'], 0::2]], -1)  # [n, 4]: xz, xz
+        m['tpush'] = torch.where(hk >= PUSH_K, torch.zeros_like(hk), m['tpush'] + dt)
         m['tsince'] = torch.where(hk > 0, torch.zeros_like(hk), m['tsince'] + dt)
         # pose time, and changes of pose
         first = m['plab'] < 0
@@ -741,7 +767,17 @@ class MjGpuEnv:
         ok = pw & ~down & ((m['pwin'] >= 1.5) | hard)
         m['push_ok'] += ok.float(); m['push_n'] += ok.float()
         m['push_n'] += (pw & down).float()
+        # how far a foot moved in the window (a step, a lunge, a leg turned under): its largest move from where it
+        # stood when the shove came
+        disp = (feet - m['fbase']).reshape(n, 2, 2).norm(dim=-1).amax(-1)
+        m['smax'] = torch.where(pw, torch.maximum(m['smax'], disp), m['smax'])
+        # (counted only for shoves survived, with no change of pose in the window: a falling body's feet move, and so do
+        # the animation's when it changes pose)
+        closing = ok & (m['tchg'] >= 1.5)
+        m['step_sum'] += torch.where(closing, m['smax'], torch.zeros_like(disp)); m['step_n'] += closing.float()
+        m['step_big'] += (closing & (m['smax'] > 0.10)).float()
         m['pwin'] = torch.where(hard & ~down, torch.zeros_like(m['pwin']), torch.where(ok | down, torch.full_like(m['pwin'], -1), m['pwin']))
+        m['fbase'] = torch.where(hard[:, None], feet, m['fbase']); m['smax'] = torch.where(hard, torch.zeros_like(disp), m['smax'])
         # falls
         prov = m['tsince'] < 1.5
         fu, fp = down & ~prov, down & prov
@@ -754,8 +790,6 @@ class MjGpuEnv:
         turn = torch.atan2(torch.sin(f[:, r2] - info['fp'][:, r2]), torch.cos(f[:, r2] - info['fp'][:, r2])).abs() / dt
         # (not walking, not turning to face something, and not just pushed: stepping to catch a shove is good)
         still = (f[:, b.lay['cmd'][0] + 2] < 0.05) & (lab != NP - 1) & (turn < 0.2) & ~prov & (m['tchg'] >= 1.0)  # (nor changing pose: the animation moves the feet)
-        ids, xp = b.id, b.xpos
-        feet = torch.cat([xp[:, ids['footL'], 0::2], xp[:, ids['footR'], 0::2]], -1)  # [n, 4]: xz, xz
         fd = torch.stack([xp[:, ids['footL'], 1] < 0.08, xp[:, ids['footR'], 1] < 0.08], -1).float()
         valid = (m['secs'] > dt + 1e-6)[:, None]
         both = (fd * m['fdown'] > 0.5) & valid & still[:, None]
@@ -833,7 +867,7 @@ class MjGpuEnv:
                 ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=nan(m['errs'][idx], m['errn'][idx]),
                           on=nan(m['on'][idx], m['errn'][idx]), rec=nan(m['recs'][idx], m['recn'][idx]), shots=m['shots'][idx],
                           shot_err=nan(m['sherr'][idx], m['shots'][idx]), hit=nan(m['shhit'][idx], m['shots'][idx]), throw=nan(m['thrs'][idx], m['thrn'][idx]),
-                          **{k: m[k][idx] for k in ('secs', 'fall_u', 'fall_p', 'push_n', 'push_ok', 'still_s', 'slip', 'steps', 'sway2', 'ptime', 'pfall', 'tn', 'tfall')},
+                          **{k: m[k][idx] for k in ('secs', 'fall_u', 'fall_p', 'push_n', 'push_ok', 'still_s', 'slip', 'steps', 'sway2', 'step_sum', 'step_n', 'step_big', 'ptime', 'pfall', 'tn', 'tfall')},
                           fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx],
                           lag=m['lag'][idx] / m['len'][idx].clamp_min(1))
                 ep = {k: v.clone() for k, v in ep.items()}

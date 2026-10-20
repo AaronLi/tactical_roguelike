@@ -295,6 +295,16 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
     - `--phase basic`: standing and kneeling only, armed and unarmed, no helper (clips filtered to those two poses):
       each held, then shoved harder, then changing between them, then that shoved harder. Some pose clips are drills
       for it, standing and kneeling in turn.
+    - Stepping: the controller moves each joint's target off the animation's by up to 0.35 rad, enough to hold a pose
+      but not to step or catch a fall (a step swings the thigh 0.6 rad or more). `--leg-off 0.8` lets the thighs and
+      knees go further (the game reads it from the weights' `meta.legOff`, 0.35 if absent; the GPU gym's cfg `legoff`).
+      A checkpoint trained with less is rescaled to behave the same to start, and the legs then explore
+      `--leg-std` (1.5) times as far.
+    - What rewards recovering: for a second after a hard shove following the animation counts a quarter (to recover,
+      the body has to leave it), and a capture-point term (0.5) wants a foot or a knee under where the body's weight
+      is going (its position plus its velocity over the fall time of a pendulum that height). Stepping the foot to it,
+      or turning the leg under it, earns it. `stepped` in the log is the share of survived shoves in which a foot moved
+      more than 10 cm, and its mean move.
     - Progress videos: every `--videos` minutes (10 by default) the trainer renders the weights at that checkpoint
       (`gym/demo/progress.js --once`, in the background) into `gym/progress/<name>/`: the video, the weights beside
       it, each segment's numbers (whether it stayed up, and when it fell), and the standing tests' table. A last one

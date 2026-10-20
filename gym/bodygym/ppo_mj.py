@@ -96,8 +96,8 @@ class Stats:
     sums over the last `last` episodes, not averages of per-episode figures, so short (fallen) episodes don't weigh
     more. Aim and shooting are kept for later."""
     KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len', 'lag', 'shot_err', 'hit', 'throw']
-    SUMS = ['secs', 'fall_u', 'fall_p', 'push_n', 'push_ok', 'still_s', 'slip', 'steps', 'sway2']
-    DERIVED = ['falls_u', 'falls_p', 'push', 'slip_cm', 'steps_min', 'sway_cm']
+    SUMS = ['secs', 'fall_u', 'fall_p', 'push_n', 'push_ok', 'still_s', 'slip', 'steps', 'sway2', 'step_sum', 'step_n', 'step_big']
+    DERIVED = ['falls_u', 'falls_p', 'push', 'step_cm', 'stepped', 'slip_cm', 'steps_min', 'sway_cm']
 
     def __init__(self):
         self.rows = {t: {k: [] for k in self.KEYS + self.SUMS} for t in range(len(TIERS))}
@@ -121,6 +121,7 @@ class Stats:
             o = {k: float(np.nanmean(r[k][-last:])) if not np.isnan(r[k][-last:]).all() else float('nan') for k in self.KEYS}  # (aim: only episodes that aimed)
             sm = {k: float(np.sum(r[k][-last:])) for k in self.SUMS}
             o |= {'falls_u': q(60 * sm['fall_u'], sm['secs']), 'falls_p': q(60 * sm['fall_p'], sm['secs']), 'push': q(sm['push_ok'], sm['push_n']),
+                  'step_cm': q(100 * sm['step_sum'], sm['step_n']), 'stepped': q(sm['step_big'], sm['step_n']),
                   'slip_cm': q(100 * 60 * sm['slip'], sm['still_s']), 'steps_min': q(60 * sm['steps'], sm['still_s']),
                   'sway_cm': 100 * float(np.sqrt(q(sm['sway2'], sm['still_s'])))}
             out[t] = o | {'n': len(r['ret'])}
@@ -163,6 +164,8 @@ def main():
     ap.add_argument('--last-stage', type=int, default=-1, help='go no further than this stage (balance: 9 is the last in place, before walking)')
     ap.add_argument('--videos', type=float, default=10, help='minutes between progress videos, rendered at a checkpoint into gym/progress/<name>/ (0: none)')
     ap.add_argument('--video-segs', default='', help='killhouse reel segments (gym/demo/killhouse.js ?reel=mjl); by default the reel of the stage it is on')
+    ap.add_argument('--leg-off', type=float, default=0.35, help='how far (rad) the controller may move the thighs and knees off the animation (the rest: 0.35); a checkpoint trained with less is rescaled to behave the same to start')
+    ap.add_argument('--leg-std', type=float, default=1.5, help='when --leg-off grows a checkpoint, the legs exploring this many times as far as it did (in radians)')
     ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
     ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
@@ -180,7 +183,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     torch.manual_seed(a.seed)
     stage = a.stage if a.stage >= 0 else a.from_stage
-    env = MjGpuEnv(per_class=a.per, seed=a.seed, cfg=dict(STAGES[stage]))
+    env = MjGpuEnv(per_class=a.per, seed=a.seed, cfg=dict(STAGES[stage]) | {'legoff': a.leg_off})
     dev = env.dev
     agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')], cobs=env.OBS + env.PRIV).to(dev)
     norm, ret_var, pnorm = TorchNorm(env.OBS, dev), TorchNorm(1, dev), TorchNorm(env.PRIV, dev)
@@ -194,6 +197,16 @@ def main():
             widen(src, agent)
             if a.critic_warmup < 0: a.critic_warmup = 15  # (a grown critic, new inputs: let it and the input statistics settle first)
         norm.load(s0['norm']); ret_var.load(s0['ret'])
+        old = s0.get('legoff', 0.35)
+        if abs(old - a.leg_off) > 1e-6:
+            # (the legs' action now means a different number of radians: scale their outputs so the body does what it did, and
+            # let them explore further than before)
+            k = old / a.leg_off
+            last = [m for m in agent.actor if isinstance(m, nn.Linear)][-1]
+            with torch.no_grad():
+                last.weight[env.leg_slots] *= k; last.bias[env.leg_slots] *= k
+                agent.log_std[env.leg_slots] += float(np.log(k * a.leg_std))
+            print(f'legs: {old} -> {a.leg_off} rad (outputs x{k:.3f}, exploring x{a.leg_std})', flush=True)
         if s0['obs'] < env.OBS:  # (new inputs, appended: their running statistics start fresh)
             k = env.OBS - s0['obs']
             norm.mean = torch.cat([norm.mean, torch.zeros(k, device=dev, dtype=norm.mean.dtype)]); norm.var = torch.cat([norm.var, torch.ones(k, device=dev, dtype=norm.var.dtype)])
@@ -205,6 +218,7 @@ def main():
         s = torch.load(ck, map_location=dev, weights_only=False)
         agent.load_state_dict(s['agent']); opt.load_state_dict(s['opt']); norm.load(s['norm']); ret_var.load(s['ret'])
         if 'pnorm' in s: pnorm.load(s['pnorm'])
+        assert abs(s.get('legoff', 0.35) - a.leg_off) < 1e-6, f"the checkpoint is trained for legs of {s.get('legoff', 0.35)} rad: resume with --leg-off {s.get('legoff', 0.35)}"
         update, total, stage = s['update'], s['total'], s['stage'] if a.stage < 0 else a.stage
         env.cfg.update(STAGES[stage])
         print(f'resumed {ck}: update {update}, {total:,} steps, stage {stage}')
@@ -292,7 +306,7 @@ def main():
         for t, m in sm.items():
             w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.DERIVED + Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
-        line = ' | '.join(f"{TIERS[t][:6]} falls/min {m['falls_u']:.2f}+{m['falls_p']:.2f} push {m['push']:.0%} slip {m['slip_cm']:3.0f}cm steps {m['steps_min']:4.1f} sway {m['sway_cm']:4.1f} lag {m['lag']:.2f}" for t, m in sm.items())
+        line = ' | '.join(f"{TIERS[t][:6]} falls/min {m['falls_u']:.2f}+{m['falls_p']:.2f} push {m['push']:.0%} stepped {m['stepped']:.0%} ({m['step_cm']:.0f}cm) slip {m['slip_cm']:3.0f}cm steps {m['steps_min']:4.1f} sway {m['sway_cm']:4.1f} lag {m['lag']:.2f}" for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         top = len(STAGES) - 1 if a.last_stage < 0 else min(a.last_stage, len(STAGES) - 1)
         if stage < top and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
@@ -307,10 +321,10 @@ def main():
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
         if update % a.save == 0 or done_now:
             s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,
-                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV}
+                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'legoff': a.leg_off}
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
-            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco'})
+            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'legOff': a.leg_off})
             stats.write_poses(out)
             if time.time() - video['at'] >= a.videos * 60 or done_now: render(wait=done_now)
         if done_now: break
