@@ -13,7 +13,7 @@ const { Env } = require('./env.js');
 // cfg.body 'mj': the MuJoCo body (the WebAssembly build, the real rig) instead of the particle body
 let MjEnv = null;
 const sizes = () => (MjEnv ? G.MjPolicy.sizes() : { OBS: G.BodyPolicy.OBS, ACT: G.BodyPolicy.ACT });
-const STATS = ['tier', 'str0', 'ret', 'len', 'err', 'on', 'rec', 'shots', 'fell', 'impact', 'effort', 'kg', 'lag'];
+const STATS = ['tier', 'str0', 'ret', 'len', 'err', 'on', 'rec', 'shots', 'fell', 'impact', 'effort', 'kg', 'lag', 'shot_err', 'hit', 'throw'];
 const E = Math.max(1, parseInt(process.argv[2] || '16', 10));
 let envs = [], seed = 1, epSeed = 0;
 

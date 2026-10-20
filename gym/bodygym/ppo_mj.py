@@ -84,7 +84,7 @@ class TorchNorm:
 
 
 class Stats:
-    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len', 'lag']
+    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'helped', 'len', 'lag', 'shot_err', 'hit', 'throw']
 
     def __init__(self):
         self.rows = {t: {k: [] for k in self.KEYS} for t in range(len(TIERS))}
@@ -175,8 +175,16 @@ def main():
     stats = Stats()
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline='')
     w = csv.writer(log)
-    if log.tell() == 0:
-        w.writerow(['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'tier', 'n'] + Stats.KEYS + ['std', 'vloss', 'kl'])
+    hdr = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'tier', 'n'] + Stats.KEYS + ['std', 'vloss', 'kl']
+    first = ''
+    if log.tell():
+        with open(os.path.join(out, 'metrics.csv'), encoding='utf8') as f: first = f.readline().strip()
+    if log.tell() and first != ','.join(hdr):  # (new columns: the old rows kept in metrics.<k>.csv)
+        log.close(); k = 1
+        while os.path.exists(os.path.join(out, f'metrics.{k}.csv')): k += 1
+        os.rename(os.path.join(out, 'metrics.csv'), os.path.join(out, f'metrics.{k}.csv'))
+        log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
+    if log.tell() == 0: w.writerow(hdr)
     t0 = time.time()
     print(f'{N} bodies, batch {N * S:,}, obs {env.OBS}, act {env.ACT}; stage {stage} (assist {env.cfg["assist"]})', flush=True)
     while True:
@@ -229,7 +237,7 @@ def main():
         for t, m in sm.items():
             w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
-        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
+        line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} hit {m['hit']:.2f} thr {m['throw']:4.1f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
         if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
             ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and (4 not in sm or sm[4]['fell'] < 0.15) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase == 'stand' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))

@@ -91,7 +91,7 @@ class Agent(nn.Module):
 class TierStats:
     """What finished episodes came to, by strength tier."""
 
-    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'effort', 'lag']
+    KEYS = ['ret', 'err', 'on', 'rec', 'fell', 'impact', 'shots', 'effort', 'lag', 'shot_err', 'hit', 'throw']
 
     def __init__(self):
         self.rows = {t: [] for t in range(4)}

@@ -17,7 +17,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.normpath(os.path.join(HERE, '..', 'js', 'worker.js'))
 # what an episode's summary holds (gym/js/worker.js STATS), in order
-STATS = ['tier', 'str0', 'ret', 'len', 'err', 'on', 'rec', 'shots', 'fell', 'impact', 'effort', 'kg', 'lag']
+STATS = ['tier', 'str0', 'ret', 'len', 'err', 'on', 'rec', 'shots', 'fell', 'impact', 'effort', 'kg', 'lag', 'shot_err', 'hit', 'throw']
 TIERS = ['strong', 'weak', 'onehand', 'collapsed']
 
 

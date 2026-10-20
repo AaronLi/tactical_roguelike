@@ -51,7 +51,8 @@ class MjEnv {
     this.walk = R() < 0.25 ? new T.Vector3(this.rf(-1, 1), 0, this.rf(-1, 1)).normalize().multiplyScalar(this.rf(0.3, 1.3)) : null;
     this.crouch = R() < 0.3; this.leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * this.rf(0.5, 1) : 0; this.lean = 0; this.cmdT = this.rf(1, 3); this.alert = R() < 0.92;
     this.kick = 0; this.onWait = 0; this.cool = this.rf(0.2, 0.6); this.burst = 0; this.t = 0; this.steps = 0;
-    this.m = { ret: 0, errs: 0, errn: 0, on: 0, shots: 0, recs: 0, recn: 0, recopen: -1, fell: 0, impact: 0, helped: 0, lag: 0 };
+    this.m = { ret: 0, errs: 0, errn: 0, on: 0, shots: 0, recs: 0, recn: 0, recopen: -1, fell: 0, impact: 0, helped: 0, lag: 0, sherr: 0, shhit: 0, thrs: 0, thrn: 0, thropen: -1, thrbase: 0, thrpk: 0 };
+    this.shotE = null;
     this.act.fill(0); this.prevA = new Float32Array(this.act.length);
     // settle at the pose (a few frames, the animation running)
     for (let i = 0; i < 30; i++) this.frame(true);
@@ -105,6 +106,10 @@ class MjEnv {
     this.onWait = on ? 0 : this.onWait + dt;
     if (this.cool <= 0 && (on || this.onWait > 0.8) && rig.gunAimW > 0.3 && aimAt) {
       const deg = this.w.recoil * 3 * (str < 0.4 ? 1.6 : 1) * (1 + 0.6 * (1 - str));
+      // where this shot goes: its error as the round leaves, and whether that's on a torso (0.5 m wide) at this range
+      const dist = Math.max(0.5, k.aimAt.distanceTo(k.muzzle));
+      this.m.sherr += err; if (err < Math.atan2(0.25, dist) * 180 / Math.PI) this.m.shhit++;
+      this.shotE = err;
       rig.recoil(deg); this.kick += deg; this.onWait = 0; this.m.shots++;
       if (this.m.recopen < 0) this.m.recopen = 0;
       const gap = 60 / this.w.rpm;
@@ -115,7 +120,7 @@ class MjEnv {
   step(action) {
     if (action) for (let i = 0; i < this.act.length; i++) this.act[i] = Math.max(-1, Math.min(1, action[i]));
     const rig = this.rig, sim = rig.mjSim;
-    sim.helped = 0;
+    sim.helped = 0; this.shotE = null;
     let impact = 0;
     for (let f = 0; f < 2; f++) {
       this.frame(false);
@@ -157,6 +162,15 @@ class MjEnv {
     for (let i = 0; i < act.length; i++) { a2 += act[i] ** 2; da2 += (act[i] - this.prevA[i]) ** 2; }
     r -= 0.02 * a2 / act.length + 0.1 * da2 / act.length;
     this.prevA.set(act);
+    // each shot: where it went (as bodygym/mjgpu.py), and how far it throws the aim over the next 0.3 s
+    const fired = this.shotE != null, m = this.m;
+    if (fired) r += Math.exp(-((this.shotE / 2) ** 2));
+    if (m.thropen >= 0) {
+      if (engaged) m.thrpk = Math.max(m.thrpk, e - m.thrbase); // (while still aiming)
+      m.thropen += 1 / 30;
+      if (m.thropen >= 0.3 - 1e-9 || fired) { m.thrs += m.thrpk; m.thrn++; m.thropen = -1; m.thrpk = 0; }
+    }
+    if (fired) { m.thropen = 1 / 30; m.thrbase = this.shotE; m.thrpk = engaged ? Math.max(0, e - this.shotE) : 0; }
     this.m.impact = Math.max(this.m.impact, impact); this.m.ret += r;
     if (this.m.recopen >= 0) { this.m.recopen += 1 / 30; if (engaged && (e < 4 || this.m.recopen > 1)) { this.m.recs += Math.min(1, this.m.recopen); this.m.recn++; this.m.recopen = -1; } }
     const bad = !Number.isFinite(d.qpos[0]) || Math.abs(d.qpos[1]) > 50;
@@ -168,7 +182,8 @@ class MjEnv {
   summary() {
     const m = this.m;
     return { tier: this.tier, str0: this.str, ret: m.ret, len: this.steps, err: m.errn ? m.errs / m.errn : NaN, on: m.errn ? m.on / m.errn : NaN,
-      rec: m.recn ? m.recs / m.recn : NaN, shots: m.shots, fell: m.fell, impact: m.impact, effort: 0, kg: this.rig.load.gun, lag: this.steps ? m.lag / this.steps : NaN };
+      rec: m.recn ? m.recs / m.recn : NaN, shots: m.shots,
+      shot_err: m.shots ? m.sherr / m.shots : NaN, hit: m.shots ? m.shhit / m.shots : NaN, throw: m.thrn ? m.thrs / m.thrn : NaN, fell: m.fell, impact: m.impact, effort: 0, kg: this.rig.load.gun, lag: this.steps ? m.lag / this.steps : NaN };
   }
 }
 module.exports = { MjEnv, loadMujoco, DEFAULT_CFG };

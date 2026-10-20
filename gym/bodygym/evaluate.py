@@ -21,7 +21,8 @@ from .ppo import STAGES, Agent, RunningNorm
 from .vec import NodeVecEnv, TIERS
 
 COLS = [('err', 'aim err', '{:.1f}°'), ('on', 'on target', '{:.0%}'), ('rec', 'recovery', '{:.2f} s'), ('fell', 'falls', '{:.0%}'),
-        ('impact', 'landing', '{:.1f} m/s'), ('shots', 'shots', '{:.1f}'), ('lag', 'lag', '{:.2f} m'), ('ret', 'return', '{:.0f}')]
+        ('impact', 'landing', '{:.1f} m/s'), ('shots', 'shots', '{:.1f}'), ('shot_err', 'shot err', '{:.1f}°'), ('hit', 'hits', '{:.0%}'),
+        ('throw', 'thrown', '{:.1f}°'), ('lag', 'lag', '{:.2f} m'), ('ret', 'return', '{:.0f}')]
 
 
 def run(ctl, tier, episodes, policy=None, workers=8, seed=7, body='particle'):

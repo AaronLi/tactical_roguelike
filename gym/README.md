@@ -307,6 +307,12 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
   - hard landings when collapsing
   - helper use
   - effort and smoothness
+  - each shot placed: `exp(-(e / 2°)²)`, from the error as the round leaves (the body doesn't choose when the host
+    fires, only how steady it holds the gun for it)
+- **Per-shot metrics**, in both gyms and `evaluate.py`:
+  - `shot_err`: the error as each round leaves
+  - `hit`: the share of shots on a 0.5 m-wide torso at the target's range
+  - `throw`: how far a shot throws the aim, the peak past where it was over the next 0.3 s (while still aiming)
 
 ```bash
 python -m bodygym.clips --episodes 2000                      # pose clips (runs/clips/)

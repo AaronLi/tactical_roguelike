@@ -250,8 +250,9 @@ class MjGpuEnv:
         b.act = z(self.ACT); b.prev = z(self.ACT)
         b.kick = z(); b.cool = z(); b.onwait = z(); b.burst = z(); b.shotT = z() + 9
         b.target = z(self.NJ, 4)
-        b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len', 'lag')}
-        b.ms['recopen'] -= 1
+        b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len', 'lag',
+                                 'sherr', 'shhit', 'thrs', 'thrn', 'thropen', 'thrbase', 'thrpk')}
+        b.ms['recopen'] -= 1; b.ms['thropen'] -= 1
         b.ep_tier = z()
         b.helped_step = z()
         b.hist = z(HIST, self.SNAP); b.fresh = torch.ones(n, dtype=torch.bool, device=dv)
@@ -299,7 +300,7 @@ class MjGpuEnv:
         b.cool[idx] = 0.2 + 0.4 * r(); b.shotT[idx] = 9
         b.act[idx] = 0; b.prev[idx] = 0
         for k in b.ms: b.ms[k][idx] = 0
-        b.ms['recopen'][idx] = -1
+        b.ms['recopen'][idx] = -1; b.ms['thropen'][idx] = -1
         b.ep_tier[idx] = tier_of[b.clip[idx]].float() if b.armed else torch.full((n,), 4.0, device=dv)
         # the body at the pose, still
         f = self.frame(b)[idx]
@@ -393,6 +394,9 @@ class MjGpuEnv:
             b.cool = torch.where(fire, (0.25 + 0.65 * torch.rand(n, device=dv, generator=b.gen)).clamp_min(gap), b.cool)
         fired = fire
         b.ms['shots'] += fire.float()
+        # where this shot goes: its error as the round leaves, and whether that's on a torso (0.5 m wide) at this range
+        shot_hit = fire & (e_deg < torch.atan2(torch.full_like(e_deg, 0.25), (aim - muzzle).norm(dim=-1).clamp_min(0.5)) * 180 / math.pi)
+        b.ms['sherr'] += torch.where(fire, e_deg, torch.zeros_like(e_deg)); b.ms['shhit'] += shot_hit.float()
         b.ms['recopen'] = torch.where(fire & (b.ms['recopen'] < 0), torch.zeros_like(b.ms['recopen']), b.ms['recopen'])
         # hits and shoves (from in front, either side)
         rr = lambda: torch.rand(n, device=dv, generator=b.gen)
@@ -416,7 +420,7 @@ class MjGpuEnv:
         b.helped_step = S['helped'] / SUB
         b.target = S['tg'].clone()
         b.t += 1
-        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, fp=f0, two=two, impact=S['impact'].clone(), fmax=fmax)
+        return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, fp=f0, two=two, impact=S['impact'].clone(), fmax=fmax, fired=fired, shot_e=e_deg)
 
     def _sub(self, b):
         """The eight physics steps of a controller step, from b.S only (so they can be captured as one CUDA graph)."""
@@ -650,6 +654,9 @@ class MjGpuEnv:
         # the helper, and effort
         r -= 1.0 * b.helped_step
         r -= 0.02 * (act ** 2).mean(-1) + 0.1 * ((act - b.prev) ** 2).mean(-1)
+        # each shot: where it went (the body doesn't choose when, but it holds the gun steady for it)
+        fired, shot_e = info['fired'], info['shot_e']
+        r += torch.where(fired, torch.exp(-(shot_e / 2) ** 2), torch.zeros_like(shot_e))
         b.prev = act.clone()
         bad = ~torch.isfinite(b.qpos).all(-1) | (b.qpos[:, 1].abs() > 50)
         r = torch.where(bad, torch.full_like(r, -10), r)
@@ -663,6 +670,16 @@ class MjGpuEnv:
         m['recs'] += torch.where(done_rec, m['recopen'].clamp(max=1), torch.zeros_like(ang)); m['recn'] += done_rec.float()
         m['recopen'] = torch.where(done_rec, torch.full_like(ang, -1), m['recopen'])
         m['fell'] = torch.maximum(m['fell'], fell.float()); m['impact'] = torch.maximum(m['impact'], info['impact'])
+        # how far a shot throws the aim: the peak of the error past where it was as the round left, over the next 0.3 s
+        # (a new shot closes the last one's)
+        tw = m['thropen'] >= 0
+        m['thrpk'] = torch.where(tw & engaged, torch.maximum(m['thrpk'], ang - m['thrbase']), m['thrpk'])  # (while still aiming)
+        m['thropen'] = torch.where(tw, m['thropen'] + SUB * STEP, m['thropen'])
+        shut = tw & ((m['thropen'] >= 0.3) | fired)
+        m['thrs'] += torch.where(shut, m['thrpk'], torch.zeros_like(ang)); m['thrn'] += shut.float()
+        m['thropen'] = torch.where(fired, torch.full_like(ang, SUB * STEP), torch.where(shut, torch.full_like(ang, -1), m['thropen']))
+        m['thrbase'] = torch.where(fired, shot_e, m['thrbase'])
+        m['thrpk'] = torch.where(fired & engaged, (ang - shot_e).clamp_min(0), torch.where(fired | shut, torch.zeros_like(ang), m['thrpk']))
         trunc = b.t >= b.meta['steps'] - 1
         term = fell | bad | lost
         return r, term, trunc
@@ -733,6 +750,7 @@ class MjGpuEnv:
                 nan = lambda num, den: torch.where(den > 0, num / den.clamp_min(1), torch.full_like(num, float('nan')))  # (none: not counted)
                 ep = dict(tier=b.ep_tier[idx], ret=m['ret'][idx], len=m['len'][idx], err=nan(m['errs'][idx], m['errn'][idx]),
                           on=nan(m['on'][idx], m['errn'][idx]), rec=nan(m['recs'][idx], m['recn'][idx]), shots=m['shots'][idx],
+                          shot_err=nan(m['sherr'][idx], m['shots'][idx]), hit=nan(m['shhit'][idx], m['shots'][idx]), throw=nan(m['thrs'][idx], m['thrn'][idx]),
                           fell=m['fell'][idx], impact=m['impact'][idx], helped=m['helped'][idx] / m['len'][idx].clamp_min(1), assist=b.assist[idx],
                           lag=m['lag'][idx] / m['len'][idx].clamp_min(1))
                 ep = {k: v.clone() for k, v in ep.items()}
