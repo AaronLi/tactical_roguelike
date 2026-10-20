@@ -241,7 +241,8 @@ All three are pinned to 3.15.0.
   connect constraint while the suspect has the strength to two-hand it; without, it braces on the floor or the knee.
 - **Weight:** the gun's is in the model; armour's is a force on the chest and head.
 - **Recoil and hits** are impulses on the gun and the chest.
-- **Two helpers act on the hips,** and only while something is touching the ground. *Follow* moves the body sideways
+- **Two helpers act on the hips,** and only while the suspect is standing: a foot planted, the hips above half a
+  metre, the trunk upright. A body that's down gets no help: no dragging, no turning, no lifting. *Follow* moves the body sideways
   and turns it to keep it with the host's position and facing, within what friction allows (the host decides where
   suspects are). *Assist* holds it up and upright; it's a training wheel, eased to nothing during training and penalised.
 - **Steps** are a fixed 1/240 s: four a frame at 60 fps, eight per controller decision at 30 Hz.

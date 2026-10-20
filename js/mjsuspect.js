@@ -10,9 +10,10 @@
 //   - the motors' torque limits are set by strength and limb damage (rig.limbs), the gun's weight is on the hand,
 //     armour on the chest and head, and the off hand holds the forend while they're two-handed.
 //   - a controller (rig.ctl: the learned one) can move each joint's target and stiffen or relax muscle groups.
-//   - helpers, applied to the hips: `follow` keeps the body with the host's position (sideways only, as the
-//     friction of stepping would: the host decides where suspects are), and `assist` holds it up and upright (a
-//     training wheel, eased to nothing in training). Both only with a foot or knee on something.
+//   - helpers, applied to the hips: `follow` keeps the body with the host's position and facing (sideways and
+//     turning only, as stepping would: the host decides where suspects are), and `assist` holds it up and upright (a
+//     training wheel, eased to nothing in training). Both only while they're standing: a foot planted, the hips up,
+//     the trunk upright. A body that's down gets no help at all (no dragging, no turning, no lifting).
 //   - shots (recoil) and hits are impulses on the gun and the chest.
 //   - it steps in fixed 1/240 s steps (4 a frame at 60 fps, 8 per controller decision at 30 Hz), then poses the rig's
 //     bones and the gun from the bodies.
@@ -191,9 +192,11 @@
   function step(rig, sim, dt, str, aimAt, o = {}) {
     const { model, data, id } = sim;
     if (!rig.hips) return;
-    // a body that's been left behind (the host moved them far, or they've snapped): start again at the pose
+    // the host teleported them (the animation's hips jumped over 1.5 m in a frame): start again at the pose. (Never
+    // because the body fell behind the animation: a body that's down stays down.)
     rig.hips.getWorldPosition(_p);
-    if (Math.hypot(data.xpos[3] - _p.x, data.xpos[5] - _p.z) > 2.5 * rig.scale) reset(rig, sim);
+    if (sim.lastHips && sim.lastHips.distanceTo(_p) > 1.5 * rig.scale) { reset(rig, sim); sim.resets = (sim.resets || 0) + 1; }
+    sim.lastHips = (sim.lastHips || new T.Vector3()).copy(_p);
     const hipsAt = _p.clone(), hipsQ = rig.hips.getWorldQuaternion(new T.Quaternion());
     sim.hipsAt = hipsAt; sim.hipsQ = hipsQ; // (the animation's hips: the helpers pull toward them, the controller sees them)
     targets(rig, sim, aimAt);
@@ -201,7 +204,7 @@
     // two hands on the gun: the off hand on the forend, while they have the strength (or never, with a pistol)
     const eqa = data.eq_active;
     if (sim.gun && eqa && eqa.length) eqa[0] = !sim.gun.pistol && (rig.braceW || 0) < 0.5 && !(rig.limbs && Math.min(rig.limbs.uarmL == null ? 1 : rig.limbs.uarmL, rig.limbs.farmL == null ? 1 : rig.limbs.farmL) < 0.3) ? 1 : 0;
-    sim.grounded = touching(sim); // (once a frame: the bindings copy the contact list on every look)
+    sim.grounded = standing(sim); // (once a frame: the bindings copy the contact list on every look)
     sim.acc = Math.min(sim.acc + dt, 0.1);
     while (sim.acc >= STEP - 1e-9) {
       sim.acc -= STEP;
@@ -235,6 +238,7 @@
       const cap = 0.6 * M * g * follow, l = Math.hypot(fx, fz);
       if (l > cap) { fx *= cap / l; fz *= cap / l; }
       xf[b] += fx; xf[b + 2] += fz; used += l / (M * g);
+      if (py < 0.5) sim.downHelp = (sim.downHelp || 0) + Math.min(l, cap) * STEP; // (diagnostic: should stay 0: no push on a body that's down)
       // and turning on the spot (stepping round, too): a twist about the vertical toward the facing the host gave them
       quatAt(data.xquat, id.pelvis, _q2);
       const f1 = _v.set(0, 0, -1).applyQuaternion(_q2), f2 = _w.set(0, 0, -1).applyQuaternion(q);
@@ -261,11 +265,14 @@
     }
     sim.helped += used * STEP;
   }
-  // is a foot, a knee or a hand on something (the floor or a box)? (the helpers need something to push against)
-  function touching(sim) {
+  // are they standing: a foot planted on something (the floor or a box), the hips up, the trunk upright? (the only
+  // time the helpers act: they stand in for stepping, and nobody steps lying down)
+  function standing(sim) {
     const { data, model, id } = sim, n = data.ncon;
-    if (!n) return false;
-    const want = new Set([id.footL, id.footR, id.shinL, id.shinR, id.handL, id.handR, id.pelvis]);
+    if (!n || data.xpos[id.pelvis * 3 + 1] < 0.5) return false;
+    quatAt(data.xquat, id.pelvis, _q);
+    if (_v.set(0, 1, 0).applyQuaternion(_q).y < 0.5) return false;
+    const want = new Set([id.footL, id.footR]);
     const cs = data.contact;
     let hit = false;
     for (let i = 0; i < n && !hit; i++) { const c = cs.get(i); if (want.has(model.geom_bodyid[c.geom1]) || want.has(model.geom_bodyid[c.geom2])) hit = true; c.delete && c.delete(); }

@@ -111,3 +111,16 @@ Weights: `assets/mjpolicy.json` (open the game with `?bodypolicy=mj`).
   - training scenarios like the killhouse's: sharp turns, standing up from a crouch, starting to walk, the heaviest loads
   - longer training, which the faster environment allows (one batch for all weapon classes, fused kernels)
   - a stronger penalty for falls as the helper goes
+
+### A hidden force in those numbers (fixed)
+
+The results above were measured with the *follow* helper still acting on bodies that had fallen. It was gated on
+anything touching the ground, the pelvis and hands included, so a fallen body was dragged across the floor toward
+the animation and turned to the host's facing: about 3,000 N·s over a killhouse segment. That's a righting force no
+fallen person has. The snap-back reset could also stand a body back up once it was left 2.5 m behind the animation.
+Both are fixed (`js/mjsuspect.js`, mirrored in the GPU gym):
+
+- The helpers act only while standing: a foot planted, the hips above 0.5 m, the trunk upright.
+- The reset happens only when the host teleports a suspect.
+
+The controller is being fine-tuned again without them; see below.

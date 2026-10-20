@@ -257,6 +257,7 @@
       }
     }
     // tidy away
+    if (rig.mjSim) { st.resets = rig.mjSim.resets || 0; st.downHelp = +(rig.mjSim.downHelp || 0).toFixed(1); }
     G.R.dynRoot.remove(rig.root); rig.dispose(); G.BodyPolicy.detach(rig);
     for (const q of tgs) G.R.dynRoot.remove(q.root);
     return st;
@@ -377,7 +378,7 @@
         if (frames % 30 === 0) status(`segment ${kk + 1}/${REEL.length}  ${s.t.toFixed(1)} s  (${frames} frames, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
       });
       results.push({ seg: k + 1, title: seg.title, shots: st.shots, hits: st.hits, err: st.errN ? +(st.errSum / st.errN).toFixed(2) : null });
-      log(`segment ${k + 1} ${seg.title}: ${st.hits}/${st.shots} hits, mean aim error ${st.errN ? (st.errSum / st.errN).toFixed(1) : '-'} deg`);
+      log(`segment ${k + 1} ${seg.title}: ${st.hits}/${st.shots} hits, mean aim error ${st.errN ? (st.errSum / st.errN).toFixed(1) : '-'} deg${st.resets != null ? `, snap resets ${st.resets}, follow push while down ${st.downHelp} N s` : ''}`);
     }
     if (RECORD) { const r = await (await fetch('/rec/end', { method: 'POST' })).text(); log('recorded ' + r); }
     window.killhouseDone = results;

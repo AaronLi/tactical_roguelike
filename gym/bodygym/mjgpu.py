@@ -463,11 +463,11 @@ class MjGpuEnv:
         return tg
 
     def _helpers(self, b, at, q):
-        """As js/mjsuspect.js helpers: sideways follow and turning (always), the assist (up and upright): only with
-        something to stand on (here: a foot, shin, hand or the pelvis near the floor). Returns the assist used."""
+        """As js/mjsuspect.js helpers: sideways follow and turning, the assist (up and upright): only while standing
+        (as js/mjsuspect.js standing: a foot down, the hips over 0.5 m, the trunk upright). Returns the assist used."""
         ids, xp, xf, M = b.id, b.xpos, b.xfrc, b.mass
-        grounded = (torch.minimum(xp[:, ids['footL'], 1], xp[:, ids['footR'], 1]) < 0.09) | (torch.minimum(xp[:, ids['shinL'], 1], xp[:, ids['shinR'], 1]) < 0.14) \
-            | (torch.minimum(xp[:, ids['handL'], 1], xp[:, ids['handR'], 1]) < 0.09) | (xp[:, ids['pelvis'], 1] < 0.2)
+        pup = qrot(b.xquat[:, ids['pelvis']], self.ey.expand(b.n, 3))[:, 1]
+        grounded = (torch.minimum(xp[:, ids['footL'], 1], xp[:, ids['footR'], 1]) < 0.09) & (xp[:, ids['pelvis'], 1] >= 0.5) & (pup >= 0.5)
         gf = grounded.float()
         p, v = xp[:, ids['pelvis']], b.qvel
         pq = b.xquat[:, ids['pelvis']]
