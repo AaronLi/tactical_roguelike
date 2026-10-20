@@ -40,6 +40,10 @@ BALANCE = [_S('static', 0.6, 2.0, 0.3, 0.1), _S('static', 0.3, 2.0, 0.3, 0.1), _
            _S('static', 0.0, 4.0), _S('static', 0.0), _S('static', 0.0, 99.0, 0.5, 0.2, 7.5),
            _S('still', 0.2), _S('still', 0.0), _S('still', 0.0, 99.0, 0.6, 0.3, 9.0),
            _S('all', 0.3), _S('all', 0.1), _S('all', 0.0)]
+# the basics (--phase basic): standing and kneeling only, armed and unarmed, no helper. Each held, then shoved
+# harder; then changing between the two; then that shoved harder.
+_B = lambda clips, hits=0.4, shoves=0.12, shove_k=6.0: dict(assist=0.0, follow=0.0, clips=clips, poses=['stand', 'kneel'], recoil_max=99.0, hits=hits, shoves=shoves, shove_k=shove_k)
+BASIC = [_B('static'), _B('static', 0.5, 0.2, 7.5), _B('still'), _B('still', 0.5, 0.2, 7.5)]
 MIN_UPDATES = 60
 
 
@@ -162,13 +166,14 @@ def main():
     ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
     ap.add_argument('--seed', type=int, default=1)
-    ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
+    ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance', 'basic'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
     ap.add_argument('--init', default=None, help='start from this checkpoint (widened to --hidden if that is wider)')
     ap.add_argument('--critic-warmup', type=int, default=-1, help='updates that train only the critic first (default: 15 after widening, else 0)')
     a = ap.parse_args()
     global STAGES
     if a.phase == 'walk': STAGES = WALK
     if a.phase == 'balance': STAGES = BALANCE
+    if a.phase == 'basic': STAGES = BASIC
 
     out = os.path.join(RUNS, a.name)
     os.makedirs(out, exist_ok=True)

@@ -89,6 +89,10 @@
       route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], poses: [[1.5, 'surrender'], [4.5, 'behind'], [7.5, 'handsup'], [10, 'cower'], [12, null]], len: 14 },
     { title: 'MuJoCo, learned: given up, weakened (45%)', sub: 'Unarmed · hands up, then behind the back, shoved twice', body: 'mj', ctl: 'mj-learned', assist: 0, str: 0.45, wpn: null, vest: 'soft', helmet: 'nohelm',
       route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], poses: [[0.5, 'surrender'], [5, 'behind']], shoves: [3.5, 7.5], shoveK: 6, len: 11 },
+    { title: 'MuJoCo, learned: stand, kneel, stand', sub: 'AK-47 · steel plates · told to kneel and stand, shoved twice; no target', body: 'mj', ctl: 'mj-learned', assist: 0, str: 1, wpn: 'ak', vest: 'steel', helmet: 'ach',
+      route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], kneels: [[2.5, true], [5.5, false], [8.5, true], [11, false]], shoves: [4, 12.5], shoveK: 5, len: 14 },
+    { title: 'MuJoCo, learned: unarmed, stand and kneel', sub: 'Unarmed · strength 60% · told to kneel and stand, shoved twice', body: 'mj', ctl: 'mj-learned', assist: 0, str: 0.6, wpn: null, vest: 'none', helmet: 'nohelm', style: 'civ',
+      route: [[8, 3], [8, 3.01]], face: [16, 3], targets: [], kneels: [[2.5, true], [5.5, false], [8.5, true], [11, false]], shoves: [4, 12.5], shoveK: 4, len: 14 },
     { title: 'MuJoCo, learned: civilian walking', sub: 'Unarmed · walking through the rooms', body: 'mj', ctl: 'mj-learned', assist: 0, str: 1, wpn: null, vest: 'none', helmet: 'nohelm', style: 'civ',
       route: [[2.5, 3], [5, 3], [8, 3], [8, 5]], targets: [], len: 12 });
   const REEL = Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG;
@@ -220,7 +224,10 @@
       if (faceAt) yaw += U.angDiff(yaw, Math.atan2(-(faceAt.x - pos.x), -(faceAt.z - pos.z))) * Math.min(1, DT * 5);
       // behind cover: down until there's something to shoot, then up over it; at a corner: leaned out to look and
       // shoot while targets are up, back in when they're down
-      const crouch = str < 0.4 || (seg.cover && atHold && !anyUp);
+      // (seg.kneels: [from s, kneeling], told to kneel and stand)
+      let told = false;
+      if (seg.kneels) for (const [ts, kn] of seg.kneels) if (t >= ts) told = kn;
+      const crouch = str < 0.4 || (seg.cover && atHold && !anyUp) || told;
       lean += ((seg.peek && atHold && anyUp ? seg.peek : 0) - lean) * Math.min(1, DT * 6);
       // under fire: rounds strike them (the game's own hit: the upper body knocked the way the round went), and
       // twice a hard shove from the side

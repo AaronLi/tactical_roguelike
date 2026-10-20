@@ -292,6 +292,9 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
     3. Harder and more frequent shoves and hits.
     4. Changing between poses in place.
     5. Walking, with follow eased off again.
+    - `--phase basic`: standing and kneeling only, armed and unarmed, no helper (clips filtered to those two poses):
+      each held, then shoved harder, then changing between them, then that shoved harder. Some pose clips are drills
+      for it, standing and kneeling in turn.
     - Progress videos: every `--videos` minutes (10 by default) the trainer renders the weights at that checkpoint
       (`gym/demo/progress.js --once`, in the background) into `gym/progress/<name>/`: the video, the weights beside
       it, and each segment's numbers. A last one when it finishes. `--video-segs` picks the killhouse segments.

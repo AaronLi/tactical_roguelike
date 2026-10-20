@@ -282,6 +282,9 @@ class MjGpuEnv:
         if c.get('clips', 'all') != 'all':  # (a curriculum's share of the clips: see _kinds)
             keep = (self._kinds(b) <= {'static': 0, 'still': 1}[c['clips']]).float()
             if (w * keep).sum() > 0: w = w * keep
+        if c.get('poses'):  # (and only clips that stay within these poses, by name: see POSES)
+            keep = self._within(b, c['poses']).float()
+            if (w * keep).sum() > 0: w = w * keep
         b.clip[idx] = torch.multinomial(w / w.sum(), n, replacement=True, generator=g)
         b.t[idx] = 0
         r = lambda: torch.rand(n, device=dv, generator=g)
@@ -320,6 +323,16 @@ class MjGpuEnv:
             else: qp[idx, j['qa']] = tg[:, i, 0]
         b.qvel[idx] = 0
         b.qfrc[idx] = 0; b.xfrc[idx] = 0
+
+    def _within(self, b, names):
+        """Per clip, whether every frame is one of these poses (POSES names)."""
+        key = tuple(names)
+        if getattr(b, 'within_of', None) != (id(b.clips), key):
+            E, T, F = b.clips.shape
+            lab = self._label(b, b.clips.reshape(E * T, F)).reshape(E, T)
+            ok = torch.zeros(NP, dtype=torch.bool, device=self.dev); ok[[POSES.index(nm) for nm in names]] = True
+            b.within = ok[lab].all(1); b.within_of = (id(b.clips), key)
+        return b.within
 
     def _kinds(self, b):
         """Per clip: 0 a pose held in place (the host stays within 5 cm, kneeling and leaning don't change; turning to

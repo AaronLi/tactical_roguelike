@@ -5,7 +5,7 @@
 // the host's commands, posed), so the GPU can play these back instead of running Three.js. Episodes as gym/js/env.js
 // draws them: every strength tier (some bleeding out across them), walking, crouching, leaning, a target that moves.
 // Half are pose episodes, standing in place: one pose held throughout (standing, kneeling, peeking either way, peeking
-// low), or a new one every 1 to 2.5 s (the transitions between them).
+// low), or a new one every 1 to 2.5 s (the transitions between them); some of those just stand and kneel in turn.
 //   node gym/js/clips.js <class> <episodes> <seed> <out.bin>      (gym/bodygym/clips.py runs these in parallel)
 // Per class (a weapon standing in for its kind) the gun's place in the hand is written alongside (<out>.json).
 // A frame is FRAME floats: see LAYOUT.
@@ -43,9 +43,12 @@ function episode(rng, wpn, out, off) {
   const tmove = R() < 0.4, tcrouch = R() < 0.25;
   let walk = R() < 0.25 ? new T.Vector3(rf(-1, 1), 0, rf(-1, 1)).normalize().multiplyScalar(rf(0.3, armed ? 1.3 : 1.6)) : null;
   let crouch = R() < 0.3, leanT = R() < 0.25 ? (R() < 0.5 ? -1 : 1) * rf(0.5, 1) : 0, lean = 0, cmdT = rf(1, 3), alert = R() < 0.92;
-  const poseEp = R() < 0.5, poseSeq = poseEp && R() < 0.5;
+  const poseEp = R() < 0.5, poseSeq = poseEp && R() < 0.5, drill = poseSeq && R() < 0.4; // (drill: standing and kneeling in turn)
   let pose = null;
-  const setPose = () => { const P = armed ? POSES : POSES_UNARMED, [c, l, ps] = P[Math.floor(R() * P.length)]; crouch = !!c; leanT = l * rf(0.6, 1); pose = ps; };
+  const setPose = () => {
+    if (drill) { crouch = !crouch; leanT = 0; pose = null; return; }
+    const P = armed ? POSES : POSES_UNARMED, [c, l, ps] = P[Math.floor(R() * P.length)]; crouch = !!c; leanT = l * rf(0.6, 1); pose = ps;
+  };
   if (!armed) { leanT = 0; alert = false; } // (no gun to aim, no corner to peek round)
   if (poseEp) { walk = null; setPose(); }
   const t = new Float64Array(M.JOINTS.length * 4);
