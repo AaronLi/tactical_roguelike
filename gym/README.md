@@ -297,7 +297,8 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
       for it, standing and kneeling in turn.
     - Progress videos: every `--videos` minutes (10 by default) the trainer renders the weights at that checkpoint
       (`gym/demo/progress.js --once`, in the background) into `gym/progress/<name>/`: the video, the weights beside
-      it, and each segment's numbers. A last one when it finishes. `--video-segs` picks the killhouse segments.
+      it, each segment's numbers, and the standing tests' table. A last one when it finishes. `--video-segs` picks
+      the killhouse segments.
     - `--last-stage 9` stops before walking (standing only); `--no-timeout` keeps it on a stage until it passes,
       instead of moving on after 240 updates.
   - Half the pose clips are pose episodes: one pose held, or a new one every 1–2.5 s. The gym sorts every clip into
@@ -359,6 +360,10 @@ killhouse with it (`&mjw=` picks the weights).
 - `python -m bodygym.check_export runs/<name>`: the exported weights in JS against torch.
 - `node gym/test/mjsuspect.js`: the MuJoCo body on the real rig: how closely it holds the animated pose, its aim, and
   what it does lifted, shoved, weak, crouched and with a broken leg (hand-tuned motors, with and without the helper).
+- `node gym/test/standsuite.js <mjpolicy.json>`: the standing tests on the real build, no aiming or shooting, the
+  same every time: standing and kneeling held for 20 s, kneeling and standing in turn, and a push ladder (5.5 to
+  44 N s from four sides, standing and kneeling), armed and unarmed, at full strength and 60%. A table of what
+  passed and the hardest push survived. Each progress video gets one beside it (`<name>_tests.md`).
 - `python test/mjparity.py [unarmed]`: the GPU gym's observation against the game's, on the same states (armed, or
   unarmed going from hands up to hands behind the back).
 

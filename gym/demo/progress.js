@@ -2,13 +2,14 @@
 // Progress videos while a run trains: every few minutes, the run's latest exported weights (mjpolicy.json, written
 // every few updates by bodygym/ppo_mj.py or bodygym/ppo.py --body mj) rendered as a short killhouse reel, headless
 // (gym/demo/record.js --render), into gym/progress/<run>/<date>_<time>_u<update>.mp4. Skips a round when the weights
-// haven't changed. Runs until stopped (Ctrl+C, or end the process).
+// haven't changed, and the standing tests (gym/test/standsuite.js) on the same weights, into <name>_tests.md. Runs
+// until stopped (Ctrl+C, or end the process).
 //   node gym/demo/progress.js [run] [--every 10] [--segs "2,3,4,5,6,8"] [--port 8093]
 //   node gym/demo/progress.js <run> --once [--keep]    one video of the weights as they are now, then exit (the trainer,
 //                                                        bodygym/ppo_mj.py, runs this at its checkpoints; --keep: the
 //                                                        weights stay beside the video)
 //   (run: a folder in gym/runs; default the newest one with mjpolicy.json)
-const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
+const fs = require('fs'), path = require('path'), { spawn, spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..'), RUNS = path.join(ROOT, 'gym', 'runs');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const EVERY = parseFloat(opt('--every', '10')) * 60 * 1000;
@@ -49,6 +50,10 @@ function round() {
   p.stderr.on('data', (d) => { log += d; });
   p.on('exit', (code) => {
     busy = false;
+    // the standing tests on the same weights (gym/test/standsuite.js), their table beside the video
+    const st = spawnSync(process.execPath, [path.join(ROOT, 'gym', 'test', 'standsuite.js'), snap, '--md', path.join(out, `${name}_tests.md`)], { cwd: ROOT, encoding: 'utf8' });
+    const summ = (st.stdout || '').split('\n').find((l) => /tests passed/.test(l));
+    console.log(`[progress] standing tests: ${summ || 'failed: ' + (st.stderr || '').split('\n')[0]}`);
     if (!KEEP) fs.rmSync(snap, { force: true });
     fs.writeFileSync(path.join(out, `${name}.txt`), log.split('\n').filter((l) => /\[page\] segment|policy|error/.test(l)).join('\n') + '\n');
     if (code === 0) last = key;
