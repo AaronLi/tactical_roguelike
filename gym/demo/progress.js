@@ -16,8 +16,8 @@ const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k);
 const EVERY = parseFloat(opt('--every', '10')) * 60 * 1000;
 // the learned MuJoCo reel (killhouse ?reel=mjl): full strength walking in, heavy gun and armour, weakened, one-handed,
 // firing from cover, under fire
-const SEGS = opt('--segs', '2,3,4,5,6,8'), CFG = opt('--cfg', null), PORT = opt('--port', '8093'), ONCE = argv.includes('--once'), KEEP = argv.includes('--keep');
-const FLAGS = ['--once', '--keep'];
+const SEGS = opt('--segs', '2,3,4,5,6,8'), UNARMED = argv.includes('--unarmed'), CFG = opt('--cfg', null), PORT = opt('--port', '8093'), ONCE = argv.includes('--once'), KEEP = argv.includes('--keep');
+const FLAGS = ['--once', '--keep', '--unarmed'];
 const named = argv.find((a, i) => !a.startsWith('--') && !(i > 0 && argv[i - 1].startsWith('--') && !FLAGS.includes(argv[i - 1])));
 
 function newestRun() {
@@ -45,14 +45,14 @@ function round() {
   busy = true;
   const rel = '/' + path.relative(ROOT, snap).split(path.sep).join('/');
   console.log(`[progress] ${run} update ${meta.update} (follow ${meta.follow == null ? '-' : meta.follow}, assist ${meta.assist}): rendering ${name}.mp4`);
-  const p = spawn(process.execPath, [path.join(__dirname, 'record.js'), '--render', '--port', PORT, '--out', out, '--query', `${CFG ? `reel=stage&cfg=${encodeURIComponent(CFG)}` : `reel=mjl&seg=${SEGS}`}&mjw=${rel}&name=${name}`], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [path.join(__dirname, 'record.js'), '--render', '--port', PORT, '--out', out, '--query', `${CFG ? `reel=stage&cfg=${encodeURIComponent(CFG)}${UNARMED ? '&unarmed=1' : ''}` : `reel=mjl&seg=${SEGS}`}&mjw=${rel}&name=${name}`], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   p.stdout.on('data', (d) => { log += d; for (const l of String(d).split('\n')) if (/segment|error|fail/.test(l)) console.log('  ' + l.trim()); });
   p.stderr.on('data', (d) => { log += d; });
   p.on('exit', (code) => {
     busy = false;
     // the standing tests on the same weights (gym/test/standsuite.js), their table beside the video
-    const st = spawnSync(process.execPath, [path.join(ROOT, 'gym', 'test', 'standsuite.js'), snap, '--md', path.join(out, `${name}_tests.md`)], { cwd: ROOT, encoding: 'utf8' });
+    const st = spawnSync(process.execPath, [path.join(ROOT, 'gym', 'test', 'standsuite.js'), snap, '--md', path.join(out, `${name}_tests.md`)].concat(UNARMED ? ['--unarmed'] : []), { cwd: ROOT, encoding: 'utf8' });
     const summ = (st.stdout || '').split('\n').find((l) => /tests passed/.test(l));
     console.log(`[progress] standing tests: ${summ || 'failed: ' + (st.stderr || '').split('\n')[0]}`);
     if (!KEEP) fs.rmSync(snap, { force: true });

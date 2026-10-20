@@ -108,6 +108,7 @@
     const base = { body: 'mj', ctl: 'mj-learned', assist: 0, route: [[8, 3], [8.01, 3]], face: [40, 7], targets: [], hits, warm: true }; // (face: metres)
     const shoved = (a, b) => `shoved at ${ns(a)} and ${ns(b)} N s${hits ? ', hit by rounds' : ''}`;
     const out = [], stage = c.stage == null ? '' : `stage ${c.stage}: `;
+    if (Q.has('unarmed')) who.shift(); // (the armed aren't trained yet)
     for (const w of who) for (const p of poses) {
       if (w.wpn && POSE[p]) continue; // (hands up, behind the back, cowering: the unarmed)
       const kneel = p === 'kneel', ps = POSE[p];

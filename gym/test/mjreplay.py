@@ -9,7 +9,7 @@ from bodygym.mjgpu import MjGpuEnv
 import mujoco_warp as mjw, warp as wp
 w = os.path.abspath(sys.argv[1]); seed = sys.argv[2] if len(sys.argv) > 2 else '5'
 R = json.loads(subprocess.run(['node', os.path.join(HERE, 'mjreplay_dump.js'), w, seed, os.environ.get('STEPS', '150')], capture_output=True, text=True, check=True, cwd=os.path.join(HERE, '..', '..')).stdout)
-env = MjGpuEnv(per_class=1, classes=('rifle',), graphs=False, guns={'rifle': R['gun']}, cfg=dict(assist=0.0, follow=0.0, hits=0.0, shoves=0.0, chunk=4, limb_p=0, gear_p=0, legoff=(json.load(open(w)).get('meta') or {}).get('legOff', 0.35)))
+env = MjGpuEnv(per_class=1, classes=('rifle',), graphs=False, guns={'rifle': R['gun']}, cfg=dict(assist=0.0, follow=0.0, hits=0.0, shoves=0.0, chunk=4, limb_p=0, gear_p=0, off=(lambda m: m.get('off') or ({'thigh': m['legOff'], 'shin': m['legOff']} if m.get('legOff') else None))(json.load(open(w)).get('meta') or {})))
 env._friction = lambda: None
 b = env.batches[0]; dv = env.dev
 gf = wp.to_torch(b.m.geom_friction); gf[0, :, 0] = torch.tensor(b.mjm.geom_friction[:, 0], device=dv)  # (the model's own: the game's)

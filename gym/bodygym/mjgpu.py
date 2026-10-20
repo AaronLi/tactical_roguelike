@@ -28,10 +28,14 @@ CLIPS = os.path.join(GYM, 'runs', 'clips')
 STEP = 1 / 240
 SUB = 8                     # physics steps per controller step (30 Hz)
 HIST = 3                    # decisions the controller remembers (js/mjpolicy.js HIST)
-OFF = 0.35                  # how far (rad) the controller can move a joint's target (the legs: cfg legoff, see js/mjsuspect.js legOff)
+OFF = 0.35                  # how far (rad) the controller can move a joint's target (a kind of joint: cfg off, see RANGES)
 G = 9.81
 LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck']
 TIERS = ['strong', 'weak', 'onehand', 'collapsed', 'unarmed']
+# how far (rad) the controller may move each kind of joint's target off the animation's (the bone, without its side);
+# what a --range of the trainer names. A joint's own limits still hold: the knee goes no further than it bends.
+RANGES = {'narrow': {}, 'legs': {'thigh': 0.8, 'shin': 0.8},
+          'wide': {'spine': 0.7, 'chest': 0.7, 'neck': 0.6, 'uarm': 1.3, 'farm': 1.3, 'hand': 0.7, 'thigh': 1.0, 'shin': 1.2, 'foot': 0.7}}
 # what a body is doing, for the body-control metrics (by the clip frame's commands and pose)
 POSES = ['stand', 'kneel', 'peek', 'low peek', 'hands up', 'behind back', 'hands up kneeling', 'cower', 'walking']
 NP = len(POSES)
@@ -185,6 +189,7 @@ class MjGpuEnv:
         self.graphs = graphs
         self.J = joint_spec()
         self.NJ = len(self.J)
+        self.unarmed_only = tuple(classes) == ('unarmed',)
         self.NA = sum(j['nv'] for j in self.J)
         self.ACT = self.NA + 4
         nb = sum(1 for j in self.J if j['type'] == 'ball'); nh = self.NJ - nb
@@ -226,9 +231,7 @@ class MjGpuEnv:
         self.B_qa = torch.tensor([[J[i]['qa'] + c for c in range(4)] for i in B], device=dv); self.B_da = torch.tensor([[J[i]['da'] + c for c in range(3)] for i in B], device=dv)
         self.B_aa = torch.tensor([[J[i]['aa'] + c for c in range(3)] for i in B], device=dv)
         # how far each action slot moves its joint's target: the legs (thighs and knees: to step, to catch a fall) further
-        self.leg_slots = [J[i]['aa'] + c for i, j in enumerate(J) if j['bone'].startswith(('thigh', 'shin')) for c in range(3 if j['type'] == 'ball' else 1)]
-        self.OFFV = torch.full((self.NA,), OFF, device=dv)
-        self.OFFV[self.leg_slots] = float(self.cfg.get('legoff', OFF))
+        self.OFFV = self.offsets(self.cfg.get('off') or ({'thigh': self.cfg['legoff'], 'shin': self.cfg['legoff']} if self.cfg.get('legoff') else None))
         self.knees = torch.tensor([self.knee['L'], self.knee['R']], device=dv)
         self.H_knee = torch.tensor([H.index(self.knee['L']), H.index(self.knee['R'])], device=dv)
         # where the clip's frame holds each animated joint: balls (4 numbers), hinges (1)
@@ -318,7 +321,7 @@ class MjGpuEnv:
         b.act[idx] = 0; b.prev[idx] = 0
         for k in b.ms: b.ms[k][idx] = 0
         b.ms['recopen'][idx] = -1; b.ms['thropen'][idx] = -1; b.ms['pwin'][idx] = -1; b.ms['plab'][idx] = -1; b.ms['tpush'][idx] = 9; b.ms['tsince'][idx] = 9; b.ms['tchg'][idx] = 9
-        b.ep_tier[idx] = tier_of[b.clip[idx]].float() if b.armed else torch.full((n,), 4.0, device=dv)
+        b.ep_tier[idx] = tier_of[b.clip[idx]].float() if b.armed or self.unarmed_only else torch.full((n,), 4.0, device=dv)  # (the unarmed reported apart, unless they're all there is)
         # the body at the pose, still
         f = self.frame(b)[idx]
         tg = self._anim_targets(b, f)
@@ -330,6 +333,14 @@ class MjGpuEnv:
             else: qp[idx, j['qa']] = tg[:, i, 0]
         b.qvel[idx] = 0
         b.qfrc[idx] = 0; b.xfrc[idx] = 0
+
+    def offsets(self, off):
+        """The range (rad) of every action slot, for a {bone: rad} map (the rest OFF)."""
+        v = torch.full((self.NA,), OFF, device=self.dev)
+        for j in self.J:
+            r = (off or {}).get(j['bone'].rstrip('LR'))
+            if r: v[j['aa']:j['aa'] + j['nv']] = float(r)
+        return v
 
     def _within(self, b, names):
         """Per clip, whether every frame is one of these poses (POSES names)."""

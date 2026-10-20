@@ -21,7 +21,7 @@ class MjEnv {
     if (seed != null) this.rng = U.rng(seed);
     const c = this.cfg, R = () => this.r();
     if (this.rig && this.rig.mjSim) M().dispose(this.rig.mjSim);
-    M().legOff = c.legoff; // (how far the controller may move the thighs and knees: bodygym/mjgpu.py cfg legoff)
+    M().setOffsets(c.off || (c.legoff ? { thigh: c.legoff, shin: c.legoff } : null)); // (how far the controller may move each joint: bodygym/mjgpu.py cfg off)
     // strength by tier (some bleeding across them)
     const tw = c.tiers, tot = tw.reduce((a, b) => a + b, 0);
     let x = R() * tot, tier = 0;

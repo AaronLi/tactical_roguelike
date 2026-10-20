@@ -171,14 +171,14 @@
     for (let i = 0; i < JOINTS.length; i++) {
       const j = JOINTS[i], cap = sim.fmax[i], kp = j.kp * sim.stiff[i];
       if (j.type === 'hinge') {
-        const want = t[i * 4] + (act && !sim.lock[i] ? Math.max(-1, Math.min(1, act[j.aa])) * (LEG[i] ? legOff : OFF) : 0);
+        const want = t[i * 4] + (act && !sim.lock[i] ? Math.max(-1, Math.min(1, act[j.aa])) * OFFJ[i] : 0);
         const tq = kp * (Math.max(j.lo * D2R, Math.min(j.hi * D2R, want)) - qp[j.qa]) + qb[j.da];
         qf[j.da] = Math.max(-cap, Math.min(cap, tq));
         continue;
       }
       _qt.set(t[i * 4 + 1], t[i * 4 + 2], t[i * 4 + 3], t[i * 4]);
       if (act) {
-        _rv.set(act[j.aa], act[j.aa + 1], act[j.aa + 2]).clampScalar(-1, 1).multiplyScalar(LEG[i] ? legOff : OFF);
+        _rv.set(act[j.aa], act[j.aa + 1], act[j.aa + 2]).clampScalar(-1, 1).multiplyScalar(OFFJ[i]);
         const a = _rv.length();
         if (a > 1e-9) _qt.multiply(_qa.setFromAxisAngle(_rv.multiplyScalar(1 / a), a));
       }
@@ -193,10 +193,17 @@
     }
   }
   const OFF = 0.35; // how far (rad) the controller can move a joint's target off the animation's
-  // (the thighs and knees may go further, for a controller trained to step: its weights say how far, meta.legOff; the
-  // GPU gym's cfg legoff; 0.35 for every controller before)
-  let legOff = OFF;
-  const LEG = JOINTS.map((j) => /^(thigh|shin)/.test(j.bone));
+  // (a joint may go further, for a controller trained to step or to reach: its weights say how far for each kind of
+  // joint, meta.off, { thigh: rad, shin, spine, chest, neck, uarm, farm, hand, foot }; meta.legOff for the legs alone
+  // from the first of them; the GPU gym's cfg off. 0.35 for every joint a controller doesn't say)
+  const OFFJ = new Float64Array(JOINTS.length).fill(OFF);
+  function setOffsets(o) {
+    for (let i = 0; i < JOINTS.length; i++) { const v = o && o[JOINTS[i].bone.replace(/[LR]$/, '')]; OFFJ[i] = v > 0 ? v : OFF; }
+  }
+  function offsetsOf(meta) {
+    if (!meta) return null;
+    return meta.off || (meta.legOff ? { thigh: meta.legOff, shin: meta.legOff } : null);
+  }
   // One frame: dt of the game's time. aimAt: what they're aiming at (or null); str: strength 0..1.
   function step(rig, sim, dt, str, aimAt, o = {}) {
     const { model, data, id } = sim;
@@ -333,7 +340,7 @@
     mj = await loader();
     return mj;
   }
-  const api = { strengthOf, load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, animated, BONE_OF, JOINTS, GROUP, OFF, get legOff() { return legOff; }, set legOff(v) { legOff = v > 0 ? v : OFF; }, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
+  const api = { strengthOf, load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, animated, BONE_OF, JOINTS, GROUP, OFF, setOffsets, offsetsOf, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
   if (root.G) root.G.MjSuspect = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

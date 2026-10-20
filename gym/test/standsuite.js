@@ -6,7 +6,7 @@
 //   - changes: kneel and stand in turn, 2 s each, six times
 //   - pushes: one shove into the chest from in front, behind, left or right, from 5.5 to 110 N s, standing and kneeling
 // A fall: the head below 0.75 m. Prints a table (and --json writes the results).
-//   node gym/test/standsuite.js <mjpolicy.json> [--parts 8] [--json out.json] [--md out.md]
+//   node gym/test/standsuite.js <mjpolicy.json> [--parts 8] [--json out.json] [--md out.md] [--unarmed (only those)]
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const WFILE = argv[0], PART = opt('--part', null);
@@ -15,7 +15,7 @@ const HOLD = 20, DT = 1 / 60, SETTLE = 0.5, IMP = 5.5; // (N s per unit of MjSus
 const DIRS = { front: [0, 0, 1], behind: [0, 0, -1], left: [1, 0, 0], right: [-1, 0, 0] }; // (the way they're pushed; they face -z)
 function tests() {
   const out = [];
-  for (const armed of [true, false]) {
+  for (const armed of argv.includes('--unarmed') ? [false] : [true, false]) {
     for (const str of [1, 0.6]) {
       for (const kneel of [false, true]) out.push({ kind: 'hold', armed, str, kneel, len: HOLD });
       out.push({ kind: 'changes', armed, str, len: 1 + 6 * 4, kneels: Array.from({ length: 12 }, (_, i) => [1 + i * 2, i % 2 === 0]) });
@@ -74,6 +74,7 @@ function table(R) {
   }
   L.push('', '| hardest push survived (N s) | front | behind | left | right |', '|---|---|---|---|---|');
   for (const armed of [true, false]) for (const kneel of [false, true]) {
+    if (!R.some((r) => r.kind === 'push' && r.armed === armed)) continue;
     const row = Object.keys(DIRS).map((dir) => {
       const rs = R.filter((r) => r.kind === 'push' && r.armed === armed && r.kneel === kneel && r.dir === dir).sort((a, b) => a.k - b.k);
       let best = 0;
@@ -92,7 +93,7 @@ function table(R) {
   if (!WFILE) { console.error('usage: node gym/test/standsuite.js <mjpolicy.json> [--parts 8] [--json out.json] [--md out.md]'); process.exit(2); }
   const n = parseInt(opt('--parts', '8'), 10), t0 = Date.now();
   const parts = await Promise.all(Array.from({ length: n }, (_, i) => new Promise((ok, no) => {
-    const p = spawn(process.execPath, [__filename, WFILE, '--part', `${i}/${n}`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const p = spawn(process.execPath, [__filename, WFILE, '--part', `${i}/${n}`].concat(argv.includes('--unarmed') ? ['--unarmed'] : []), { stdio: ['ignore', 'pipe', 'inherit'] });
     let out = ''; p.stdout.on('data', (d) => { out += d; });
     p.on('exit', (code) => (code === 0 ? ok(JSON.parse(out)) : no(new Error(`part ${i} exited ${code}`))));
   })));

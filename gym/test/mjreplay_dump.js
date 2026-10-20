@@ -13,7 +13,7 @@ const { ANIM } = require('../js/clips.js');
   const P = G.MjPolicy, BP = G.BodyPolicy, M = G.MjSuspect;
   const wj = JSON.parse(fs.readFileSync(wfile, 'utf8')), net = BP.fromJSON(wj);
   const env = new MjEnv(1);
-  Object.assign(env.cfg, { hits: 0, shoves: 0, boxes: 0, tiers: [1, 0, 0, 0], limb_p: 0, gear_p: 1, legoff: (wj.meta && wj.meta.legOff) || 0.35 });
+  Object.assign(env.cfg, { hits: 0, shoves: 0, boxes: 0, tiers: [1, 0, 0, 0], limb_p: 0, gear_p: 1, off: M.offsetsOf(wj.meta) });
   let obs = env.reset(parseInt(seedS || '5', 10));
   env.cool = 1e9; // (no shots: their timing would depend on the aim, and the replay would drift)
   // (one weapon for the replay: the GPU gym's rifle class model is built from this rig's gun)

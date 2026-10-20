@@ -127,10 +127,10 @@
       .catch((e) => console.warn('[mjpolicy] MuJoCo not loaded:', e.message));
   }
   function load(url = 'assets/mjpolicy.json') {
-    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { net = root.G.BodyPolicy.fromJSON(j); M().legOff = j.meta && j.meta.legOff; on = true; return true; })
+    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; return true; })
       .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
   }
-  const api = { HIST, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); M().legOff = j.meta && j.meta.legOff; on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
+  const api = { HIST, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
   if (root.G) root.G.MjPolicy = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

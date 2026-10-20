@@ -295,11 +295,17 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
     - `--phase basic`: standing and kneeling only, armed and unarmed, no helper (clips filtered to those two poses):
       each held, then shoved harder, then changing between them, then that shoved harder. Some pose clips are drills
       for it, standing and kneeling in turn.
-    - Stepping: the controller moves each joint's target off the animation's by up to 0.35 rad, enough to hold a pose
-      but not to step or catch a fall (a step swings the thigh 0.6 rad or more). `--leg-off 0.8` lets the thighs and
-      knees go further (the game reads it from the weights' `meta.legOff`, 0.35 if absent; the GPU gym's cfg `legoff`).
-      A checkpoint trained with less is rescaled to behave the same to start, and the legs then explore
-      `--leg-std` (1.5) times as far.
+    - Range: the controller moves each joint's target off the animation's by up to 0.35 rad, enough to hold a pose but
+      not to step, bend or reach (a step swings the thigh 0.6 rad or more, a hand to the floor needs about 90° at the
+      shoulder). `--range` picks how far for each kind of joint (`bodygym/mjgpu.py` RANGES): `narrow` (0.35 all round),
+      `legs` (thighs and knees 0.8) or `wide` (spine and chest 0.7, neck 0.6, shoulders and elbows 1.3, wrists and
+      ankles 0.7, thighs 1.0, knees 1.2; a joint's own limits still hold). The game reads it from the weights'
+      `meta.off` (`meta.legOff` for the legs alone from the first of them; 0.35 where absent); the GPU gym's cfg `off`.
+      A checkpoint trained with another range is rescaled so it commands the same movements to start (all but the 1%
+      of actions that were saturated, which now go further), and the joints that gained range explore `--range-std`
+      (1.5) times as far.
+    - `--classes unarmed`: train bodies without a gun only (civilians, suspects who've given up). Tiers are then by
+      strength, as for the armed, and the progress reel and the standing tests skip the armed.
     - What rewards recovering: for a second after a hard shove following the animation counts a quarter (to recover,
       the body has to leave it), and a capture-point term (0.5) wants a foot or a knee under where the body's weight
       is going (its position plus its velocity over the fall time of a pendulum that height). Stepping the foot to it,
