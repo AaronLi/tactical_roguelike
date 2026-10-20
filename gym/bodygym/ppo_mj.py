@@ -46,7 +46,8 @@ BALANCE = [_S('static', 0.6, 2.0, 0.3, 0.1), _S('static', 0.3, 2.0, 0.3, 0.1), _
 # side; then changing between the two under the same. (gate_push: the share of hard shoves a stage must survive.)
 _B = lambda clips, hits=0.4, shoves=0.12, shove_k=6.0, lo=0.0, every_side=False, gate=0.8: dict(
     assist=0.0, follow=0.0, clips=clips, poses=['stand', 'kneel'], recoil_max=99.0, hits=hits, shoves=shoves, shove_k=shove_k, shove_lo=lo, shove_all=every_side, gate_push=gate)
-BASIC = [_B('static'), _B('static', 0.5, 0.2, 7.5), _B('static', 0.5, 0.2, 12, 0.3, True, 0.7), _B('static', 0.5, 0.25, 18, 0.3, True, 0.6),
+BASIC = [_B('static'), _B('static', 0.5, 0.2, 7.5), _B('static', 0.5, 0.2, 8.5, 0.3, True, 0.8), _B('static', 0.5, 0.2, 10, 0.3, True, 0.75),
+         _B('static', 0.5, 0.2, 12, 0.3, True, 0.7), _B('static', 0.5, 0.25, 15, 0.3, True, 0.65), _B('static', 0.5, 0.25, 18, 0.3, True, 0.6),
          _B('still'), _B('still', 0.5, 0.2, 12, 0.3, True, 0.7), _B('still', 0.5, 0.25, 18, 0.3, True, 0.6)]
 MIN_UPDATES = 60
 
@@ -170,6 +171,8 @@ def main():
     ap.add_argument('--range', default='narrow', choices=list(RANGES), help='how far the controller may move each joint off the animation (bodygym/mjgpu.py RANGES); a checkpoint trained with a different range is rescaled to behave the same to start')
     ap.add_argument('--range-std', type=float, default=1.5, help='the joints whose range grows exploring this many times as far (in radians) as before')
     ap.add_argument('--classes', default='pistol,smg,rifle,lmg,shotgun,unarmed', help='the bodies to train: weapon classes and unarmed (unarmed alone: bodies without a gun)')
+    ap.add_argument('--ent', type=float, default=0.0, help='entropy bonus: keeps the action noise from shrinking away (0.005 is gentle)')
+    ap.add_argument('--noise-floor', type=float, default=0.0, help='the action noise never below this many times bodygym/mjgpu.py NOISE_FLOOR (radians per kind of joint: the arms 0.25, the legs 0.1); 0: no floor')
     ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
     ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves (unless the stage sets its own)')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
@@ -216,6 +219,10 @@ def main():
             k = env.OBS - s0['obs']
             norm.mean = torch.cat([norm.mean, torch.zeros(k, device=dev, dtype=norm.mean.dtype)]); norm.var = torch.cat([norm.var, torch.ones(k, device=dev, dtype=norm.var.dtype)])
         print(f"from {a.init} ({s0['hidden']} -> {agent.hidden}): {s0['total']:,} steps before", flush=True)
+    floor = torch.log(env.noise_floor(a.noise_floor)) if a.noise_floor > 0 else None
+    if floor is not None:
+        with torch.no_grad(): agent.log_std.copy_(torch.maximum(agent.log_std, floor))
+        print(f'noise floor x{a.noise_floor}: mean {float(floor.exp().mean()):.3f} action units (the arms {float(floor.exp()[[j["aa"] for j in env.J if j["bone"].startswith("uarm")]].mean()):.3f})', flush=True)
     opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     update, total, in_stage = 0, 0, 0
     ck = os.path.join(out, 'latest.pt')
@@ -302,8 +309,10 @@ def main():
                 pg = torch.max(-ad * ratio, -ad * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
                 v = agent.value(bc[j]); vc = bv[j] + (v - bv[j]).clamp(-a.clip, a.clip)
                 vl = 0.5 * torch.max((v - bret[j]) ** 2, (vc - bret[j]) ** 2).mean()
-                loss = (pg if update >= max(0, a.critic_warmup) else 0 * pg) + a.vf * vl
+                loss = (pg if update >= max(0, a.critic_warmup) else 0 * pg) + a.vf * vl - (a.ent * d.entropy().sum(-1).mean() if update >= max(0, a.critic_warmup) else 0)
                 opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(agent.parameters(), 0.5); opt.step()
+                if floor is not None:
+                    with torch.no_grad(): agent.log_std.copy_(torch.maximum(agent.log_std, floor))
                 with torch.no_grad(): kls.append(float(((ratio - 1) - (lp - bl[j])).mean())); vls.append(float(vl))
                 if a.target_kl and kls[-1] > 2 * a.target_kl: break  # (far past it: stop now, not at the epoch's end)
             if a.target_kl and (np.mean(kls[-a.minibatches:]) > a.target_kl or kls[-1] > 2 * a.target_kl): break

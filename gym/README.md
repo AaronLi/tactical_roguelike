@@ -304,6 +304,12 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
       A checkpoint trained with another range is rescaled so it commands the same movements to start (all but the 1%
       of actions that were saturated, which now go further), and the joints that gained range explore `--range-std`
       (1.5) times as far.
+    - Exploration: the policy's action noise tends to shrink as training goes on, and after a range grows it starts
+      small in radians (the arms explored 4-5° a step), too little to find a swing or a lunge. `--noise-floor 1` keeps
+      it from going below `NOISE_FLOOR` radians per kind of joint (arms 0.25, trunk 0.15, legs 0.1; the number scales
+      them), and `--ent 0.005` is an entropy bonus.
+    - Shoves grow gradually: 33 N s held, 41, then 47, 55, 66, 82 and 100 N s from any side (stages 1 to 6), each with
+      its own share to survive (80% down to 60%).
     - `--classes unarmed`: train bodies without a gun only (civilians, suspects who've given up). Tiers are then by
       strength, as for the armed, and the progress reel and the standing tests skip the armed.
     - What rewards recovering: for a second after a hard shove following the animation counts a quarter (to recover,

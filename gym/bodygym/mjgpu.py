@@ -36,6 +36,9 @@ TIERS = ['strong', 'weak', 'onehand', 'collapsed', 'unarmed']
 # what a --range of the trainer names. A joint's own limits still hold: the knee goes no further than it bends.
 RANGES = {'narrow': {}, 'legs': {'thigh': 0.8, 'shin': 0.8},
           'wide': {'spine': 0.7, 'chest': 0.7, 'neck': 0.6, 'uarm': 1.3, 'farm': 1.3, 'hand': 0.7, 'thigh': 1.0, 'shin': 1.2, 'foot': 0.7}}
+# the least the controller's action noise may shrink to, in radians of joint target, by kind of joint (the legs, which
+# hold the body up, stay quiet; the arms and trunk, which it has to find a use for, explore); the trainer's --noise-floor
+NOISE_FLOOR = {'spine': 0.15, 'chest': 0.15, 'neck': 0.1, 'uarm': 0.25, 'farm': 0.25, 'hand': 0.1, 'thigh': 0.1, 'shin': 0.1, 'foot': 0.1}
 # what a body is doing, for the body-control metrics (by the clip frame's commands and pose)
 POSES = ['stand', 'kneel', 'peek', 'low peek', 'hands up', 'behind back', 'hands up kneeling', 'cower', 'walking']
 NP = len(POSES)
@@ -341,6 +344,14 @@ class MjGpuEnv:
             r = (off or {}).get(j['bone'].rstrip('LR'))
             if r: v[j['aa']:j['aa'] + j['nv']] = float(r)
         return v
+
+    def noise_floor(self, scale=1.0):
+        """The action noise's floor per action (in action units: the joint's radians over its range; the stiffness dials 0.1)."""
+        v = torch.zeros(self.ACT, device=self.dev)
+        for j in self.J:
+            v[j['aa']:j['aa'] + j['nv']] = NOISE_FLOOR.get(j['bone'].rstrip('LR'), 0.1) * scale / self.OFFV[j['aa']]
+        v[self.NA:] = 0.1 * scale
+        return v.clamp(max=0.6)
 
     def _within(self, b, names):
         """Per clip, whether every frame is one of these poses (POSES names)."""
