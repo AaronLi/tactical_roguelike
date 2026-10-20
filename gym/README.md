@@ -292,6 +292,8 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
     3. Harder and more frequent shoves and hits.
     4. Changing between poses in place.
     5. Walking, with follow eased off again.
+    - `--last-stage 9` stops before walking (standing only); `--no-timeout` keeps it on a stage until it passes,
+      instead of moving on after 240 updates.
   - Half the pose clips are pose episodes: one pose held, or a new one every 1–2.5 s. The gym sorts every clip into
     held, changing in place, or walking.
   - Recoil is drawn per episode on a log scale over the range each class stands in for, from the game's guns: SMGs and

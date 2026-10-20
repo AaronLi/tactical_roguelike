@@ -126,6 +126,8 @@ def main():
     ap.add_argument('--from-stage', type=int, default=0, help='start the curriculum at this stage (it still advances)')
     ap.add_argument('--save', type=int, default=20)
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--last-stage', type=int, default=-1, help='go no further than this stage (balance: 9 is the last in place, before walking)')
+    ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--phase', default='stand', choices=['stand', 'walk', 'balance'], help='walk: no assist, the follow helper eased off (WALK); balance: standing on its own first (BALANCE)')
     ap.add_argument('--init', default=None, help='start from this checkpoint (widened to --hidden if that is wider)')
@@ -239,9 +241,10 @@ def main():
         log.flush()
         line = ' | '.join(f"{TIERS[t][:6]} err {m['err']:5.1f} on {m['on']:.2f} hit {m['hit']:.2f} thr {m['throw']:4.1f} fell {m['fell']:.2f} lag {m['lag']:.2f}" for t, m in sm.items())
         print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
-        if stage < len(STAGES) - 1 and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
+        top = len(STAGES) - 1 if a.last_stage < 0 else min(a.last_stage, len(STAGES) - 1)
+        if stage < top and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
             ok = all(t in sm and sm[t]['fell'] < 0.15 for t in (0, 1)) and (4 not in sm or sm[4]['fell'] < 0.15) and sm.get(0, {}).get('on', 0) >= 0.4 and (a.phase == 'stand' or all(sm[t]['lag'] < 0.4 for t in (0, 1)))
-            if ok or in_stage >= 4 * MIN_UPDATES:
+            if ok or (in_stage >= 4 * MIN_UPDATES and not a.no_timeout):
                 stage += 1; in_stage = 0; env.cfg.update(STAGES[stage]); stats = Stats()
                 print(f'---- curriculum: stage {stage}: {STAGES[stage]}', flush=True)
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
