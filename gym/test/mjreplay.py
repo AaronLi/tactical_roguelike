@@ -65,8 +65,7 @@ env.reset(); b.clips = frames; b.meta['steps'] = frames.shape[1]
 env._sample(b, torch.arange(1, device=dv))
 b.limbs[:] = 1; b.vest[:] = L['vest']; b.helmet[:] = L['helmet']; b.kg[:] = L['gun']; b.recoil[:] = R['wpn']['recoil']
 b.assist[:] = 0; b.mstr[:] = 1; b.cool[:] = 1e9; mjw.forward(b.m, b.d)
-o = env._observe(push=False) if 'push' in env._observe.__code__.co_varnames else env._observe()
-o = o if o.dim() == 2 else o[None]; tr2 = []
+o = env._observe(b, env._peek(b), push=False)[0]; tr2 = []
 for s in range(len(frames[0]) - 2):
     o, r, d, ep = env.step(T(act(o[0].cpu().numpy()))[None])
     tr2.append(b.xpos[0, b.id['pelvis'], 1].item())
