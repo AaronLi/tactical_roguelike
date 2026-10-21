@@ -66,6 +66,28 @@ def widen(src, dst):
     dst.log_std.data.copy_(src.log_std.data)
 
 
+def remap_hist(s0, oh, env):
+    """A checkpoint's weights for a controller that remembers more (or fewer) decisions. The history sits at the end of the
+    observation, oldest first, so its decisions move to the newest end and the new older ones feed forward nothing, yet."""
+    sn, add = env.SNAP, (env.HIST - oh) * env.SNAP
+    assert add > 0, 'only a longer history grows from a shorter one'
+    head = s0['obs'] - oh * sn
+    idx = torch.tensor(list(range(head)) + [c + add for c in range(head, s0['obs'])])
+    cidx = torch.tensor(list(range(head)) + [c + add for c in range(head, s0['cobs'])])
+    sd = dict(s0['agent'])
+    for net, ix, n in (('actor', idx, s0['obs'] + add), ('critic', cidx, s0['cobs'] + add)):
+        k = min((k for k in sd if k.startswith(net + '.') and k.endswith('.weight')), key=lambda k: int(k.split('.')[1]))
+        w = sd[k]; nw = torch.zeros(w.shape[0], n, device=w.device, dtype=w.dtype); nw[:, ix.to(w.device)] = w; sd[k] = nw
+    norm = dict(s0['norm'])
+    mean, var = np.asarray(norm['mean']), np.asarray(norm['var'])
+    fill = [head + (c % sn) for c in range(add)]  # (the new older decisions look like any decision)
+    ix = np.concatenate([np.arange(head), np.asarray(fill, dtype=int), np.arange(head, s0['obs'])])
+    norm['mean'], norm['var'] = mean[ix], var[ix]
+    s0 = dict(s0); s0.update(agent=sd, norm=norm, obs=s0['obs'] + add, cobs=s0['cobs'] + add, hist=env.HIST)
+    print(f'history: {oh} -> {env.HIST} decisions ({add} new inputs, unused to start)', flush=True)
+    return s0
+
+
 class TorchNorm:
     """Running mean and variance on the GPU (exported as the numpy RunningNorm's state)."""
 
@@ -153,6 +175,7 @@ def main():
     ap.add_argument('--minutes', type=float, default=120)
     ap.add_argument('--updates', type=int, default=0)
     ap.add_argument('--hidden', default='512,256')
+    ap.add_argument('--hist', type=int, default=3, help='decisions the controller remembers (a checkpoint with fewer is grown: the older ones start unused, so it behaves the same to start)')
     ap.add_argument('--lr', type=float, default=3e-4)
     ap.add_argument('--epochs', type=int, default=4)
     ap.add_argument('--minibatches', type=int, default=16)
@@ -195,13 +218,14 @@ def main():
     torch.manual_seed(a.seed)
     stage = a.stage if a.stage >= 0 else a.from_stage
     off = dict(RANGES[a.range])
-    env = MjGpuEnv(per_class=a.per, seed=a.seed, classes=tuple(a.classes.split(',')), cfg=dict(STAGES[stage]) | {'off': off, 'only_unarmed': a.classes == 'unarmed'})
+    env = MjGpuEnv(per_class=a.per, seed=a.seed, classes=tuple(a.classes.split(',')), hist=a.hist, cfg=dict(STAGES[stage]) | {'off': off, 'only_unarmed': a.classes == 'unarmed'})
     dev = env.dev
     agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')], cobs=env.OBS + env.PRIV).to(dev)
     norm, ret_var, pnorm = TorchNorm(env.OBS, dev), TorchNorm(1, dev), TorchNorm(env.PRIV, dev)
     cin = lambda o, pv: torch.cat([o, pnorm(pv)], -1)  # (the critic's input: the observation and the privileged extras)
     if a.init:
         s0 = torch.load(a.init, map_location=dev, weights_only=False)
+        if s0.get('hist', 3) != env.HIST: s0 = remap_hist(s0, s0.get('hist', 3), env)
         src = Agent(s0['obs'], env.ACT, s0['hidden'], cobs=s0.get('cobs')).to(dev); src.load_state_dict(s0['agent'])
         if 'pnorm' in s0: pnorm.load(s0['pnorm'])
         if list(s0['hidden']) == agent.hidden and s0['obs'] == env.OBS and s0.get('cobs') == env.OBS + env.PRIV: agent.load_state_dict(s0['agent'])
@@ -350,10 +374,10 @@ def main():
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
         if update % a.save == 0 or done_now:
             s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,
-                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off}
+                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off, 'hist': env.HIST}
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
-            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'off': off})
+            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'off': off, 'hist': env.HIST})
             stats.write_poses(out)
             if time.time() - video['at'] >= a.videos * 60 or done_now: render(wait=done_now)
         if done_now: break

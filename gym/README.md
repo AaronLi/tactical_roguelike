@@ -316,6 +316,9 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
       change in degrees a step (about 6° during shoves, under 1° holding still).
     - Shoves grow gradually: 33 N s held, 41, then 47, 55, 66, 82 and 100 N s from any side (stages 1 to 6), each with
       its own share to survive (80% down to 60%).
+    - `--hist N`: how many decisions the controller remembers (3 by default; the weights say, `meta.hist`, so the game
+      follows). A checkpoint grows to a longer history without changing how it behaves (the older decisions start
+      unused). The A/B in `runs/mjhist10` and `runs/mjhist3` continues one checkpoint with 10 and with 3.
     - `--classes unarmed`: train bodies without a gun only (civilians, suspects who've given up). Tiers are then by
       strength, as for the armed, and the progress reel and the standing tests skip the armed.
     - What rewards recovering: for a second after a hard shove following the animation counts a quarter (to recover,

@@ -182,7 +182,7 @@ class Cfg(dict):
 
 
 class MjGpuEnv:
-    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun', 'unarmed'), device='cuda', seed=1, cfg=None, graphs=True, guns=None):
+    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun', 'unarmed'), device='cuda', seed=1, cfg=None, graphs=True, guns=None, hist=HIST):
         wp.init()
         self.dev = torch.device(device)
         # torch and warp on one stream (so their work stays in order), and each batch's physics step recorded as a CUDA
@@ -197,7 +197,8 @@ class MjGpuEnv:
         self.ACT = self.NA + 4
         nb = sum(1 for j in self.J if j['type'] == 'ball'); nh = self.NJ - nb
         self.SNAP = nb * 4 + nh + 3 + 3 + self.ACT
-        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT + 6 + 2 + HIST * self.SNAP
+        self.HIST = hist  # (decisions remembered; the trainer's --hist)
+        self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT + 6 + 2 + self.HIST * self.SNAP
         self.NQ = nb * 4 + nh
         self.PRIV = 12 + 17 + self.NJ + 7  # (the critic's extra: see _privileged)
         self.batches = [Batch(c, per_class, self.J, self.dev, seed * 100 + i, (guns or {}).get(c)) for i, c in enumerate(classes)]
@@ -275,7 +276,7 @@ class MjGpuEnv:
         b.ms['recopen'] -= 1; b.ms['thropen'] -= 1; b.ms['pwin'] -= 1; b.ms['plab'] -= 1; b.ms['tsince'] += 9; b.ms['tchg'] += 9
         b.ep_tier = z()
         b.helped_step = z()
-        b.hist = z(HIST, self.SNAP); b.fresh = torch.ones(n, dtype=torch.bool, device=dv)
+        b.hist = z(self.HIST, self.SNAP); b.fresh = torch.ones(n, dtype=torch.bool, device=dv)
         b.mstr = torch.ones(n, device=dv); b.hitlog = z(3)
         F = b.meta['frame']
         b.S = dict(frw=z(SUB), f0=z(F), f1=z(F), yaw=z(), aim=z(3), has=z(), gaw=z(), kp=z(self.NJ), fmax=z(self.NJ), a_off=z(self.NA), brk=z(2), Fg=z(), Tg=z(), Fh=z(), hdir=z(3),
@@ -668,7 +669,7 @@ class MjGpuEnv:
         head = torch.cat(o, -1)
         snap = torch.cat([head[:, 10:10 + self.NQ], head[:, 1:4], head[:, 7:10], b.act], -1)
         if b.fresh.any():
-            b.hist[b.fresh] = snap[b.fresh][:, None].expand(-1, HIST, -1); b.fresh[:] = False
+            b.hist[b.fresh] = snap[b.fresh][:, None].expand(-1, self.HIST, -1); b.fresh[:] = False
         out = torch.cat([head, b.hist.reshape(n, -1)], -1)
         if push: b.hist = torch.cat([b.hist[:, 1:], snap[:, None]], 1)
         assert out.shape[1] == self.OBS, out.shape

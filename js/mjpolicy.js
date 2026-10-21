@@ -20,7 +20,8 @@
 (function (root) {
   const T = THREE;
   const M = () => root.G.MjSuspect;
-  const HIST = 3; // decisions remembered
+  let HIST = 3; // decisions remembered (a controller's weights may say more: meta.hist)
+  const histOf = (j) => (j && j.meta && j.meta.hist) || 3;
   const LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck'];
   const _q = new T.Quaternion(), _q2 = new T.Quaternion(), _qc = new T.Quaternion(), _qt = new T.Quaternion(), _v = new T.Vector3();
   const quatAt = (a, i, out) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]);
@@ -103,6 +104,7 @@
     snap.set(o.subarray(10, 10 + nq), 0); snap.set(o.subarray(1, 4), nq); snap.set(o.subarray(7, 10), nq + 3); snap.set(o.subarray(k - 8 - ACT, k - 8), nq + 6);
     const hist = sim.hist || (sim.hist = []);
     while (hist.length < HIST) hist.push(snap.slice());
+    while (hist.length > HIST) hist.shift();
     for (const h of hist) { o.set(h, k); k += SNAP; }
     hist.push(snap); hist.shift();
     if (k !== OBS) throw new Error(`observe: ${k} != ${OBS}`);
@@ -113,7 +115,7 @@
   let obsBuf = null;
   function control(rig, sim) {
     if (!net) return null;
-    obsBuf = obsBuf || new Float32Array(sizes().OBS);
+    if (!obsBuf || obsBuf.length !== sizes().OBS) obsBuf = new Float32Array(sizes().OBS);
     return root.G.BodyPolicy.forward(net, observe(rig, sim, obsBuf), sim.act && sim.act.length === sizes().ACT ? sim.act : new Float32Array(sizes().ACT));
   }
   function attach(rig) { rig.mj = true; rig.ctl = control; rig.physAim = false; }
@@ -127,10 +129,10 @@
       .catch((e) => console.warn('[mjpolicy] MuJoCo not loaded:', e.message));
   }
   function load(url = 'assets/mjpolicy.json') {
-    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; return true; })
+    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; return true; })
       .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
   }
-  const api = { HIST, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
+  const api = { get HIST() { return HIST; }, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
   if (root.G) root.G.MjPolicy = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
