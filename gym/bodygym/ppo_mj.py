@@ -171,7 +171,10 @@ def main():
     ap.add_argument('--range', default='narrow', choices=list(RANGES), help='how far the controller may move each joint off the animation (bodygym/mjgpu.py RANGES); a checkpoint trained with a different range is rescaled to behave the same to start')
     ap.add_argument('--range-std', type=float, default=1.5, help='the joints whose range grows exploring this many times as far (in radians) as before')
     ap.add_argument('--classes', default='pistol,smg,rifle,lmg,shotgun,unarmed', help='the bodies to train: weapon classes and unarmed (unarmed alone: bodies without a gun)')
-    ap.add_argument('--ent', type=float, default=0.0, help='entropy bonus: keeps the action noise from shrinking away (0.005 is gentle)')
+    ap.add_argument('--ent', type=float, default=0.0, help='entropy bonus. Not with clipped actions unless --noise-ceil holds it: the noise ran away to 30x the range in one run, and the controller chattered')
+    ap.add_argument('--noise-ceil', type=float, default=4.0, help='the action noise never above this many times its floor (with --noise-floor)')
+    ap.add_argument('--smooth-l1', type=float, default=1.0, help='penalty on how far the policy\'s intended joint commands change a step, in radians (its mean, not its noise): |change|')
+    ap.add_argument('--smooth-l2', type=float, default=3.0, help='... and change squared (chatter between extremes costs a lot, a deliberate move little)')
     ap.add_argument('--noise-floor', type=float, default=0.0, help='the action noise never below this many times bodygym/mjgpu.py NOISE_FLOOR (radians per kind of joint: the arms 0.25, the legs 0.1); 0: no floor')
     ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
     ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves (unless the stage sets its own)')
@@ -220,8 +223,9 @@ def main():
             norm.mean = torch.cat([norm.mean, torch.zeros(k, device=dev, dtype=norm.mean.dtype)]); norm.var = torch.cat([norm.var, torch.ones(k, device=dev, dtype=norm.var.dtype)])
         print(f"from {a.init} ({s0['hidden']} -> {agent.hidden}): {s0['total']:,} steps before", flush=True)
     floor = torch.log(env.noise_floor(a.noise_floor)) if a.noise_floor > 0 else None
+    ceil = floor + float(np.log(a.noise_ceil)) if floor is not None else None
     if floor is not None:
-        with torch.no_grad(): agent.log_std.copy_(torch.maximum(agent.log_std, floor))
+        with torch.no_grad(): agent.log_std.copy_(torch.minimum(torch.maximum(agent.log_std, floor), ceil))
         print(f'noise floor x{a.noise_floor}: mean {float(floor.exp().mean()):.3f} action units (the arms {float(floor.exp()[[j["aa"] for j in env.J if j["bone"].startswith("uarm")]].mean()):.3f})', flush=True)
     opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     update, total, in_stage = 0, 0, 0
@@ -240,6 +244,7 @@ def main():
     logp_b, rew_b, done_b, val_b = (torch.zeros((S, N), device=dev) for _ in range(4))
     raw = env.reset(); norm.update(raw); pnorm.update(env.priv)
     ret_acc = torch.zeros(N, device=dev)
+    prev_rad = torch.zeros(N, env.NA, device=dev); fresh = torch.ones(N, dtype=torch.bool, device=dev); jit_sum, jit_n = 0.0, 0
     stats = Stats()
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline='')
     w = csv.writer(log)
@@ -270,7 +275,7 @@ def main():
         if wait: video['proc'].wait()
     print(f'{N} bodies, batch {N * S:,}, obs {env.OBS}, act {env.ACT}; stage {stage} (assist {env.cfg["assist"]})', flush=True)
     while True:
-        tu = time.time()
+        tu = time.time(); jit_sum, jit_n = 0.0, 0
         frac = 1.0 if not a.minutes else max(0.05, 1 - (time.time() - t0) / (a.minutes * 60))
         # (and eased in over the first 20 policy updates: a fresh optimiser's first steps move every weight by about
         # the whole learning rate, too much for a network that already knows what it's doing)
@@ -280,9 +285,15 @@ def main():
             o = norm(raw); co = cin(o, env.priv)
             with torch.no_grad():
                 d = agent.dist(o); act = d.sample()
+                mrad = d.loc[:, :env.NA].clamp(-1, 1) * env.OFFV  # (what it means to do, in radians of joint target)
                 logp_b[t], val_b[t] = d.log_prob(act).sum(-1), agent.value(co)
             obs_b[t], act_b[t], cob_b[t] = o, act, co
             raw, r, done, ep = env.step(act)
+            # the smoothness penalty: on the intended command (the mean), so the noise isn't punished for being noise
+            dr = (mrad - prev_rad) * (~fresh)[:, None]
+            r = r - a.smooth_l1 * dr.abs().mean(-1) - a.smooth_l2 * (dr ** 2).mean(-1)
+            jit_sum += float(dr.abs().sum()) / env.NA; jit_n += int((~fresh).sum())
+            prev_rad = mrad; fresh = done.clone()
             norm.update(raw); pnorm.update(env.priv)
             ret_acc = ret_acc * a.gamma + r
             ret_var.update(ret_acc[:, None]); ret_acc[done] = 0
@@ -312,7 +323,7 @@ def main():
                 loss = (pg if update >= max(0, a.critic_warmup) else 0 * pg) + a.vf * vl - (a.ent * d.entropy().sum(-1).mean() if update >= max(0, a.critic_warmup) else 0)
                 opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(agent.parameters(), 0.5); opt.step()
                 if floor is not None:
-                    with torch.no_grad(): agent.log_std.copy_(torch.maximum(agent.log_std, floor))
+                    with torch.no_grad(): agent.log_std.copy_(torch.minimum(torch.maximum(agent.log_std, floor), ceil))
                 with torch.no_grad(): kls.append(float(((ratio - 1) - (lp - bl[j])).mean())); vls.append(float(vl))
                 if a.target_kl and kls[-1] > 2 * a.target_kl: break  # (far past it: stop now, not at the epoch's end)
             if a.target_kl and (np.mean(kls[-a.minibatches:]) > a.target_kl or kls[-1] > 2 * a.target_kl): break
@@ -322,7 +333,7 @@ def main():
             w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.DERIVED + Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
         line = ' | '.join(f"{TIERS[t][:6]} falls/min {m['falls_u']:.2f}+{m['falls_p']:.2f} push {m['push']:.0%} stepped {m['stepped']:.0%} ({m['step_cm']:.0f}cm) slip {m['slip_cm']:3.0f}cm steps {m['steps_min']:4.1f} sway {m['sway_cm']:4.1f} lag {m['lag']:.2f}" for t, m in sm.items())
-        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} kl {np.mean(kls):.4f} | {line}', flush=True)
+        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} jit {np.degrees(jit_sum / max(jit_n, 1)):.1f}deg kl {np.mean(kls):.4f} | {line}', flush=True)
         top = len(STAGES) - 1 if a.last_stage < 0 else min(a.last_stage, len(STAGES) - 1)
         if stage < top and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
             # passed on body control alone (aim and shooting wait until it can stand, change pose and walk): strong, weak

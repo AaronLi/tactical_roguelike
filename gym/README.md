@@ -307,7 +307,13 @@ mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
     - Exploration: the policy's action noise tends to shrink as training goes on, and after a range grows it starts
       small in radians (the arms explored 4-5° a step), too little to find a swing or a lunge. `--noise-floor 1` keeps
       it from going below `NOISE_FLOOR` radians per kind of joint (arms 0.25, trunk 0.15, legs 0.1; the number scales
-      them), and `--ent 0.005` is an entropy bonus.
+      them), and `--noise-ceil` (4x) from going above that. Not `--ent` with it, or only gently: actions are clipped
+      to ±1, so past a point nothing pushes back, and with a bonus of 0.005 the noise ran away to 30x the range in
+      three hours, the sampled actions became random extremes and the controller's own commands chattered by
+      50-100° a step (the body jittered). Before that, 0.3-0.7° a step.
+    - Smoothness: the intended command's change from step to step, in radians, is penalised (`--smooth-l1` 1.0 times the
+      mean absolute change, `--smooth-l2` 3.0 times its square), the mean not the noise. The log's `jit` is that
+      change in degrees a step (about 6° during shoves, under 1° holding still).
     - Shoves grow gradually: 33 N s held, 41, then 47, 55, 66, 82 and 100 N s from any side (stages 1 to 6), each with
       its own share to survive (80% down to 60%).
     - `--classes unarmed`: train bodies without a gun only (civilians, suspects who've given up). Tiers are then by
