@@ -21,6 +21,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from .tfm import TfmActor
 from .mjgpu import MjGpuEnv, TIERS, POSES, NP, RANGES, OFF
 from .ppo import Agent, export_json
 
@@ -175,6 +176,8 @@ def main():
     ap.add_argument('--minutes', type=float, default=120)
     ap.add_argument('--updates', type=int, default=0)
     ap.add_argument('--hidden', default='512,256')
+    ap.add_argument('--arch', default='mlp', choices=['mlp', 'tfm'], help='the actor: an MLP over the observation, or a causal Transformer over the last decisions (bodygym/tfm.py; start it with bodygym.distill)')
+    ap.add_argument('--tfm', default='128,3,4,256', help='the Transformer: width, blocks, heads, feed-forward width')
     ap.add_argument('--hist', type=int, default=3, help='decisions the controller remembers (a checkpoint with fewer is grown: the older ones start unused, so it behaves the same to start)')
     ap.add_argument('--lr', type=float, default=3e-4)
     ap.add_argument('--epochs', type=int, default=4)
@@ -220,13 +223,16 @@ def main():
     off = dict(RANGES[a.range])
     env = MjGpuEnv(per_class=a.per, seed=a.seed, classes=tuple(a.classes.split(',')), hist=a.hist, cfg=dict(STAGES[stage]) | {'off': off, 'only_unarmed': a.classes == 'unarmed'})
     dev = env.dev
-    agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')], cobs=env.OBS + env.PRIV).to(dev)
+    arch = dict(zip(('d', 'layers', 'heads', 'ff'), map(int, a.tfm.split(',')))) | {'snap': env.SNAP, 'hist': env.HIST} if a.arch == 'tfm' else None
+    mk = lambda ob, ar: TfmActor(ob, env.ACT, **ar) if ar else None
+    agent = Agent(env.OBS, env.ACT, [int(h) for h in a.hidden.split(',')], cobs=env.OBS + env.PRIV, actor=mk(env.OBS, arch)).to(dev)
     norm, ret_var, pnorm = TorchNorm(env.OBS, dev), TorchNorm(1, dev), TorchNorm(env.PRIV, dev)
     cin = lambda o, pv: torch.cat([o, pnorm(pv)], -1)  # (the critic's input: the observation and the privileged extras)
     if a.init:
         s0 = torch.load(a.init, map_location=dev, weights_only=False)
-        if s0.get('hist', 3) != env.HIST: s0 = remap_hist(s0, s0.get('hist', 3), env)
-        src = Agent(s0['obs'], env.ACT, s0['hidden'], cobs=s0.get('cobs')).to(dev); src.load_state_dict(s0['agent'])
+        if s0.get('hist', 3) != env.HIST and not s0.get('arch'): s0 = remap_hist(s0, s0.get('hist', 3), env)
+        assert (s0.get('arch') or None) == arch or not (s0.get('arch') or arch), f"the checkpoint's actor is {s0.get('arch') or 'an MLP'}: resume with the same --arch/--tfm/--hist (bodygym.distill makes a Transformer from an MLP)"
+        src = Agent(s0['obs'], env.ACT, s0['hidden'], cobs=s0.get('cobs'), actor=mk(s0['obs'], s0.get('arch'))).to(dev); src.load_state_dict(s0['agent'])
         if 'pnorm' in s0: pnorm.load(s0['pnorm'])
         if list(s0['hidden']) == agent.hidden and s0['obs'] == env.OBS and s0.get('cobs') == env.OBS + env.PRIV: agent.load_state_dict(s0['agent'])
         else:
@@ -374,7 +380,7 @@ def main():
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
         if update % a.save == 0 or done_now:
             s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,
-                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off, 'hist': env.HIST}
+                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off, 'hist': env.HIST, 'arch': arch}
             torch.save(s, ck)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
             export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'off': off, 'hist': env.HIST})

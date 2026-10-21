@@ -72,11 +72,11 @@ def mlp(i, o, h, out_std=1.0):
 
 
 class Agent(nn.Module):
-    def __init__(self, obs, act, hidden=(256, 256), log_std=-1.2, cobs=None):
+    def __init__(self, obs, act, hidden=(256, 256), log_std=-1.2, cobs=None, actor=None):
         super().__init__()
         self.hidden = list(hidden)
-        # (the actor starts out near zero: the hand-tuned controller, a little explored around)
-        self.actor = mlp(obs, act, hidden, 0.01)
+        # (the actor starts out near zero: the hand-tuned controller, a little explored around; or a given one, bodygym/tfm.py)
+        self.actor = actor or mlp(obs, act, hidden, 0.01)
         # (the critic can see more than the actor: cobs, the observation and privileged extras, in training only)
         self.critic = mlp(cobs or obs, 1, hidden, 1.0)
         self.log_std = nn.Parameter(torch.full((act,), log_std))
@@ -116,6 +116,10 @@ def export_json(agent, norm, path, meta):
     import base64
     import json
     enc = lambda a: base64.b64encode(np.ascontiguousarray(a, np.float32).tobytes()).decode()
+    if hasattr(agent.actor, 'export'):  # (a Transformer: js/bodypolicy.js forwardTfm)
+        with open(path, 'w') as f:
+            json.dump({'obs': {'mean': enc(norm.mean), 'std': enc(norm.std), 'clip': norm.clip}, 'tfm': agent.actor.export(), 'meta': meta}, f)
+        return
     lins = [m for m in agent.actor if isinstance(m, nn.Linear)]
     layers = [{'in': l.in_features, 'out': l.out_features, 'W': enc(l.weight.detach().cpu().numpy()), 'b': enc(l.bias.detach().cpu().numpy()),
                'act': 'tanh' if i < len(lins) - 1 else None} for i, l in enumerate(lins)]

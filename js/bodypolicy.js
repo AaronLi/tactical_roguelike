@@ -92,13 +92,80 @@ G.BodyPolicy = (() => {
   try { want = typeof location !== 'undefined' && new URLSearchParams(location.search).has('bodypolicy'); } catch (e) { /* ignore */ }
   const f32 = (b64) => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
   function fromJSON(j) {
+    if (j.tfm) return tfmFromJSON(j);
     const layers = j.layers.map((l) => ({ W: f32(l.W), b: f32(l.b), n: l.out, m: l.in, act: l.act || null }));
     return { mean: f32(j.obs.mean), std: f32(j.obs.std), clip: j.obs.clip || 10, layers, h: layers.map((l) => new Float32Array(l.n)), x: new Float32Array(layers[0].m), meta: j.meta || {} };
+  }
+  // A causal Transformer over the last decisions (gym/bodygym/tfm.py): the history's snapshots and the present are tokens
+  // (the present last), pre-norm blocks of attention and a GELU feed-forward; only the present's output is wanted, so the
+  // last block works out its queries and everything after only for it.
+  function tfmFromJSON(j) {
+    const t = j.tfm, lin = (o) => ({ W: f32(o.W), b: f32(o.b) }), ln = (o) => ({ w: f32(o.w), b: f32(o.b) });
+    const d = t.d, T = t.hist + 1, nt = {
+      tfm: true, mean: f32(j.obs.mean), std: f32(j.obs.std), clip: j.obs.clip || 10, meta: j.meta || {}, d, T, heads: t.heads, ff: t.ff, head: t.head, snap: t.snap, hist: t.hist, act: t.act,
+      emb_c: lin(t.emb_c), emb_h: lin(t.emb_h), pos: f32(t.pos), lnf: ln(t.lnf), out: lin(t.out),
+      blocks: t.blocks.map((b) => ({ ln1: ln(b.ln1), qkv: lin(b.qkv), proj: lin(b.proj), ln2: ln(b.ln2), f1: lin(b.f1), f2: lin(b.f2) })),
+    };
+    nt.x = new Float32Array(nt.mean.length); nt.t = new Float32Array(T * d); nt.y = new Float32Array(T * d); nt.qkv = new Float32Array(T * 3 * d);
+    nt.att = new Float32Array(T * d); nt.sc = new Float32Array(T); nt.hf = new Float32Array(t.ff); nt.z = new Float32Array(d);
+    return nt;
+  }
+  function layerNorm(x, xo, p, out, oo, d) {
+    let m = 0; for (let i = 0; i < d; i++) m += x[xo + i]; m /= d;
+    let v = 0; for (let i = 0; i < d; i++) { const e = x[xo + i] - m; v += e * e; } v /= d;
+    const s = 1 / Math.sqrt(v + 1e-5);
+    for (let i = 0; i < d; i++) out[oo + i] = (x[xo + i] - m) * s * p.w[i] + p.b[i];
+  }
+  // out[oo + r] = b[r] + W[r] . x[xo..xo + m] for the rows r0 up to r1
+  function rows(p, m, r0, r1, x, xo, out, oo) {
+    const W = p.W, b = p.b;
+    for (let r = r0; r < r1; r++) { let acc = b[r]; const row = r * m; for (let q = 0; q < m; q++) acc += W[row + q] * x[xo + q]; out[oo + r] = acc; }
+  }
+  const gelu = (v) => 0.5 * v * (1 + Math.tanh(0.7978845608028654 * (v + 0.044715 * v * v * v)));
+  function forwardTfm(nt, out) {
+    const { d, T, heads, ff, head, snap, hist, x, t, y, qkv, att, sc, hf, z } = nt, dh = d / heads, isq = 1 / Math.sqrt(dh);
+    for (let i = 0; i < hist; i++) { rows(nt.emb_h, snap, 0, d, x, head + i * snap, t, i * d); }
+    rows(nt.emb_c, head, 0, d, x, 0, t, hist * d);
+    for (let i = 0; i < T * d; i++) t[i] += nt.pos[i];
+    for (let li = 0; li < nt.blocks.length; li++) {
+      const B = nt.blocks[li], lastBlock = li === nt.blocks.length - 1, q0 = lastBlock ? T - 1 : 0;
+      for (let i = 0; i < T; i++) {
+        layerNorm(t, i * d, B.ln1, y, i * d, d);
+        rows(B.qkv, d, i >= q0 ? 0 : d, 3 * d, y, i * d, qkv, i * 3 * d); // (a token that asks nothing needs only its keys and values)
+      }
+      for (let qi = q0; qi < T; qi++) {
+        for (let h = 0; h < heads; h++) {
+          let mx = -Infinity;
+          for (let k = 0; k <= qi; k++) {
+            let s = 0; const qo = qi * 3 * d + h * dh, ko = k * 3 * d + d + h * dh;
+            for (let e = 0; e < dh; e++) s += qkv[qo + e] * qkv[ko + e];
+            s *= isq; sc[k] = s; if (s > mx) mx = s;
+          }
+          let sum = 0; for (let k = 0; k <= qi; k++) { sc[k] = Math.exp(sc[k] - mx); sum += sc[k]; }
+          for (let e = 0; e < dh; e++) {
+            let a = 0; for (let k = 0; k <= qi; k++) a += sc[k] * qkv[k * 3 * d + 2 * d + h * dh + e];
+            att[qi * d + h * dh + e] = a / sum;
+          }
+        }
+        rows(B.proj, d, 0, d, att, qi * d, z, 0);
+        for (let i = 0; i < d; i++) t[qi * d + i] += z[i];
+        layerNorm(t, qi * d, B.ln2, y, qi * d, d);
+        rows(B.f1, d, 0, ff, y, qi * d, hf, 0);
+        for (let i = 0; i < ff; i++) hf[i] = gelu(hf[i]);
+        rows(B.f2, ff, 0, d, hf, 0, z, 0);
+        for (let i = 0; i < d; i++) t[qi * d + i] += z[i];
+      }
+    }
+    layerNorm(t, hist * d, nt.lnf, y, 0, d);
+    const a = out || new Float32Array(nt.act);
+    for (let r = 0; r < nt.act; r++) { let acc = nt.out.b[r]; const row = r * d; for (let q = 0; q < d; q++) acc += nt.out.W[row + q] * y[q]; a[r] = clip(acc); }
+    return a;
   }
   // the network's action for an observation (the mean of the trained policy: no exploration noise)
   function forward(nt, obs, out) {
     let x = nt.x;
     for (let i = 0; i < nt.mean.length; i++) { const v = (obs[i] - nt.mean[i]) / nt.std[i]; x[i] = v < -nt.clip ? -nt.clip : v > nt.clip ? nt.clip : v; }
+    if (nt.tfm) return forwardTfm(nt, out);
     for (let li = 0; li < nt.layers.length; li++) {
       const l = nt.layers[li], h = nt.h[li], W = l.W;
       for (let r = 0; r < l.n; r++) {
