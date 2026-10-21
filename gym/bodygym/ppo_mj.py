@@ -172,6 +172,7 @@ def main():
     ap.add_argument('--range-std', type=float, default=1.5, help='the joints whose range grows exploring this many times as far (in radians) as before')
     ap.add_argument('--classes', default='pistol,smg,rifle,lmg,shotgun,unarmed', help='the bodies to train: weapon classes and unarmed (unarmed alone: bodies without a gun)')
     ap.add_argument('--ent', type=float, default=0.0, help='entropy bonus. Not with clipped actions unless --noise-ceil holds it: the noise ran away to 30x the range in one run, and the controller chattered')
+    ap.add_argument('--reset-std', action='store_true', help='start the action noise from its floor (--noise-floor) or 0.17, whatever the checkpoint had (one whose noise had run away)')
     ap.add_argument('--noise-ceil', type=float, default=4.0, help='the action noise never above this many times its floor (with --noise-floor)')
     ap.add_argument('--smooth-l1', type=float, default=1.0, help='penalty on how far the policy\'s intended joint commands change a step, in radians (its mean, not its noise): |change|')
     ap.add_argument('--smooth-l2', type=float, default=3.0, help='... and change squared (chatter between extremes costs a lot, a deliberate move little)')
@@ -224,6 +225,8 @@ def main():
         print(f"from {a.init} ({s0['hidden']} -> {agent.hidden}): {s0['total']:,} steps before", flush=True)
     floor = torch.log(env.noise_floor(a.noise_floor)) if a.noise_floor > 0 else None
     ceil = floor + float(np.log(a.noise_ceil)) if floor is not None else None
+    if a.reset_std:
+        with torch.no_grad(): agent.log_std.copy_(floor if floor is not None else torch.full_like(agent.log_std, float(np.log(0.17))))
     if floor is not None:
         with torch.no_grad(): agent.log_std.copy_(torch.minimum(torch.maximum(agent.log_std, floor), ceil))
         print(f'noise floor x{a.noise_floor}: mean {float(floor.exp().mean()):.3f} action units (the arms {float(floor.exp()[[j["aa"] for j in env.J if j["bone"].startswith("uarm")]].mean()):.3f})', flush=True)
