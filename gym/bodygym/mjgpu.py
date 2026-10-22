@@ -26,7 +26,7 @@ GYM = os.path.normpath(os.path.join(HERE, '..'))
 ROOT = os.path.normpath(os.path.join(GYM, '..'))
 CLIPS = os.path.join(GYM, 'runs', 'clips')
 STEP = 1 / 240
-SUB = 8                     # physics steps per controller step (30 Hz)
+SUB = 8                     # physics steps per animation frame (30 Hz); per controller step at 30 Hz (the env's rate: self.SUB)
 HIST = 3                    # decisions the controller remembers (js/mjpolicy.js HIST)
 OFF = 0.35                  # how far (rad) the controller can move a joint's target (a kind of joint: cfg off, see RANGES)
 G = 9.81
@@ -182,7 +182,7 @@ class Cfg(dict):
 
 
 class MjGpuEnv:
-    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun', 'unarmed'), device='cuda', seed=1, cfg=None, graphs=True, guns=None, hist=HIST):
+    def __init__(self, per_class=2048, classes=('pistol', 'smg', 'rifle', 'lmg', 'shotgun', 'unarmed'), device='cuda', seed=1, cfg=None, graphs=True, guns=None, hist=HIST, rate=30):
         wp.init()
         self.dev = torch.device(device)
         # torch and warp on one stream (so their work stays in order), and each batch's physics step recorded as a CUDA
@@ -198,6 +198,9 @@ class MjGpuEnv:
         nb = sum(1 for j in self.J if j['type'] == 'ball'); nh = self.NJ - nb
         self.SNAP = nb * 4 + nh + 3 + 3 + self.ACT
         self.HIST = hist  # (decisions remembered; the trainer's --hist)
+        # decisions a second: 30 (one an animation frame) or 60 (two); cfg filt, the commands' low-pass time constant (s)
+        assert rate in (30, 60), rate
+        self.rate, self.K, self.SUB = rate, rate // 30, SUB // (rate // 30)
         self.OBS = 1 + 3 + 3 + 3 + (nb * 4 + nh) + self.NA + self.NA + 6 + 15 + 2 + 10 + 20 + 3 + self.ACT + 6 + 2 + self.HIST * self.SNAP
         self.NQ = nb * 4 + nh
         self.PRIV = 12 + 17 + self.NJ + 7  # (the critic's extra: see _privileged)
@@ -263,6 +266,8 @@ class MjGpuEnv:
         b.clip = torch.zeros(n, dtype=torch.long, device=dv); b.t = torch.zeros(n, dtype=torch.long, device=dv)
         b.limbs = torch.ones(n, len(LIMBS), device=dv); b.vest = z(); b.helmet = z(); b.kg = z(); b.recoil = z(); b.assist = z(); b.follow = z()
         b.act = z(self.ACT); b.prev = z(self.ACT)
+        b.k = torch.zeros(n, dtype=torch.long, device=dv); b.chunk = torch.full((n,), 8, dtype=torch.long, device=dv)
+        b.cmd = z(self.ACT); b.cnew = torch.ones(n, dtype=torch.bool, device=dv)
         b.kick = z(); b.cool = z(); b.onwait = z(); b.burst = z(); b.shotT = z() + 9
         b.target = z(self.NJ, 4)
         b.ms = {k: z() for k in ('ret', 'errs', 'errn', 'on', 'shots', 'recs', 'recn', 'recopen', 'fell', 'impact', 'helped', 'len', 'lag',
@@ -279,7 +284,7 @@ class MjGpuEnv:
         b.hist = z(self.HIST, self.SNAP); b.fresh = torch.ones(n, dtype=torch.bool, device=dv)
         b.mstr = torch.ones(n, device=dv); b.hitlog = z(3)
         F = b.meta['frame']
-        b.S = dict(frw=z(SUB), f0=z(F), f1=z(F), yaw=z(), aim=z(3), has=z(), gaw=z(), kp=z(self.NJ), fmax=z(self.NJ), a_off=z(self.NA), brk=z(2), Fg=z(), Tg=z(), Fh=z(), hdir=z(3),
+        b.S = dict(frw=z(self.SUB), f0=z(F), f1=z(F), yaw=z(), aim=z(3), has=z(), gaw=z(), kp=z(self.NJ), fmax=z(self.NJ), a_off=z(self.NA), brk=z(2), Fg=z(), Tg=z(), Fh=z(), hdir=z(3),
                    helped=z(), impact=z(), tg=z(self.NJ, 4))
 
     def frame(self, b, t=None):
@@ -300,7 +305,7 @@ class MjGpuEnv:
             keep = self._within(b, c['poses']).float()
             if (w * keep).sum() > 0: w = w * keep
         b.clip[idx] = torch.multinomial(w / w.sum(), n, replacement=True, generator=g)
-        b.t[idx] = 0
+        b.t[idx] = 0; b.k[idx] = 0; b.cnew[idx] = True
         r = lambda: torch.rand(n, device=dv, generator=g)
         # limb damage: sometimes one or two limbs, the legs most often
         lim = torch.ones(n, len(LIMBS), device=dv)
@@ -406,18 +411,26 @@ class MjGpuEnv:
         s_leg, s_arm = 0.15 + 0.85 * sm(0.15, 0.6, str_), 0.3 + 0.7 * sm(0.1, 0.6, str_)
         fmax = self.f * torch.where(self.group >= 2, s_arm[:, None], s_leg[:, None]) * h * b.mstr[:, None]
         # the animation reaches the motors a frame at a time: as at 120, 60 or 30 fps (the game's frame rate varies)
+        # (picked at a frame's first decision: at 60 Hz the frame's second decision carries on through the same frame)
         chunk = torch.tensor([2, 4, 8], device=dv)[torch.randint(0, 3, (n,), device=dv, generator=b.gen)]
         if self.cfg.get('chunk'): chunk = torch.full((n,), int(self.cfg['chunk']), device=dv)  # (pinned: the replay test)
-        sidx = torch.arange(1, SUB + 1, device=dv)[None, :]
+        b.chunk = torch.where(b.k == 0, chunk, b.chunk); chunk = b.chunk
+        sidx = b.k[:, None] * self.SUB + torch.arange(1, self.SUB + 1, device=dv)[None, :]
         b.S['frw'].copy_((torch.ceil(sidx / chunk[:, None]) * chunk[:, None]).clamp(max=SUB) / SUB)
-        stiff = torch.pow(2.0, act[:, self.NA + self.group].clamp(-1, 1))
+        # the commands the muscles get: the action, low-pass filtered (cfg filt, seconds: as js/mjsuspect.js), from the
+        # first action of an episode
+        tau = float(self.cfg.get('filt', 0.0))
+        al = math.exp(-self.SUB * STEP / tau) if tau > 0 else 0.0
+        ac = act.clamp(-1, 1)
+        b.cmd = torch.where(b.cnew[:, None], ac, al * b.cmd + (1 - al) * ac); b.cnew[:] = False
+        stiff = torch.pow(2.0, b.cmd[:, self.NA + self.group])
         kp = self.kp * stiff
         # two hands on the gun
         armL = torch.minimum(b.limbs[:, LIMBS.index('uarmL')], b.limbs[:, LIMBS.index('farmL')])
         two = (~torch.tensor(b.pistol or not b.armed, device=dv)) & (brace < 0.5) & (armL >= 0.3)
         if b.eq is not None and b.eq.shape[-1] > 0: b.eq[:, 0] = two.to(b.eq.dtype)
         broken = {s: torch.minimum(b.limbs[:, LIMBS.index('shin' + s)], b.limbs[:, LIMBS.index('thigh' + s)]) < 0.3 for s in 'LR'}
-        a_off = act[:, :self.NA].clamp(-1, 1) * self.OFFV
+        a_off = b.cmd[:, :self.NA] * self.OFFV
         ids = b.id
         helped = torch.zeros(n, device=dv)
         impact = torch.zeros(n, device=dv)
@@ -428,14 +441,14 @@ class MjGpuEnv:
         dx, dz = aim[:, 0] - f0[:, L['root'][0]], aim[:, 2] - f0[:, L['root'][0] + 1]
         facing = (torch.remainder(torch.atan2(-dx, -dz) - yaw + math.pi, 2 * math.pi) - math.pi).abs() < 0.16
         e_deg = e_ang * 180 / math.pi
-        b.kick *= torch.exp(-torch.where(str_ >= 0.4, 7.0, 4.0) * (0.4 + 0.6 * mm) * (SUB * STEP))
-        b.cool -= SUB * STEP
+        b.kick *= torch.exp(-torch.where(str_ >= 0.4, 7.0, 4.0) * (0.4 + 0.6 * mm) * (self.SUB * STEP))
+        b.cool -= self.SUB * STEP
         on = facing & (b.kick < 2.5) & (e_deg < 6 + (1 - mm) * 45 * 1.1) & has
-        b.onwait = torch.where(on, torch.zeros_like(b.onwait), b.onwait + SUB * STEP)
+        b.onwait = torch.where(on, torch.zeros_like(b.onwait), b.onwait + self.SUB * STEP)
         fire = (b.cool <= 0) & (on | (b.onwait > 0.8)) & (gaw > 0.3) & has
         deg = b.recoil * 3 * torch.where(str_ < 0.4, 1.6, 1.0) * (1 + 0.6 * (1 - str_))
         b.kick = torch.where(fire, b.kick + deg, b.kick); b.onwait = torch.where(fire, torch.zeros_like(b.onwait), b.onwait)
-        b.shotT = torch.where(fire, torch.zeros_like(b.shotT), b.shotT + SUB * STEP)
+        b.shotT = torch.where(fire, torch.zeros_like(b.shotT), b.shotT + self.SUB * STEP)
         gap = 60.0 / b.rpm
         if b.auto:
             b.burst = torch.where(fire, torch.where(b.burst > 0, b.burst - 1, torch.randint(2, 8, (n,), device=dv, generator=b.gen).float()), b.burst)
@@ -450,8 +463,8 @@ class MjGpuEnv:
         b.ms['recopen'] = torch.where(fire & (b.ms['recopen'] < 0), torch.zeros_like(b.ms['recopen']), b.ms['recopen'])
         # hits and shoves (from in front, either side)
         rr = lambda: torch.rand(n, device=dv, generator=b.gen)
-        hit = rr() < c['hits'] * SUB * STEP
-        shove = rr() < c['shoves'] * SUB * STEP
+        hit = rr() < c['hits'] * self.SUB * STEP
+        shove = rr() < c['shoves'] * self.SUB * STEP
         ang = yaw + torch.where(rr() < 0.5, -1.0, 1.0) * (0.3 + 0.6 * rr())
         # (a shove from any direction when cfg shove_all: to step, they have to be pushed every way, not only from the front)
         if c.get('shove_all'): ang = torch.where(shove, 2 * math.pi * rr(), ang)
@@ -471,9 +484,9 @@ class MjGpuEnv:
         else:
             self._sub(b)
         mjw.kinematics(b.m, b.d)  # (the bodies' places brought up to date, as js/mjsuspect.js does after stepping)
-        b.helped_step = S['helped'] / SUB
+        b.helped_step = S['helped'] / self.SUB
         b.target = S['tg'].clone()
-        b.t += 1
+        b.k += 1; b.t += (b.k >= self.K).long(); b.k %= self.K  # (the next animation frame, every K decisions)
         return dict(str=str_, yaw=yaw, aim=aim, has=has, gaw=gaw, brace=brace, f0=f1, fp=f0, two=two, impact=S['impact'].clone(), fmax=fmax, fired=fired, shot_e=e_deg, hit_k=hit_k)
 
     def _sub(self, b):
@@ -483,7 +496,7 @@ class MjGpuEnv:
         broken = {'L': S['brk'][:, 0] > 0.5, 'R': S['brk'][:, 1] > 0.5}
         S['helped'].zero_(); S['impact'].zero_()
         self.cfg.sealed = True
-        for s in range(SUB):
+        for s in range(self.SUB):
             fr = S['frw'][:, s:s + 1]  # [n, 1]
             tg = self._targets(b, f0, f1, fr, yaw, aim, has, gaw, broken)
             # motors (as js/mjsuspect.js motors): hinges, then ball joints, all at once
@@ -705,7 +718,7 @@ class MjGpuEnv:
         # foot (down) or knee (down). Stepping the foot to it, or turning the leg under it, is what earns it.
         mass = b.mass_v[None, :, None]
         com = (b.xipos * mass).sum(1) / mass.sum(1)
-        v = torch.where(b.ms['secs'][:, None] > 0, (com - b.com_prev) / (SUB * STEP), torch.zeros_like(com))
+        v = torch.where(b.ms['secs'][:, None] > 0, (com - b.com_prev) / (self.SUB * STEP), torch.zeros_like(com))
         b.com_prev = com.clone()
         cp = com[:, [0, 2]] + v[:, [0, 2]] * torch.sqrt(com[:, 1:2].clamp_min(0.2) / 9.81)
         sup = torch.stack([b.xpos[:, b.id[k]] for k in ('footL', 'footR', 'shinL', 'shinR')], 1)  # [n, 4, 3]
@@ -735,7 +748,7 @@ class MjGpuEnv:
         m['ret'] += r; m['len'] += 1; m['helped'] += b.helped_step; m['lag'] += lag
         m['errs'] += torch.where(engaged, ang, torch.zeros_like(ang)); m['errn'] += engaged.float(); m['on'] += (engaged & (ang < 4)).float()
         ro = m['recopen'] >= 0
-        m['recopen'] = torch.where(ro, m['recopen'] + SUB * STEP, m['recopen'])
+        m['recopen'] = torch.where(ro, m['recopen'] + self.SUB * STEP, m['recopen'])
         done_rec = ro & engaged & ((ang < 4) | (m['recopen'] > 1))
         m['recs'] += torch.where(done_rec, m['recopen'].clamp(max=1), torch.zeros_like(ang)); m['recn'] += done_rec.float()
         m['recopen'] = torch.where(done_rec, torch.full_like(ang, -1), m['recopen'])
@@ -744,10 +757,10 @@ class MjGpuEnv:
         # (a new shot closes the last one's)
         tw = m['thropen'] >= 0
         m['thrpk'] = torch.where(tw & engaged, torch.maximum(m['thrpk'], ang - m['thrbase']), m['thrpk'])  # (while still aiming)
-        m['thropen'] = torch.where(tw, m['thropen'] + SUB * STEP, m['thropen'])
+        m['thropen'] = torch.where(tw, m['thropen'] + self.SUB * STEP, m['thropen'])
         shut = tw & ((m['thropen'] >= 0.3) | fired)
         m['thrs'] += torch.where(shut, m['thrpk'], torch.zeros_like(ang)); m['thrn'] += shut.float()
-        m['thropen'] = torch.where(fired, torch.full_like(ang, SUB * STEP), torch.where(shut, torch.full_like(ang, -1), m['thropen']))
+        m['thropen'] = torch.where(fired, torch.full_like(ang, self.SUB * STEP), torch.where(shut, torch.full_like(ang, -1), m['thropen']))
         m['thrbase'] = torch.where(fired, shot_e, m['thrbase'])
         m['thrpk'] = torch.where(fired & engaged, (ang - shot_e).clamp_min(0), torch.where(fired | shut, torch.zeros_like(ang), m['thrpk']))
         trunc = b.t >= b.meta['steps'] - 1
@@ -769,7 +782,7 @@ class MjGpuEnv:
         """Body control, aim aside: falls per minute, unprovoked (nothing hit or shoved them in the last 1.5 s) or after a
         push; surviving hard shoves (PUSH_K and up, for 1.5 s); falls by pose and by the change of pose they came within
         2 s of; and holding still: feet sliding, stray steps, sway."""
-        m, n, dv, dt = b.ms, b.n, self.dev, SUB * STEP
+        m, n, dv, dt = b.ms, b.n, self.dev, self.SUB * STEP
         ar = torch.arange(n, device=dv)
         f = info['f0']; lab = self._label(b, f)
         m['secs'] += dt

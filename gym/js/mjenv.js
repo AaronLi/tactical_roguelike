@@ -22,6 +22,7 @@ class MjEnv {
     const c = this.cfg, R = () => this.r();
     if (this.rig && this.rig.mjSim) M().dispose(this.rig.mjSim);
     M().setOffsets(c.off || (c.legoff ? { thigh: c.legoff, shin: c.legoff } : null)); // (how far the controller may move each joint: bodygym/mjgpu.py cfg off)
+    M().setRate(30, c.filt || 0); // (one decision a step, a frame: this env runs at 30 Hz only)
     // strength by tier (some bleeding across them)
     const tw = c.tiers, tot = tw.reduce((a, b) => a + b, 0);
     let x = R() * tot, tier = 0;
@@ -57,7 +58,7 @@ class MjEnv {
     this.act.fill(0); this.prevA = new Float32Array(this.act.length);
     // settle at the pose (a few frames, the animation running)
     for (let i = 0; i < 30; i++) this.frame(true);
-    rig.mjSim.act = null; rig.mjSim.helped = 0;
+    rig.mjSim.act = null; rig.mjSim.cmd = null; rig.mjSim.helped = 0;
     P().observe(rig, rig.mjSim, this.obs);
     return this.obs;
   }

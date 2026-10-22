@@ -129,10 +129,10 @@
       .catch((e) => console.warn('[mjpolicy] MuJoCo not loaded:', e.message));
   }
   function load(url = 'assets/mjpolicy.json') {
-    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; return true; })
+    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); M().setRate(j.meta && j.meta.rate, j.meta && j.meta.filt); on = true; return true; })
       .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
   }
-  const api = { get HIST() { return HIST; }, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
+  const api = { get HIST() { return HIST; }, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); M().setRate(j.meta && j.meta.rate, j.meta && j.meta.filt); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
   if (root.G) root.G.MjPolicy = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

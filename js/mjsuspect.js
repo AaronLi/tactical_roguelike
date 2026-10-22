@@ -86,6 +86,7 @@
   }
   // put the body where the animation is, still
   function reset(rig, sim) {
+    sim.cmd = null; // (the filter starts again from the next action)
     const { model, data } = sim;
     rig.root.updateMatrixWorld(true);
     targets(rig, sim, null);
@@ -154,7 +155,7 @@
   // stiffen or relax a muscle group's spring, 0.5x to 2x, within the torque it has); the joints' damping (MuJoCo's own, so the
   // integrator takes it implicitly: done by hand, between the light pelvis and the stiff hips, it shakes itself apart)
   function muscles(rig, sim, str) {
-    const L = rig.limbs || {}, act = sim.act, dd = sim.model.dof_damping;
+    const L = rig.limbs || {}, act = sim.cmd, dd = sim.model.dof_damping;
     for (let i = 0; i < JOINTS.length; i++) {
       const j = JOINTS[i], hv = L[LIMB[i]], h = hv == null ? 1 : Math.max(0.02, hv < 0.3 ? hv * 0.5 : hv);
       sim.fmax[i] = j.f * strengthOf(str, GROUP[i]) * h;
@@ -167,7 +168,7 @@
   // has: a weak arm can't hold a heavy gun up. (Damping: the joint's own; see muscles.)
   const _qt = new T.Quaternion(), _qc = new T.Quaternion(), _rv = new T.Vector3(), _qa = new T.Quaternion();
   function motors(sim) {
-    const d = sim.data, qp = d.qpos, qf = d.qfrc_applied, qb = d.qfrc_bias, act = sim.act, t = sim.target;
+    const d = sim.data, qp = d.qpos, qf = d.qfrc_applied, qb = d.qfrc_bias, act = sim.cmd, t = sim.target;
     for (let i = 0; i < JOINTS.length; i++) {
       const j = JOINTS[i], cap = sim.fmax[i], kp = j.kp * sim.stiff[i];
       if (j.type === 'hinge') {
@@ -191,6 +192,18 @@
       if (tl > cap) { tx *= cap / tl; ty *= cap / tl; tz *= cap / tl; }
       qf[j.da] = tx; qf[j.da + 1] = ty; qf[j.da + 2] = tz;
     }
+  }
+  // how often the controller decides (every EVERY steps: 8, 30 Hz; 4, 60 Hz) and how its actions are smoothed into the
+  // muscles' commands (a low-pass filter, time constant FILT s; 0: none), as its weights say (meta.rate, meta.filt: the
+  // GPU gym's --rate and --filt). The controller sees its own last action, sim.act; the muscles get sim.cmd.
+  let EVERY = 8, FILT = 0;
+  function setRate(rate, filt) { EVERY = rate === 60 ? 4 : 8; FILT = filt > 0 ? filt : 0; }
+  function command(sim) {
+    const a = sim.act, cl = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
+    if (!a) { sim.cmd = null; return; }
+    if (!sim.cmd || sim.cmd.length !== a.length) { sim.cmd = Float32Array.from(a, cl); return; } // (from the first action)
+    const al = FILT > 0 ? Math.exp(-EVERY * STEP / FILT) : 0;
+    for (let i = 0; i < a.length; i++) sim.cmd[i] = al * sim.cmd[i] + (1 - al) * cl(a[i]);
   }
   const OFF = 0.35; // how far (rad) the controller can move a joint's target off the animation's
   // (a joint may go further, for a controller trained to step or to reach: its weights say how far for each kind of
@@ -228,8 +241,8 @@
     sim.acc = Math.min(sim.acc + dt, 0.1);
     while (sim.acc >= STEP - 1e-9) {
       sim.acc -= STEP;
-      // the controller: a new action every 8 steps (30 Hz)
-      if (rig.ctl && sim.n % 8 === 0) sim.act = rig.ctl(rig, sim) || sim.act;
+      // the controller: a new action every 8 steps (30 Hz) or 4 (60 Hz), filtered into the muscles' commands
+      if (rig.ctl && sim.n % EVERY === 0) { sim.act = rig.ctl(rig, sim) || sim.act; command(sim); }
       motors(sim);
       helpers(rig, sim, hipsAt, hipsQ, o);
       // shots and hits: impulses for one step
@@ -340,7 +353,7 @@
     mj = await loader();
     return mj;
   }
-  const api = { strengthOf, load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, animated, BONE_OF, JOINTS, GROUP, OFF, setOffsets, offsetsOf, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
+  const api = { strengthOf, load, create, reset, step, recoil, hit, pose, dispose, gunInHand, nearBoxes, animated, BONE_OF, JOINTS, GROUP, OFF, setOffsets, offsetsOf, setRate, STEP, NA, ACT: NA + 4, get mj() { return mj; }, set mj(v) { mj = v; } };
   if (root.G) root.G.MjSuspect = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

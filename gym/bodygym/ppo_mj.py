@@ -22,7 +22,7 @@ import torch
 import torch.nn as nn
 
 from .tfm import TfmActor
-from .mjgpu import MjGpuEnv, TIERS, POSES, NP, RANGES, OFF
+from .mjgpu import STEP, MjGpuEnv, TIERS, POSES, NP, RANGES, OFF
 from .ppo import Agent, export_json
 
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
@@ -182,6 +182,9 @@ def main():
     ap.add_argument('--lr', type=float, default=3e-4)
     ap.add_argument('--epochs', type=int, default=4)
     ap.add_argument('--minibatches', type=int, default=16)
+    ap.add_argument('--rate', type=int, default=30, choices=[30, 60], help='controller decisions a second (60: one every animation half-frame)')
+    ap.add_argument('--filt', type=float, default=0.0, help='the low-pass filter time constant (s), in the gym and the game alike (0: none)')
+    ap.add_argument('--smooth-ramp', type=float, default=0.0, help='minutes over which --filt and the smoothness penalty grow from nothing to full')
     ap.add_argument('--gamma', type=float, default=0.99)
     ap.add_argument('--lam', type=float, default=0.95)
     ap.add_argument('--clip', type=float, default=0.2)
@@ -222,7 +225,7 @@ def main():
     torch.manual_seed(a.seed)
     stage = a.stage if a.stage >= 0 else a.from_stage
     off = dict(RANGES[a.range])
-    env = MjGpuEnv(per_class=a.per, seed=a.seed, classes=tuple(a.classes.split(',')), hist=a.hist, cfg=dict(STAGES[stage]) | {'off': off, 'only_unarmed': a.classes == 'unarmed'})
+    env = MjGpuEnv(per_class=a.per, seed=a.seed, classes=tuple(a.classes.split(',')), hist=a.hist, rate=a.rate, cfg=dict(STAGES[stage]) | {'off': off, 'only_unarmed': a.classes == 'unarmed'})
     dev = env.dev
     arch = dict(zip(('d', 'layers', 'heads', 'ff'), map(int, a.tfm.split(',')))) | {'snap': env.SNAP, 'hist': env.HIST} if a.arch == 'tfm' else None
     mk = lambda ob, ar: TfmActor(ob, env.ACT, **ar) if ar else None
@@ -308,8 +311,13 @@ def main():
         video['at'] = time.time()
         if wait: video['proc'].wait()
     print(f'{N} bodies, batch {N * S:,}, obs {env.OBS}, act {env.ACT}; stage {stage} (assist {env.cfg["assist"]})', flush=True)
+    fm = torch.zeros(N, env.NA, device=dev)
     while True:
         tu = time.time(); jit_sum, jit_n = 0.0, 0
+        # (the filter and the smoothness penalty eased in over --smooth-ramp minutes)
+        ramp_s = min(1.0, (time.time() - t0) / 60 / a.smooth_ramp) if a.smooth_ramp > 0 else 1.0
+        env.cfg['filt'] = a.filt * ramp_s
+        al = float(np.exp(-env.SUB * STEP / env.cfg['filt'])) if env.cfg['filt'] > 0 else 0.0
         frac = 1.0 if not a.minutes else max(0.05, 1 - (time.time() - t0) / (a.minutes * 60))
         # (and eased in over the first 20 policy updates: a fresh optimiser's first steps move every weight by about
         # the whole learning rate, too much for a network that already knows what it's doing)
@@ -319,13 +327,15 @@ def main():
             o = norm(raw); co = cin(o, env.priv)
             with torch.no_grad():
                 d = agent.dist(o); act = d.sample()
-                mrad = d.loc[:, :env.NA].clamp(-1, 1) * env.OFFV  # (what it means to do, in radians of joint target)
+                # (what it means to do, in radians of joint target: through the same filter as the commands)
+                fm = torch.where(fresh[:, None], d.loc[:, :env.NA].clamp(-1, 1), al * fm + (1 - al) * d.loc[:, :env.NA].clamp(-1, 1))
+                mrad = fm * env.OFFV
                 logp_b[t], val_b[t] = d.log_prob(act).sum(-1), agent.value(co)
             obs_b[t], act_b[t], cob_b[t] = o, act, co
             raw, r, done, ep = env.step(act)
             # the smoothness penalty: on the intended command (the mean), so the noise isn't punished for being noise
             dr = (mrad - prev_rad) * (~fresh)[:, None]
-            r = r - a.smooth_l1 * dr.abs().mean(-1) - a.smooth_l2 * (dr ** 2).mean(-1)
+            r = r - ramp_s * (a.smooth_l1 * dr.abs().mean(-1) + a.smooth_l2 * (dr ** 2).mean(-1))
             jit_sum += float(dr.abs().sum()) / env.NA; jit_n += int((~fresh).sum())
             prev_rad = mrad; fresh = done.clone()
             norm.update(raw); pnorm.update(env.priv)
@@ -367,7 +377,7 @@ def main():
             w.writerow([update, total, round(mins, 2), stage, env.cfg['assist'], sps, TIERS[t], m['n']] + [round(m[k], 4) for k in Stats.DERIVED + Stats.KEYS] + [round(std, 4), round(np.mean(vls), 4), round(np.mean(kls), 5)])
         log.flush()
         line = ' | '.join(f"{TIERS[t][:6]} falls/min {m['falls_u']:.2f}+{m['falls_p']:.2f} push {m['push']:.0%} stepped {m['stepped']:.0%} ({m['step_cm']:.0f}cm) slip {m['slip_cm']:3.0f}cm steps {m['steps_min']:4.1f} sway {m['sway_cm']:4.1f} lag {m['lag']:.2f}" for t, m in sm.items())
-        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} jit {np.degrees(jit_sum / max(jit_n, 1)):.1f}deg kl {np.mean(kls):.4f} | {line}', flush=True)
+        print(f'u{update:4d} {total / 1e6:7.1f}M {mins:5.1f}m s{stage} a{env.cfg["assist"]:.2f} f{env.cfg.get("follow", 1):.2f} {sps:7d}/s std {std:.2f} jit {np.degrees(jit_sum / max(jit_n, 1)):.1f}deg ({np.degrees(jit_sum / max(jit_n, 1)) * env.rate:.0f}/s) kl {np.mean(kls):.4f} | {line}', flush=True)
         top = len(STAGES) - 1 if a.last_stage < 0 else min(a.last_stage, len(STAGES) - 1)
         if stage < top and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
             # passed on body control alone (aim and shooting wait until it can stand, change pose and walk): strong, weak
@@ -381,10 +391,10 @@ def main():
         done_now = (a.updates and update >= a.updates) or (not a.updates and a.minutes and mins >= a.minutes)
         if update % a.save == 0 or done_now:
             s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,
-                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off, 'hist': env.HIST, 'arch': arch}
+                 'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off, 'hist': env.HIST, 'arch': arch, 'rate': env.rate, 'filt': a.filt}
             torch.save(s, ck + '.tmp'); os.replace(ck + '.tmp', ck)  # (a crash mid-write leaves the last one whole)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
-            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'off': off, 'hist': env.HIST})
+            export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'off': off, 'hist': env.HIST, 'rate': env.rate, 'filt': env.cfg['filt']})
             stats.write_poses(out)
             if time.time() - video['at'] >= a.videos * 60 or done_now: render(wait=done_now)
         if done_now: break
