@@ -203,6 +203,7 @@ def main():
     ap.add_argument('--smooth-l1', type=float, default=1.0, help='penalty on how far the policy\'s intended joint commands change a step, in radians (its mean, not its noise): |change|')
     ap.add_argument('--smooth-l2', type=float, default=3.0, help='... and change squared (chatter between extremes costs a lot, a deliberate move little)')
     ap.add_argument('--noise-floor', type=float, default=0.0, help='the action noise never below this many times bodygym/mjgpu.py NOISE_FLOOR (radians per kind of joint: the arms 0.25, the legs 0.1); 0: no floor')
+    ap.add_argument('--gate-lag', type=float, default=0.15, help='holding a pose: how far (rad, mean) from the animation it may be to pass a stage (a jittery controller sits near 0.18)')
     ap.add_argument('--gate-falls', type=float, default=0.2, help='a stage passes under this many unprovoked falls per minute')
     ap.add_argument('--gate-push', type=float, default=0.8, help='... and surviving this share of hard shoves (unless the stage sets its own)')
     ap.add_argument('--no-timeout', action='store_true', help='stay on a stage until it passes (by default it moves on after 4x the minimum)')
@@ -371,7 +372,7 @@ def main():
         if stage < top and a.stage < 0 and in_stage >= MIN_UPDATES and sm:
             # passed on body control alone (aim and shooting wait until it can stand, change pose and walk): strong, weak
             # and unarmed bodies rarely fall unprovoked, survive hard shoves, and keep where they're put
-            lag_max = 0.15 if env.cfg.get('clips', 'all') in ('static', 'still') else 0.4
+            lag_max = a.gate_lag if env.cfg.get('clips', 'all') in ('static', 'still') else 0.4
             gate = [t for t in (0, 1, 4) if t in sm]
             ok = bool(gate) and (env.unarmed_only or all(t in sm for t in (0, 1))) and all(sm[t]['falls_u'] < a.gate_falls and not sm[t]['push'] < env.cfg.get('gate_push', a.gate_push) and sm[t]['lag'] < lag_max for t in gate)
             if ok or (in_stage >= 4 * MIN_UPDATES and not a.no_timeout):
