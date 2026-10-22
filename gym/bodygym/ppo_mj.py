@@ -381,7 +381,7 @@ def main():
         if update % a.save == 0 or done_now:
             s = {'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'ret': ret_var.state(), 'pnorm': pnorm.state(), 'update': update, 'total': total, 'stage': stage,
                  'hidden': agent.hidden, 'obs': env.OBS, 'act': env.ACT, 'cobs': env.OBS + env.PRIV, 'off': off, 'hist': env.HIST, 'arch': arch}
-            torch.save(s, ck)
+            torch.save(s, ck + '.tmp'); os.replace(ck + '.tmp', ck)  # (a crash mid-write leaves the last one whole)
             if update % (a.save * 5) == 0: torch.save(s, os.path.join(out, f'u{update}.pt'))
             export_json(agent, SimpleNamespace(mean=norm.mean.cpu().numpy(), std=norm.std, clip=norm.clip), os.path.join(out, 'mjpolicy.json'), {'run': a.name, 'update': update, 'steps': total, 'stage': stage, 'assist': env.cfg['assist'], 'follow': env.cfg.get('follow', 1), 'hidden': agent.hidden, 'body': 'mujoco', 'off': off, 'hist': env.HIST})
             stats.write_poses(out)
