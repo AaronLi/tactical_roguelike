@@ -83,7 +83,28 @@ export const Doctrine = (() => {
     if (D.fac === 'pir' && d.pellets > 1) { D.sk.bound = true; D.close = Math.min(D.close, Math.max(2.5, d.range * 0.4)); } // (a shotgun's no use across a room: any pirate with one goes cover to cover, and right in)
     if (d.eff == null) { const w = WEAPONS[d.wpn]; d.eff = Math.max(4, Math.min(40, (w && w.range ? w.range : d.range) * 0.6)); }
     d.range = Math.min(d.range, Math.max(d.eff * 2.5, 9)); // (and how far it reaches at all: the gun's, not only the type's (an SMG on a rifleman's type)) // (where their gun works: how far, as they'd reckon it)
+    if (D.tier >= 3) kitUp(d, e.wear);
     e.doc = D; e.heat = 0;
+  }
+  // The top tier's own kit, by whose they are (over what the level rolled them: nothing taken away). The look that goes with it is drawn
+  // from their doctrine tier (the kit's last field: js/rig.ts create, o.tier).
+  //   navy (a boarding team): plates, a rifle helmet with a mandible guard, shoulder and groin protection, a light and a green laser
+  //   civil (a liner's response team): plates, a light helmet, a light and a laser
+  //   pirate (action heroes): military plates they've taken, over the jacket; no helmet (the face shows), a red laser
+  const VESTS = ['none', 'soft2', 'soft', 'steel', 'ceramic', 'assault'], HELMS = ['nohelm', 'ach', 'riflehelm'];
+  const atLeast = (list: string[], have: string | undefined, want: string) => (list.indexOf(have || list[0]) >= list.indexOf(want) ? have : want);
+  function kitUp(d: any, wear: string | null | undefined) {
+    if (wear === 'navy') {
+      d.vest = atLeast(VESTS, d.vest, 'ceramic'); d.helmet = atLeast(HELMS, d.helmet, 'riflehelm'); if (!d.face) d.face = 'f.mandible';
+      const SH = ['s.deltoid', 's.axil', 's.plate'], GR = ['g.flap', 'g.pelvis', 'g.plate'], ex: string[] = (d.ex || []).slice();
+      for (const [list, want] of [[SH, 's.deltoid'], [GR, 'g.flap']] as [string[], string][]) { const i = ex.findIndex((x) => list.includes(x)); if (i < 0) ex.push(want); else ex[i] = atLeast(list, ex[i], want)!; } // (theirs, if it's better)
+      d.ex = ex;
+      d.tac = (d.tac || 0) | 1 | 2 | 4;
+    } else if (wear === 'civil') {
+      d.vest = atLeast(VESTS, d.vest, 'ceramic'); d.helmet = atLeast(HELMS, d.helmet, 'ach'); d.tac = (d.tac || 0) | 1 | 2;
+    } else if (wear === 'pirate') {
+      d.vest = atLeast(VESTS, d.vest, 'ceramic'); d.helmet = 'nohelm'; d.face = 0; d.tac = (d.tac || 0) | 2;
+    }
   }
   return { of, apply, facOf, tierOf, SEC, PIR, ALL };
 })();

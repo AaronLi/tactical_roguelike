@@ -196,8 +196,8 @@ export const Views = {
         if (this.slowFill && performance.now() - fillT > 4) continue;
         // the type, with this suspect's kit (weapon | vest | helmet | face | tac | what's mounted) laid over it
         const def = Object.create((ENEMIES as Record<string, any>)[type]);
-        if (kit) { const [wpn, vest, helmet, face, tac, ex, , shield, wear, ally] = kit.split('|'); def.wpn = wpn; if (wear) def.wear = wear; if (ally) def.ally = true; /* (on the squad's side: a held liner's security) */ /* (their own side's clothes: a pirate boarding a liner isn't in her security's) */ def.vest = vest; def.helmet = helmet; def.face = face || 0; def.tac = +tac || 0; def.ex = ex ? ex.split(',') : []; def.shield = shield || null; }
-        const rig = G_Rig.create(Object.assign({ style: def.style, scale: def.scale, boss: !!def.boss, leader: !!def.leader, seed: id * 7919 + 13, dressed: true }, def.wear ? { wear: def.wear } : null));
+        if (kit) { const [wpn, vest, helmet, face, tac, ex, , shield, wear, ally, tier] = kit.split('|'); def.wpn = wpn; if (wear) def.wear = wear; if (tier) def.tier = +tier; /* (their doctrine's tier: the top's own look, js/rig.ts) */ if (ally) def.ally = true; /* (on the squad's side: a held liner's security) */ /* (their own side's clothes: a pirate boarding a liner isn't in her security's) */ def.vest = vest; def.helmet = helmet; def.face = face || 0; def.tac = +tac || 0; def.ex = ex ? ex.split(',') : []; def.shield = shield || null; }
+        const rig = G_Rig.create(Object.assign({ style: def.style, scale: def.scale, boss: !!def.boss, leader: !!def.leader, seed: id * 7919 + 13, dressed: true }, def.wear ? { wear: def.wear, tier: def.tier } : null));
         rig.powered = true; // a physically simulated body, held up by its muscles (js/rig.ts powerStep)
         if (!def.civ) rig.setKit(G_Rig.armourKit(def.vest, def.helmet, def.style === 'armored', def.face, def.ex)); // their armour, as an officer's would look
         if (def.wpn && armed) { rig.setGun(def.wpn); rig.holster(armed === 1); this.tacOnGun(rig, def.tac); }

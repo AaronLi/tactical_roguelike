@@ -211,6 +211,18 @@ With `reach`:
 - **Security move up:** tacticals and operators in cover, with the enemy past 1.5× their distance and things quiet (heat under 0.5), bound to cover nearer him.
 - **No wasted rounds:** past 2.2× their distance they hold fire, unless they're on covering fire.
 
+### The top tier's kit and look
+
+At tier 3 each faction has its own kit (`kitUp` in `js/doctrine.ts`), laid over what the level rolled them: nothing they rolled better is taken away. The tier goes to the client as the kit's last field (only at 3, so nothing else's snapshot changes), and `js/rig.ts` dresses them for it:
+
+| Faction | Kit | Look |
+|---|---|---|
+| navy (a boarding team) | ceramic plates, a rifle helmet, a mandible guard, shoulder and groin protection, a light and a green laser | slate-blue combat dress, shooting glasses, tactical gloves, a headset |
+| civil (a liner's response team) | ceramic plates, a light helmet, a light and a laser | black combat dress, shooting glasses, tactical gloves, a headset |
+| pirate (action heroes) | ceramic plates they've taken; no helmet; a red laser | the crew's colours: a black jacket over red, a red bandana and sash, goggles, fingerless gloves |
+
+The armour counts against you: your rounds go through the ballistics, armour and all. **It doesn't count in the lab's NPC-against-NPC fights.** A hit there is settled as a flat share of health (`fire`'s NPC branch, then `applyHit` with `f`), whatever either man wears. That's true of all armour, not only this.
+
 ### Faction weapons
 
 Each faction draws its guns from its own pools (`ENEMY_GEAR.factions` in `js/data.ts`), by type and gear tier, over the type's:

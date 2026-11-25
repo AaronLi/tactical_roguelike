@@ -619,6 +619,15 @@ export const Rig = (() => {
         ex.bandana = rnd() < 0.5 ? pick([0x8a1f1a, 0x1c1c1e, 0x2f5a5a]) : null; ex.sash = rnd() < 0.6 || officer ? pick([0x8a1f1a, 0x8a6a22]) : null;
       } else if (wear === 'civil' && style !== 'civ') { look = { top: 'longsleeve', topC: 0x8fa3b8, pants: 'jeans', pantsC: 0x23272e, eyes: 'none', gloves: 'none' }; ex.cap = 0x23272e; ex.belt = 0x1c1c1e; }
       else look = casual();
+      // the top tier of a faction (o.tier 3, js/doctrine.ts kitUp): their own look, the same across the team
+      //   navy     a boarding team: slate-blue combat dress, shooting glasses, gloves, a headset under the helmet
+      //   civil    a liner's response team: black combat dress, shooting glasses, gloves, a headset
+      //   pirate   the crew's colours: a black jacket open over red, a red bandana and sash, goggles, fingerless gloves
+      if (o.tier >= 3 && style !== 'civ') {
+        if (wear === 'navy') { look = { top: 'combat', topC: 0x2c3a52, pants: 'combat', pantsC: 0x222b3b, eyes: 'shooting', gloves: 'tactical' }; ex.cap = null; ex.belt = null; o.headset = true; }
+        else if (wear === 'civil') { look = { top: 'combat', topC: 0x1e2023, pants: 'combat', pantsC: 0x1a1b1e, eyes: 'shooting', gloves: 'tactical' }; ex.cap = null; ex.belt = null; o.headset = true; }
+        else if (wear === 'pirate') { look = { top: 'jacket', topC: 0x1a1a1c, frontC: 0x8a1f1a, pants: 'cargo', pantsC: 0x2a2622, eyes: 'goggles', gloves: 'fingerless' }; ex.bandana = 0x8a1f1a; ex.sash = 0x8a1f1a; }
+      }
     } else if (style === 'civ' && !o.look) { // (everyday clothes anywhere: sometimes a jacket open over a shirt, sometimes shorts)
       if (rnd() < 0.2) { look.top = 'jacket'; look.frontC = pick(PAL.shirt); look.topC = pick(PAL.hoodie); }
       if (rnd() < 0.15) look.pants = 'shorts';
@@ -715,17 +724,19 @@ export const Rig = (() => {
 
     // a leader's radio kit (o.leader): a headset over the head (a band, an ear cup on the left with a boom mic curving to the mouth, a foam cup
     // on the right), and a radio set on the chest harness with its antenna up by the shoulder, a push-to-talk lead to the headset
-    if (o.leader) {
+    if (o.leader || o.headset) { // (o.headset: a top-tier team's, without the set on the chest)
       const hs = L(0x1c1d1f), cup = L(0x2c2f33), led = new T.MeshBasicMaterial({ color: 0x57e06b });
       const band = M_(new T.TorusGeometry(0.108, 0.006, 5, 24, Math.PI), hs, 0, 0.14, 0.005, hat); band.scale.set(1, 1.02, 1.0); // (over the top of the head, ear to ear)
       for (const x of [-1, 1]) M_(cyl(0.032, 0.032, 0.026, 12), x < 0 ? cup : hs, x * 0.106, 0.12, 0.005, hat).rotation.z = Math.PI / 2;
       const boom = M_(new T.TorusGeometry(0.06, 0.0035, 4, 10, Math.PI * 0.6), hs, -0.09, 0.085, -0.055, hat); boom.rotation.set(0, 0.6, -Math.PI / 2 - 0.5);
       M_(new T.SphereGeometry(0.011, 6, 5), cup, -0.045, 0.062, -0.1, hat);
+      if (o.leader) {
       M_(new T.BoxGeometry(0.075, 0.125, 0.04), cup, -0.15, 0.1, -0.175, chest); // the set
       M_(new T.BoxGeometry(0.05, 0.03, 0.006), L(0x4a5a46), -0.15, 0.13, -0.197, chest); // its little screen
       M_(new T.BoxGeometry(0.008, 0.008, 0.005), led, -0.128, 0.083, -0.197, chest); // a pilot light
       M_(cyl(0.005, 0.006, 0.2, 5), hs, -0.17, 0.27, -0.165, chest); // the antenna, up past the collar
       const lead = M_(cyl(0.0035, 0.0035, 0.2, 4), hs, -0.17, 0.2, -0.13, chest); lead.rotation.z = 0.18;
+      }
     }
 
     // what goes with a ship's clothes (ex): a cap, a bandana tied at the back, a belt or a sash, an officer's boards
