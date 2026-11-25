@@ -32,7 +32,7 @@ export interface Pose {
   burst?: number;           // a stop: the burst when it opens
   vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
 }
-export interface VoiceOpts { sr?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
+export interface VoiceOpts { sr?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
   const LIP0 = 40; // the lips: the last 4 segments
@@ -83,7 +83,37 @@ export const Voice = (() => {
     l: { c: ['alveolar', 0.55], ti: 18, td: 1.3, voice: 1, dur: 0.07, kind: 'approx' },
     r: { ti: 25, td: 0.9, lip: 0.8, c: ['postalveolar', 0.6], voice: 1, dur: 0.08, kind: 'approx' },
   };
+  // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
+  PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
+
+  // ---- accents: what an accent does to the phonemes and the tune.
+  //   rw      a vowel said as a glide through others: [phoneme, share of its time, the tongue and lips changed?]. Only where it's
+  //           stressed, unless it's in always
+  //   len     a stressed vowel's length (the drawl's long); an unstressed one is 0.8
+  //   rate    the accent's pace
+  //   twang   the velum left a little open on vowels: a nasal edge
+  //   pa      the pitch accent on a stressed vowel: a rise and fall this big (a share of the pitch)
+  // A stressed vowel is marked ' ("k 'O n t ae k t"); with no marks anywhere, every full vowel (not @) counts as stressed.
+  // Southern (US): the drawl (stressed vowels long and broken into glides: "tact" as ta-yuhct, "bed" as beh-yuhd), the
+  // Southern vowel shift (the front vowels gliding; i and e starting lower; u, U and o said further forward), "eye" as a long
+  // "ah" (no glide), "aw" with an upglide (dawg as dah-oog), a nasal twang, and the pitch swinging wider and falling through
+  // each long vowel.
+  type Rw = [string, number, Partial<Pose>?][];
+  interface Accent { len: number; rate: number; twang: number; pa: number; fall: number; rw: Record<string, Rw>; always: string[] }
+  const UF: Partial<Pose> = { ti: 28.5, td: 1, lip: 0.55 }, UUF: Partial<Pose> = { ti: 25, td: 1.1, lip: 0.7 }; // (u and U fronted: F2 about 1450 and 1390, fitted)
+  const ACCENTS: Record<string, Accent> = {
+    general: { len: 1.15, rate: 1, twang: 0, pa: 0.06, fall: 0, always: ['aI', 'aU', 'OI'], rw: { aI: [['a', 0.55], ['I', 0.45]], aU: [['a', 0.55], ['U', 0.45]], OI: [['O', 0.5], ['I', 0.5]] } },
+    southern: {
+      len: 1.45, rate: 0.92, twang: 0.12, pa: 0.11, fall: 0.07, always: ['o', 'u', 'U', 'aI', 'aU', 'OI'],
+      rw: {
+        ae: [['ae', 0.45], ['I', 0.2], ['@', 0.35]], E: [['E', 0.5], ['I', 0.2], ['@', 0.3]], I: [['I', 0.55], ['i', 0.15], ['@', 0.3]],
+        i: [['I', 0.35], ['i', 0.65]], e: [['E', 0.4], ['i', 0.6]], O: [['a', 0.5], ['o', 0.5, UUF]],
+        o: [['@', 0.45], ['U', 0.55, UUF]], u: [['U', 0.3, UUF], ['u', 0.7, UF]], U: [['U', 1, UUF]],
+        aI: [['a', 0.8], ['ae', 0.2]], aU: [['ae', 0.5], ['U', 0.5, UUF]], OI: [['o', 0.5], ['I', 0.25], ['@', 0.25]],
+      },
+    },
+  };
 
   // ---- the tract's shape: the rest (the glottis narrow, the pharynx, the mouth), the tongue's body on it, the lips, a constriction
   const REST = new Float64Array(N);
@@ -174,21 +204,34 @@ export const Voice = (() => {
 
   // ---- what's to be said, as a timeline of targets: a list of phonemes (with their durations) becomes the pose to
   // head for at each moment; the consonants filled in from the vowels next to them
-  interface Seg { ph: string; t0: number; t1: number; pose: Required<Omit<Pose, 'burst' | 'vot' | 'c'>> & { c: [Place, number] | null; burst: number; vot: number }; kind: string; }
-  function plan(seq: (string | [string, number])[], rate = 1, lead = 0.06, tail = 0.12) {
-    const items = seq.map((s) => (Array.isArray(s) ? { ph: s[0], dur: s[1] / rate } : { ph: s, dur: (PH[s] ? PH[s].dur : 0.1) / rate }));
-    for (const it of items) if (!PH[it.ph] && it.ph !== '_') throw new Error('voice: no phoneme ' + it.ph);
+  interface Seg { ph: string; t0: number; t1: number; st: boolean; g: number; g0: number; g1: number; pose: Required<Omit<Pose, 'burst' | 'vot' | 'c'>> & { c: [Place, number] | null; burst: number; vot: number }; kind: string; }
+  function plan(seq: (string | [string, number])[], rate = 1, acc: Accent = ACCENTS.general, lead = 0.06, tail = 0.12) {
+    // the stresses, the accent's lengths, its glides
+    const marked = seq.some((s) => (Array.isArray(s) ? s[0] : s).startsWith("'"));
+    type It = { ph: string; dur: number; over?: Partial<Pose>; st?: boolean; g?: number };
+    const items: It[] = []; let g = 0;
+    for (const s of seq) {
+      let ph = Array.isArray(s) ? s[0] : s; const given = Array.isArray(s) ? s[1] : null, st = ph.startsWith("'"); if (st) ph = ph.slice(1);
+      if (!PH[ph] && ph !== '_') throw new Error('voice: no phoneme ' + ph);
+      const vowel = PH[ph] && PH[ph].kind === 'vowel', stressed = vowel && (marked ? st : ph !== '@');
+      const dur = (given ?? (PH[ph] ? PH[ph].dur * (vowel ? (stressed ? acc.len : marked ? 0.8 : 1) : 1) : 0.1)) / (rate * acc.rate);
+      const rw = vowel && acc.rw[ph] && (stressed || acc.always.includes(ph)) ? acc.rw[ph] : null;
+      g++;
+      if (rw) for (const [p, k, over] of rw) items.push({ ph: p, dur: dur * k, over, st: stressed, g });
+      else items.push({ ph, dur, st: stressed, g });
+    }
     const vow = (k: number, dir: number) => { for (let j = k; j >= 0 && j < items.length; j += dir) if (PH[items[j].ph] && PH[items[j].ph].kind === 'vowel') return PH[items[j].ph]; return null; };
     const segs: Seg[] = []; let t = lead;
     items.forEach((it, k) => {
       if (it.ph === '_') { t += it.dur; return; } // a pause
-      const P = PH[it.ph], nb = vow(k + 1, 1) || vow(k - 1, -1) || PH['@'];
+      const P = it.over ? { ...PH[it.ph], ...it.over } : PH[it.ph], nb = vow(k + 1, 1) || vow(k - 1, -1) || PH['@'];
       const pose = {
-        ti: P.ti ?? nb.ti!, td: P.td ?? nb.td!, lip: P.lip ?? (P.kind === 'vowel' ? P.lip! : nb.lip!), vel: P.vel ?? 0, c: P.c ?? null,
+        ti: P.ti ?? nb.ti!, td: P.td ?? nb.td!, lip: P.lip ?? (P.kind === 'vowel' ? P.lip! : nb.lip!), vel: P.vel ?? (P.kind === 'vowel' ? acc.twang : 0), c: P.c ?? null,
         voice: P.voice ?? 1, asp: P.asp ?? 0, fric: P.fric ?? 0, burst: P.burst ?? 0, vot: P.vot ?? 0,
       };
-      segs.push({ ph: it.ph, t0: t, t1: t + it.dur, pose, kind: P.kind }); t += it.dur;
+      segs.push({ ph: it.ph, t0: t, t1: t + it.dur, pose, kind: P.kind, st: !!it.st, g: it.g || 0, g0: 0, g1: 0 }); t += it.dur;
     });
+    for (const sg of segs) { const same = segs.filter((x) => x.g === sg.g); sg.g0 = same[0].t0; sg.g1 = same[same.length - 1].t1; } // (a glide's pieces: the vowel's whole time, for its pitch)
     return { segs, T: t + tail };
   }
 
@@ -196,7 +239,7 @@ export const Voice = (() => {
   function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
     const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.6, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/) : seq;
-    const { segs, T } = plan(list, o.rate ?? 1.3);
+    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), lf = lfShape(tense), target = new Float64Array(N);
     const aspF = bandpass(sr * 2, 1800, 0.6), fricF = bandpass(sr * 2, 2500, 0.5), fricF2 = bandpass(sr * 2, 6000, 0.7), burstF = bandpass(sr * 2, 3500, 0.6);
@@ -214,7 +257,7 @@ export const Voice = (() => {
     // then eased a little more (a few ms: the corners rounded off, a closure pressed past touching so it shuts cleanly)
     const cur = { voice: 0, asp: 0, fric: 0, vel: 0 }; const dd = new Float64Array(N); shape(dd, 20, 1.5, 1.2, null);
     let phase = 0, burstAmp = 0, burstAt = -1, vib = 0, prevC: [Place, number] | null = null, prevLip = 1;
-    let si = 0, ki = 0, hp = 0, hpx = 0, wall = 0;
+    let si = 0, ki = 0, hp = 0, hpx = 0, wall = 0, paS = 0;
     const kT = 1 - Math.exp(-1 / (0.008 * sr)), kFast = 1 - Math.exp(-1 / (0.005 * sr)), kSrc = 1 - Math.exp(-1 / (0.006 * sr));
     for (let s = 0; s < n; s++) {
       const t = s / sr;
@@ -245,7 +288,10 @@ export const Voice = (() => {
       tr.areas();
       // the glottis: the pitch (a falling line over the utterance, a slow wobble, a little jitter)
       vib += (rnd() - 0.5) * 0.002; vib *= 0.999;
-      const f = f0 * (1 + 0.12 * (1 - t / T) - 0.06 + 0.006 * Math.sin(2 * Math.PI * 5.2 * t) + vib);
+      // (and on a stressed vowel the pitch accent: up and down again, the accent's size; a Southern one falling on through the vowel)
+      let pa = 0; if (sg && inside && sg.st && sg.kind === 'vowel') { const u = (t - sg.g0) / Math.max(1e-3, sg.g1 - sg.g0); pa = acc.pa * Math.sin(Math.PI * Math.min(1, u * 1.4)) + acc.fall * (0.5 - u); }
+      paS += (pa - paS) * kSrc;
+      const f = f0 * (1 + 0.12 * (1 - t / T) - 0.06 + paS + 0.006 * Math.sin(2 * Math.PI * 5.2 * t) + vib);
       // the voice's onset and the utterance's envelope
       const env = Math.min(1, t / 0.03, (T - t) / 0.05);
       // turbulence: at the narrowest gap ahead of the glottis (wider than shut, narrower than ~0.5 cm)
@@ -294,5 +340,5 @@ export const Voice = (() => {
     }
     return pk;
   }
-  return { render, formants, shape, PH, VOWELS, PLACE, N, lfShape };
+  return { render, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
 })();

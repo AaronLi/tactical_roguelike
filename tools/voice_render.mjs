@@ -2,14 +2,15 @@
 //   node tools/voice_render.mjs [--out dir] [--pitch 105] [--tense 0.6]    every vowel held, every consonant between two a's (a p a,
 //                                                                          a s a, ...): <out>/<name>.wav, all of them one after another in
 //                                                                          <out>/all.wav, and a spectrogram of each (<name>.png, by ffmpeg)
-//   node tools/voice_render.mjs --say "h E l o"                            one utterance (space-separated phonemes): <out>/say.wav
+//   node tools/voice_render.mjs --say "h E l o"                            one utterance (space-separated phonemes, ' before a stressed vowel): <out>/say.wav
+//   --accent southern                                                      in an accent (js/voice.ts ACCENTS: general, southern)
 //   node tools/voice_render.mjs --formants                                 each vowel's resonances against the men's measured means
 //   node tools/voice_render.mjs --fit                                      search the tongue and lips for each vowel's formants (paste into js/voice.ts PH)
 // Run tsc first (it reads dist/js/voice.js).
 import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
 import { Voice } from '../dist/js/voice.js';
 const argv = process.argv.slice(2), arg = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
-const out = arg('--out', 'scratch/voice'), opts = { pitch: +arg('--pitch', 105), tense: +arg('--tense', 0.6), rate: +arg('--rate', 1.3) };
+const out = arg('--out', 'scratch/voice'), opts = { pitch: +arg('--pitch', 105), tense: +arg('--tense', 0.6), rate: +arg('--rate', 1.3), accent: arg('--accent', 'general') };
 // Hillenbrand, Getty, Clark & Wheeler (1995), the men's means: F1, F2, F3 (Hz); the schwa a usual middle
 const HILL = { i: [342, 2322, 3000], I: [427, 2034, 2684], e: [476, 2089, 2691], E: [580, 1799, 2605], ae: [588, 1952, 2601], a: [768, 1333, 2522], O: [652, 997, 2538], o: [497, 910, 2459], U: [469, 1122, 2434], u: [378, 997, 2343], V: [623, 1200, 2550], 3: [474, 1379, 1710], '@': [500, 1500, 2500] };
 const LIPS = { u: [0.3, 0.7], U: [0.5, 0.9], o: [0.4, 0.8], O: [0.6, 1.0], 3: [0.6, 1.0] };
@@ -30,7 +31,7 @@ if (argv.includes('--formants') || argv.includes('--fit')) {
   const fit = argv.includes('--fit');
   console.log('vowel  ti    td    lip    F1    F2    F3      want F1   F2   F3    err');
   for (const v of Voice.VOWELS) {
-    const P = Voice.PH[v], want = HILL[v];
+    const P = Voice.PH[v], want = HILL[v]; if (!want) continue; // (the diphthongs: glides, no one target)
     let best = { ti: P.ti, td: P.td, lip: P.lip, e: 1e9, f: [] };
     // (held to shapes a mouth makes: the tongue's hump at ti, a gap no wider than the tract (td <= 1.5, or the hump is a hollow and
     // the search finds the same sound with the tongue somewhere else); the rounded vowels' lips rounded, the rest spread; the r-coloured

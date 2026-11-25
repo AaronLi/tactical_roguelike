@@ -32,6 +32,21 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `Voice.render(seq, { pitch, tense })` returns samples. It's plain arithmetic with no Web Audio, so the same code runs in the page and in node. A one-second utterance takes about 100 ms to render.
 
+## Accents
+
+`accent` (`js/voice.ts` ACCENTS) is what an accent does to the phonemes and the tune. Mark a stressed vowel with `'` (`k 'O n t 'ae k t`); with no marks, every full vowel counts as stressed.
+
+- **general:** stressed vowels a little long (×1.15), unstressed ×0.8, a pitch accent on each stressed vowel (a 6% rise and fall). The diphthongs glide: aI as a to I, aU as a to U, OI as O to I.
+- **southern** (US):
+  - the drawl: stressed vowels ×1.45, and the front ones broken into glides ("tact" as ta-yuhct, "bed" as beh-yuhd, "hid" as hi-yuhd);
+  - i and e start lower (I-i, E-i);
+  - u, U and o said further forward ("oo" with the tongue forward, fitted to F2 about 1450; o as uh-oo);
+  - aw with an upglide ("dawg" as dah-oog);
+  - "eye" as a long "ah", with no glide;
+  - a nasal twang (the velum a little open on vowels);
+  - a wider pitch accent (11%) falling on through each long vowel;
+  - a slower pace (×0.92).
+
 ## Phonemes
 
 | Kind | Symbols |
@@ -41,6 +56,7 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 | Nasals | m n N (sing) |
 | Fricatives | f v T (thin) D (this) s z S (shoe) Z (measure) h |
 | Approximants | w j (yes) l r |
+| Diphthongs | aI (eye) aU (cow) OI (boy) |
 
 ## The vowels: fitted to measured formants
 
