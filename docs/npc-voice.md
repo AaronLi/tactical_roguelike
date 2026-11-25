@@ -9,6 +9,11 @@ A synthesized voice for the NPCs' barks (docs/npc-audio-cues.md). It comes from 
 ## The model (`js/voice.ts`)
 
 - **The glottis.** Glottal pulses (the Liljencrants-Fant pulse shape) at the voice's pitch, with a slow wobble and a little jitter, and the pitch falling over the utterance. Tenseness sets the pulse's shape: lax is breathy, tense is pressed. Breath noise is added for an h, and for the breath after a p, t or k.
+- **What keeps it from sounding like a Speak & Spell:**
+  - *Tenseness at 0.8 by default.* At 0.6 the pulse's harmonics fell away so fast (−39 dB at 1.7 kHz, −51 at 3.4 kHz) that the upper resonances hardly sounded: a dark, muffled buzz. At 0.8 they're about where a speaking voice's are, and so is a vowel's spectrum (for a: 1–2 kHz −10 dB and 2–4 kHz −29, against −21 and −40 before). The pulse is a little tenser on a stressed vowel and laxer as the phrase dies away.
+  - *Jitter and shimmer.* Each cycle's length varies about 0.7% and its strength about 5%, as real vocal folds do. A perfectly regular pulse is what sounds like a machine.
+  - *Air in the voice:* breath noise through each pulse while the folds are open.
+  - *A half-band filter.* The tract runs at twice the output's rate, and what's above the output's Nyquist frequency is filtered off before every other step is kept. Kept raw, it folded back down as grit.
 - **The tract.** A tube of 44 segments from the glottis to the lips, about 16 cm long (a man's). Waves run both ways and scatter where the diameter changes (Kelly-Lochbaum). It runs at two steps per sample of a 48 kHz output.
 - **The shape.** It's set by:
   - the tongue's body: where it's highest (`ti`, segment 11 at the back to 31 at the front), and the gap to the roof of the mouth there (`td`). The tract widens by as much a span either side;
@@ -36,16 +41,16 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `accent` (`js/voice.ts` ACCENTS) is what an accent does to the phonemes and the tune. Mark a stressed vowel with `'` (`k 'O n t 'ae k t`); with no marks, every full vowel counts as stressed.
 
-- **general:** stressed vowels a little long (�1.15), unstressed �0.8, a pitch accent on each stressed vowel (a 6% rise and fall). The diphthongs glide: aI as a to I, aU as a to U, OI as O to I.
+- **general:** stressed vowels a little long (×1.15), unstressed ×0.8, a pitch accent on each stressed vowel (a 6% rise and fall). The diphthongs glide: aI as a to I, aU as a to U, OI as O to I.
 - **southern** (US):
-  - the drawl: stressed vowels �1.45, and the front ones broken into glides ("tact" as ta-yuhct, "bed" as beh-yuhd, "hid" as hi-yuhd);
+  - the drawl: stressed vowels ×1.45, and the front ones broken into glides ("tact" as ta-yuhct, "bed" as beh-yuhd, "hid" as hi-yuhd);
   - i and e start lower (I-i, E-i);
   - u, U and o said further forward ("oo" with the tongue forward, fitted to F2 about 1450; o as uh-oo);
   - aw with an upglide ("dawg" as dah-oog);
   - "eye" as a long "ah", with no glide;
   - a nasal twang (the velum a little open on vowels);
   - a wider pitch accent (11%) falling on through each long vowel;
-  - a slower pace (�0.92).
+  - a slower pace (×0.92).
 
 ## Phonemes
 
