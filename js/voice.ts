@@ -47,19 +47,19 @@ export const Voice = (() => {
   // al. 1995, the men's means), so they sound like the vowels they're named for.
   const V = (ti: number, td: number, lip: number): Pose => ({ ti, td, lip, vel: 0, c: null, voice: 1, asp: 0, fric: 0 });
   const PH: Record<string, Pose & { dur: number; kind: 'vowel' | 'stop' | 'nasal' | 'fric' | 'approx' }> = {
-    i: { ...V(29.5, 0.575, 1.25), dur: 0.16, kind: 'vowel' },
-    I: { ...V(30, 0.9, 1), dur: 0.12, kind: 'vowel' },
-    e: { ...V(29.75, 1, 1.15), dur: 0.15, kind: 'vowel' },
-    E: { ...V(27.5, 1.375, 1.15), dur: 0.13, kind: 'vowel' },
-    ae: { ...V(27.5, 1.25, 1.4), dur: 0.17, kind: 'vowel' },
-    a: { ...V(12.25, 0.7, 1.6), dur: 0.17, kind: 'vowel' },
-    O: { ...V(14, 0.55, 1), dur: 0.17, kind: 'vowel' },
-    o: { ...V(15.75, 0.55, 0.8), dur: 0.15, kind: 'vowel' },
-    U: { ...V(11, 0.35, 0.9), dur: 0.12, kind: 'vowel' },
-    u: { ...V(15.75, 0.65, 0.6), dur: 0.15, kind: 'vowel' },
-    V: { ...V(11, 0.375, 1.35), dur: 0.12, kind: 'vowel' },
-    '@': { ...V(11, 0.8, 1), dur: 0.08, kind: 'vowel' },
-    '3': { ...V(11, 0.425, 0.95), c: ['postalveolar', 0.45], dur: 0.15, kind: 'vowel' },
+    i: { ...V(30.25, 0.7, 1.2), dur: 0.16, kind: 'vowel' },
+    I: { ...V(30.25, 0.925, 1.05), dur: 0.12, kind: 'vowel' },
+    e: { ...V(29.75, 1, 1.25), dur: 0.15, kind: 'vowel' },
+    E: { ...V(27.25, 1.375, 1.25), dur: 0.13, kind: 'vowel' },
+    ae: { ...V(28, 1.275, 1.5), dur: 0.17, kind: 'vowel' },
+    a: { ...V(13, 0.775, 1.6), dur: 0.17, kind: 'vowel' },
+    O: { ...V(14.75, 0.6, 1), dur: 0.17, kind: 'vowel' },
+    o: { ...V(16.75, 0.575, 0.8), dur: 0.15, kind: 'vowel' },
+    U: { ...V(11.5, 0.425, 0.9), dur: 0.12, kind: 'vowel' },
+    u: { ...V(16.75, 0.675, 0.6), dur: 0.15, kind: 'vowel' },
+    V: { ...V(11, 0.375, 1.5), dur: 0.12, kind: 'vowel' },
+    '@': { ...V(11, 0.85, 1), dur: 0.08, kind: 'vowel' },
+    '3': { ...V(11.75, 0.525, 1), c: ['postalveolar', 0.45], dur: 0.15, kind: 'vowel' },
     p: { lip: 0, voice: 0, asp: 0, fric: 0.4, burst: 0.9, vot: 0.05, dur: 0.08, kind: 'stop' },
     b: { lip: 0, voice: 0.6, asp: 0, fric: 0.3, burst: 0.5, dur: 0.07, kind: 'stop' },
     t: { c: ['alveolar', 0], voice: 0, fric: 0.6, burst: 1, vot: 0.06, dur: 0.07, kind: 'stop' },
@@ -102,7 +102,7 @@ export const Voice = (() => {
   // each long vowel.
   type Rw = [string, number, Partial<Pose>?][];
   interface Accent { len: number; rate: number; twang: number; pa: number; fall: number; rw: Record<string, Rw>; always: string[] }
-  const UF: Partial<Pose> = { ti: 28.5, td: 1, lip: 0.55 }, UUF: Partial<Pose> = { ti: 25, td: 1.1, lip: 0.7 }; // (u and U fronted: F2 about 1450 and 1390, fitted)
+  const UF: Partial<Pose> = { ti: 29, td: 0.75, lip: 0.65 }, UUF: Partial<Pose> = { ti: 25.5, td: 0.85, lip: 0.9 }; // (u and U fronted: F2 about 1450 and 1390, fitted)
   const ACCENTS: Record<string, Accent> = {
     general: { len: 1.15, rate: 1, twang: 0, pa: 0.06, fall: 0, always: ['aI', 'aU', 'OI'], rw: { aI: [['a', 0.55], ['I', 0.45]], aU: [['a', 0.55], ['U', 0.45]], OI: [['O', 0.5], ['I', 0.5]] } },
     southern: {
@@ -174,8 +174,13 @@ export const Voice = (() => {
     const nA = new Float64Array(NOSE), nK = new Float64Array(NOSE + 1), nd = new Float64Array(NOSE);
     for (let i = 0; i < NOSE; i++) { const x = (2 * i) / NOSE, v = x < 1 ? 0.4 + 1.6 * x : 0.5 + 1.5 * (2 - x); nd[i] = Math.min(1.9, v); nA[i] = nd[i] ** 2; }
     for (let i = 1; i < NOSE; i++) nK[i] = (nA[i - 1] - nA[i]) / (nA[i - 1] + nA[i]);
-    const GLOT = 0.75, LIP = -0.85, NOSE_OUT = -0.85, FADE = 0.999, NFADE = 0.985; // (the nose: damped, its walls soft and its passages narrow and long)
-    let kl = 0, kr = 0, kn = 0, lipOut = 0, noseOut = 0;
+    const GLOT = 0.75, NOSE_OUT = -0.85, FADE = 0.999, NFADE = 0.985; // (the nose: damped, its walls soft and its passages narrow and long)
+    // The lips: an open end that sends the lows back into the mouth almost whole and lets the highs out (the radiation load:
+    // small against the wavelength, the mouth reflects; large, it radiates). A flat reflection (it was 0.85 at every frequency)
+    // lost a quarter of the energy at each bounce down low too, so the first resonance came out 160-180 Hz wide, twice a
+    // voice's: a broad, weak F1, which is what a nasal vowel sounds like. Split at about 2.5 kHz: 0.96 below, 0.7 above.
+    const LIP_LO = -0.96, LIP_HI = -0.7, kLip = 1 - Math.exp((-2 * Math.PI * 2500) / 96000);
+    let kl = 0, kr = 0, kn = 0, lipOut = 0, noseOut = 0, lipLo = 0;
     const st = {
       d, nd, get lip() { return lipOut; }, get nose() { return noseOut; }, R, L,
       // after the diameters (d, and the velum's nd[0]) change: the junctions' coefficients
@@ -189,7 +194,8 @@ export const Voice = (() => {
       },
       // one step: the glottis's flow in, noise put in at a segment (turbulence: half each way), the lips' and nose's out
       step(glot: number, at: number, noise: number, fwd = 0, fwdAt = -1) {
-        jR[0] = L[0] * GLOT + glot; jL[N] = R[N - 1] * LIP;
+        lipLo += (R[N - 1] - lipLo) * kLip;
+        jR[0] = L[0] * GLOT + glot; jL[N] = LIP_LO * lipLo + LIP_HI * (R[N - 1] - lipLo);
         for (let i = 1; i < N; i++) {
           if (i === NOSE_AT) {
             const r0 = R[i - 1], l0 = L[i], n0 = nL[0];
@@ -209,7 +215,7 @@ export const Voice = (() => {
         noseOut = nR[NOSE - 1];
         // (the tract's side of the velum gets what came back from the nose next step: jL/jR above)
       },
-      reset() { R.fill(0); L.fill(0); nR.fill(0); nL.fill(0); },
+      reset() { R.fill(0); L.fill(0); nR.fill(0); nL.fill(0); lipLo = 0; },
     };
     return st;
   }

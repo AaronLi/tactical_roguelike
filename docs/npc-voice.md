@@ -19,6 +19,7 @@ A synthesized voice for the NPCs' barks (docs/npc-audio-cues.md). It comes from 
   - the tongue's body: where it's highest (`ti`, segment 11 at the back to 31 at the front), and the gap to the roof of the mouth there (`td`). The tract widens by as much a span either side;
   - the lips (`lip`);
   - a consonant's constriction: lips, labiodental, dental, alveolar, postalveolar, palatal or velar, and the gap it leaves.
+- **The lips.** An open end that sends the lows back into the mouth almost whole (reflection 0.96 below about 2.5 kHz) and lets the highs out (0.7 above). A flat 0.85 at every frequency, as it was, made every vowel's first resonance 160–180 Hz wide, twice a voice's. A broad, weak F1 is what a nasal vowel sounds like, so the voice sounded nasal with the nose shut. It's 60–110 Hz now, and the vowels were fitted again.
 - **The nose.** A damped second tube off the tract at the velum, opened for m, n and ng.
 - **Turbulence.** Noise is put in just past the narrowest gap when it's narrow but open (s, sh, f, th, and a stop as it opens), plus a short burst where a closure opens.
 - **What a narrow mouth does to the voice.** The air backs up behind the constriction, so the voice is weaker in z and v, and down to a faint voice bar while b, d or g is shut. That bar is heard through the walls of the throat and cheeks.
@@ -82,19 +83,19 @@ The tongue and lips for each vowel came from a search (`tools/voice_render.mjs -
 
 | Vowel | F1 | F2 | F3 | Wanted |
 |---|---|---|---|---|
-| i | 341 | 2305 | 2724 | 342 2322 3000 |
-| I | 428 | 2041 | 2680 | 427 2034 2684 |
-| e | 474 | 2082 | 2724 | 476 2089 2691 |
-| E | 570 | 1801 | 2827 | 580 1799 2605 |
-| ae | 577 | 1944 | 2843 | 588 1952 2601 |
-| a | 701 | 1346 | 2889 | 768 1333 2522 |
-| O | 567 | 1011 | 2937 | 652 997 2538 |
-| o | 502 | 919 | 2185 | 497 910 2459 |
-| U | 467 | 1142 | 2621 | 469 1122 2434 |
-| u | 388 | 993 | 2152 | 378 997 2343 |
-| V | 616 | 1194 | 2713 | 623 1200 2550 |
-| @ | 548 | 1461 | 2686 | 500 1500 2500 |
-| 3 | 373 | 1237 | 1957 | 474 1379 1710 |
+| i | 374 | 2265 | 2679 | 342 2322 3000 |
+| I | 430 | 2029 | 2673 | 427 2034 2684 |
+| e | 475 | 2083 | 2725 | 476 2089 2691 |
+| E | 570 | 1798 | 2831 | 580 1799 2605 |
+| ae | 577 | 1947 | 2844 | 588 1952 2601 |
+| a | 685 | 1344 | 2925 | 768 1333 2522 |
+| O | 541 | 1024 | 3003 | 652 997 2538 |
+| o | 474 | 917 | 2171 | 497 910 2459 |
+| U | 458 | 1123 | 2650 | 469 1122 2434 |
+| u | 385 | 981 | 2143 | 378 997 2343 |
+| V | 618 | 1197 | 2721 | 623 1200 2550 |
+| @ | 527 | 1474 | 2676 | 500 1500 2500 |
+| 3 | 388 | 1210 | 1939 | 474 1379 1710 |
 
 F1 and F2 are close for all but 3 (heard). F3 runs 200–300 Hz high on most; it matters less. The r-colouring of 3 needs the tongue tip curled behind the ridge. A plain hump can't make it, so 3 has a postalveolar constriction, and it's still the roughest vowel.
 
