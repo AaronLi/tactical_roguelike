@@ -19,6 +19,7 @@ import { ServerHost } from './serverhost.js';
 import { SpaceSv } from './spaceserver.js';
 import { SpaceNet } from './spacenet.js';
 import { SnapDelta } from './snapdelta.js';
+import { CombatLab } from './combatlab.js';
 // Host-authoritative simulation: lobby/phase flow, suspect + civilian AI, doors, compliance and arrests,
 // damage resolution, objectives and the vote to leave.
 // Only runs on the hosting peer, in a thread of its own (js/serverworker.ts; or on the page's, js/serverhost.ts: docs/threads.md).
@@ -26,7 +27,7 @@ import { SnapDelta } from './snapdelta.js';
 const STATE_CODE: Partial<Record<EnemyState, number>> = { normal: 0, flee: 0, surrender: 1, cuffed: 2, cower: 3 };
 interface Loose { [k: string]: any }
 // The kinds of message the host's handle() switches on (what an officer's game sends it with Net.toHost: the `t` field)
-type NetMsgKind = 'stk' | 'hello' | 'st' | 'sack' | 'rfx' | 'bstk' | 'hole' | 'dhit' | 'rpath' | 'npath' | 'skin' | 'skinReq' | 'hit' | 'saved' | 'shot' | 'nade' | 'flash' | 'glass' | 'crack' | 'boom' | 'revive' | 'course' | 'crun' | 'treat' | 'applying' | 'vote' | 'ready' | 'arm' | 'pick' | 'chat' | 'ff' | 'ping' | 'drop' | 'take' | 'useDoor' | 'kickDoor' | 'shout' | 'openCase' | 'openAbox' | 'takeAbox' | 'openSbox' | 'teamEdit' | 'openCab' | 'cabEdit' | 'turn' | 'drag' | 'cuff' | 'stake' | 'sgive' | 'secure' | 'startRun' | 'toLobby' | 'toShop' | 'noFoes' | 'eboom' | 'bores' | 'eInfo' | 'acct';
+type NetMsgKind = 'stk' | 'hello' | 'st' | 'sack' | 'rfx' | 'bstk' | 'hole' | 'dhit' | 'rpath' | 'npath' | 'skin' | 'skinReq' | 'hit' | 'saved' | 'shot' | 'nade' | 'flash' | 'glass' | 'crack' | 'boom' | 'revive' | 'course' | 'crun' | 'treat' | 'applying' | 'vote' | 'ready' | 'arm' | 'pick' | 'chat' | 'ff' | 'ping' | 'drop' | 'take' | 'useDoor' | 'kickDoor' | 'shout' | 'openCase' | 'openAbox' | 'takeAbox' | 'openSbox' | 'teamEdit' | 'openCab' | 'cabEdit' | 'turn' | 'drag' | 'cuff' | 'stake' | 'sgive' | 'secure' | 'startRun' | 'toLobby' | 'toShop' | 'noFoes' | 'eboom' | 'bores' | 'eInfo' | 'acct' | 'lab' | 'labDump' | 'labStop' | 'labPh';
 // A message off the wire: its kind, and whatever else that kind carries (dynamic: checked where it's read)
 interface NetMsg { t: NetMsgKind; [k: string]: any }
 type DamageMap = Parameters<typeof Damage.apply>[0]; // (what js/damage.ts takes for a map)
@@ -142,7 +143,7 @@ export const Server = {
   ctxs: new Map<number, LvCtx>(),
   quiet: false, // (a level being made ahead (js/spaceserver.ts warm): nobody told, nobody's state touched)
   allPlayers: null as Map<string, Player> | null,
-  GLOBAL_T: new Set(['sdbgq', 'sdmg', 'smatch', 'sin', 'seats', 'mdone', 'fleet', 'sdock', 'sxpdr', 'strk', 'ssec', 'srcue', 'shit', 'shatch', 'sfire', 'schaff', 'storp', 'sss', 'sev', 'sboom', 'newrun', 'chat', 'phase', 'board', 'ship', 'lobby', 'hello', 'welcome', 'join', 'left', 'ready', 'route', 'shop', 'prof', 'skins', 'stickers']),
+  GLOBAL_T: new Set(['sdbgq', 'sdmg', 'smatch', 'sin', 'seats', 'mdone', 'fleet', 'sdock', 'sxpdr', 'strk', 'ssec', 'srcue', 'shit', 'shatch', 'sfire', 'schaff', 'storp', 'sss', 'sev', 'sboom', 'newrun', 'chat', 'phase', 'board', 'ship', 'lobby', 'hello', 'welcome', 'join', 'left', 'ready', 'route', 'shop', 'prof', 'skins', 'stickers', 'labOn', 'labRec', 'labEnd', 'labTk']),
   curK() { return SpaceSv.ctxSave().active; },
   lvOf(p: Player) { return (p as any).lv == null ? this.curK() : (p as any).lv; },
   // (the players aboard the loaded level only, while fn runs)
@@ -242,6 +243,7 @@ export const Server = {
       }
       case 'skinReq': if (this.skins.has(m.h)) SvNet.sendTo(from, { t: 'skin', h: m.h, l: this.skins.get(m.h) }); break;
       case 'hit': this.applyHit(m, from); break;
+      case 'lab': case 'labDump': case 'labStop': case 'labPh': CombatLab.handle(this, m, from); break; // (the combat lab: js/combatlab.ts)
       // an officer's armour stopped rounds and they're still up: everyone's highlights (js/highlights.ts saved)
       case 'saved': if (p && this.phase === 'level') SvNet.broadcast({ t: 'saved', id: from, n: Math.max(1, Math.min(9, m.n | 0)) }); break;
       case 'shot':
@@ -1759,6 +1761,7 @@ export const Server = {
     const person = e.maxHp * (100 / e.def.hp);
     const d = m.k ? e.hp + 1 : Math.min(5000, (+m.d || 0) + Math.min(5, Math.max(0, +m.f || 0)) * person);
     if (!(d > 0)) return;
+    if (CombatLab.on) CombatLab.hit(this, e, d, from, m.sh != null ? m.sh : null, !!m.bo);
     e.hp -= d;
     if (!m.bo) { e.lastHit = from; e.lastHitN = from ? null : m.byn || null; e.lastHitAt = this.clock || 0; e.lastH = !!m.h; e.lastAp = !!m.ap; e.hitState = e.state; e.hitUnaware = !e.alert || (e.surprisedT || 0) > 0; e.hitYield = this.wouldYield(e);
       if (Array.isArray(m.tb) && m.tb.length === 2 && m.tb.every(Number.isFinite)) { const t = e.tb || (e.tb = { burn: 0, blast: 0, n: 0 }); t.burn += G_U.clamp(m.tb[0], 0, 2); t.blast += G_U.clamp(m.tb[1], 0, 2); t.n++; } // (a thermobaric's burns and blast: injuries of their own, injuryTick; and for F9, js/hud.ts)
@@ -1914,6 +1917,7 @@ export const Server = {
     const foes = this.npcFoes();
     if (foes) this.civFlee(dt);
     for (const e of this.enemies.values()) this.think(e, dt, foes ? this.foesOf(e, onFoot, foes) : e.ally ? this.NOBODY : onFoot);
+    if (CombatLab.on) CombatLab.tick(this, dt); // (a combat lab's fight: recorded, and over when it's decided)
 
     // keep enemies from stacking
     const es = [...this.enemies.values()];
@@ -3731,6 +3735,7 @@ export const Server = {
     if (SvNet.myId) SvNet.sendTo(SvNet.myId, { t: 'eround', e: e.id, wp: def.wpn, am, sid, f: from, ds }); // (js/player.ts enemyRounds)
     const to = Sim.predictEnd(fv, aim.clone().multiplyScalar(v0), wdrag, GRAVITY, map, wind).toArray();
     SvNet.broadcast({ t: 'eshot', e: e.id, ty: e.type, w: def.wpn, f: from.map(r2), to: to.map(r2), tg: p.id, sid });
+    if (CombatLab.on) CombatLab.shot(this, e, p.id, from, to, chance, !!blind, d, ks);
     // At one of another side's (npcFoes), not an officer: nobody's screen flies that round into them (a suspect's round goes by
     // suspects and civilians there), so it's settled here. Each pellet lands with the chance worked out above, if the way from the
     // muzzle to their chest is clear; a hit is a share of a person's life: a rifle's or a submachine gun's round near half, a
@@ -3740,7 +3745,9 @@ export const Server = {
       const c = (1 - Math.pow(1 - G_U.clamp(chance, 0.01, 0.97), 1 / (ks * ks))) * (pellets > 1 ? 0.6 : 1); let n = 0; /* (the same aim as a round flown: its spread ks of chance's) */ for (let i = 0; i < pellets; i++) if (Math.random() < c) n++;
       const cy = (npc.y || 0) + (npc.crouch ? 0.7 : 1.1), cdx = npc.x - from[0], cdy = cy - from[1], cdz = npc.z - from[2], cd = Math.hypot(cdx, cdy, cdz) || 1;
       // (clear to their chest: glass a round goes through doesn't stop it (a display case's, a window's), bulletproof glass does)
-      if (n && L.raycast(map, from[0], from[1], from[2], cdx / cd, cdy / cd, cdz / cd, cd, { glass: true }).t >= cd - 0.05) this.applyHit({ e: npc.id, f: Math.min(1.2, n * (pellets > 1 ? 0.14 : wdef.cls === 'PST' ? 0.3 : 0.45)), byn: e.wear ? this.titleOf(e) : e.def.name }, null);
+      const clear = !!n && L.raycast(map, from[0], from[1], from[2], cdx / cd, cdy / cd, cdz / cd, cd, { glass: true }).t >= cd - 0.05;
+      if (CombatLab.on) CombatLab.npcHit(this, e, npc, n, clear);
+      if (clear) this.applyHit({ e: npc.id, f: Math.min(1.2, n * (pellets > 1 ? 0.14 : wdef.cls === 'PST' ? 0.3 : 0.45)), byn: e.wear ? this.titleOf(e) : e.def.name, sh: e.id }, null);
     }
   },
   // ---- Sides (a ship's people: js/spaceserver.ts, who each is dressed as, wear). Pirates fight everyone: a navy's people, a
@@ -3770,8 +3777,9 @@ export const Server = {
   // are aboard together (so nothing changes anywhere else). Made afresh every tick.
   npcFoes() {
     let pir = false, oth = false;
-    for (const e of this.enemies.values()) { const f = this.facOf(e); if (f === 'pirate') pir = true; else if (f) oth = true; }
-    if (!pir || !oth) { this.proxies = null; return null; }
+    const sides = new Set<number>();
+    for (const e of this.enemies.values()) { const f = this.facOf(e); if (f === 'pirate') pir = true; else if (f) oth = true; if (e.side != null && !e.def.civ) sides.add(e.side); }
+    if ((!pir || !oth) && sides.size < 2) { this.proxies = null; return null; } // (or two sides of a combat lab's: js/combatlab.ts)
     const m = new Map<string, any>();
     for (const e of this.enemies.values()) {
       if (!this.facOf(e) || e.down || e.hp <= 0 || e.state === 'cuffed' || e.state === 'surrender' || e.state === 'dead') continue;
@@ -3782,7 +3790,9 @@ export const Server = {
   },
   // who e has to pick a target from: the squad, and (armed, and of a side) those of the other side's within 45 m on its deck or the next
   foesOf(e: Enemy, onFoot: LivePlayer[], prox: Map<string, any>): LivePlayer[] {
-    const f = this.facOf(e); if (!f || f === 'civ' || !e.armed) return e.ally ? this.NOBODY : onFoot;
+    const f = this.facOf(e), lab = e.side != null && CombatLab.run ? CombatLab.run : null; // (a combat lab's side: whoever's on another, and you if you're not on theirs and on one at all)
+    if (lab && !e.def.civ && e.armed) { const out = e.ally || lab.pv < 0 ? [] : onFoot.slice(); for (const q of prox.values()) { const o = q.npc as Enemy; if (o !== e && o.side != null && o.side !== e.side && !o.def.civ && Math.hypot(o.x - e.x, o.z - e.z) < 45 && Math.abs((o.y || 0) - (e.y || 0)) < 6) out.push(q); } return out; }
+    if (!f || f === 'civ' || !e.armed) return e.ally ? this.NOBODY : onFoot;
     const out = e.ally ? [] : onFoot.slice(); // (ally: armed and on the squad's side, a liner's security when she's being held: the squad's no target of theirs)
     for (const q of prox.values()) { const o = q.npc as Enemy, g = this.facOf(o); if (o === e || !(f === 'pirate' ? g !== 'pirate' : g === 'pirate')) continue; if (Math.hypot(o.x - e.x, o.z - e.z) < 45 && Math.abs((o.y || 0) - (e.y || 0)) < 6) out.push(q); }
     return out;

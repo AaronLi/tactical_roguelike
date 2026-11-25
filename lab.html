@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Combat Lab Replay</title>
+<!-- The combat lab's recordings (js/combatlab.ts, docs/combat-lab.md) played back from above: the court's floor plan, everyone where they were
+     each tenth of a second (facing, who they're on, the cover they're making for, their rounds), and what each of them did, as a list.
+     A file from the game (F7 in a ?lab fight, or F8 to send it straight here) or from tools/combat_lab.mjs --out: dropped on the page, picked,
+     or ?f=<path the server serves>. -->
+<style>
+  :root { --bg: #0c1115; --panel: #121a20; --line: #25343d; --text: #d6e2e8; --dim: #7f98a4; --acc: #ffd27a; --s0: #ef6b5b; --s1: #5fb3f0; --s2: #8fdc6e; --pl: #ffd27a; --wall: #3a4a54; --floor: #172026; --box: #2b3a43; --glass: #6fd6e6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 ui-monospace, Consolas, monospace; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; }
+  header { grid-column: 1 / 3; display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header b { color: var(--acc); }
+  #stage { position: relative; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  aside { grid-row: 2 / 4; grid-column: 2; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  aside section { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  #log { flex: 1; overflow: auto; padding: 6px 10px; white-space: pre; font-size: 12px; }
+  #log div { cursor: pointer; } #log div:hover { background: #1b262e; } #log .now { background: #2a3640; }
+  footer { grid-column: 1; display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--line); }
+  input[type=range] { flex: 1; }
+  button, select { background: #1b262e; color: var(--text); border: 1px solid var(--line); border-radius: 3px; padding: 3px 8px; font: inherit; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  td, th { padding: 1px 4px; text-align: right; } td:first-child, th:first-child { text-align: left; }
+  tr.sel { background: #2a3640; } tbody tr { cursor: pointer; }
+  .dim { color: var(--dim); } #drop { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 15px; text-align: center; pointer-events: none; }
+  .k { display: inline-block; min-width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  @media (max-width: 800px) { body { grid-template-columns: 1fr; grid-template-rows: auto 55vh auto auto; height: auto; } aside { grid-row: auto; grid-column: 1; } header { grid-column: 1; } #log { max-height: 50vh; } }
+</style>
+</head>
+<body>
+<header>
+  <b>COMBAT LAB</b>
+  <input type="file" id="file" accept=".json,application/json">
+  <select id="run"></select>
+  <span id="title" class="dim">drop a recording here</span>
+</header>
+<div id="stage"><canvas id="cv"></canvas><div id="drop">Drop a lab recording (.json) here<br><span class="dim">F7 in a ?lab fight saves one · tools/combat_lab.mjs --out writes them</span></div></div>
+<aside>
+  <section id="sum"></section>
+  <section id="who" class="dim">click someone (on the plan or in the table) to follow them</section>
+  <section style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+    <label><input type="checkbox" id="fAll" checked> everyone</label>
+    <label><input type="checkbox" id="fFire"> rounds</label>
+    <label><input type="checkbox" id="fMove"> cover</label>
+    <label><input type="checkbox" id="fTrail" checked> trails</label>
+  </section>
+  <div id="log"></div>
+</aside>
+<footer>
+  <button id="play">▶</button>
+  <select id="spd"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select>
+  <input type="range" id="t" min="0" max="0" step="0.01" value="0">
+  <span id="clock">0.0s</span>
+</footer>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id), cv = $('cv'), g = cv.getContext('2d');
+const css = getComputedStyle(document.documentElement), col = (k) => css.getPropertyValue(k).trim();
+const SIDE = [col('--s0'), col('--s1'), col('--s2')];
+let REC = null, R = null, T = 0, playing = false, sel = null, last = 0, view = null;
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+function load(rec) {
+  REC = rec.runs ? rec : { runs: [rec] };
+  $('run').innerHTML = REC.runs.map((r, i) => `<option value="${i}">#${r.i} ${r.sc} · ${r.sum.t}s · ${r.winner == null ? 'no one' : (r.sides[r.winner] || { name: 'you' }).name}</option>`).join('');
+  pick(0); $('drop').style.display = 'none';
+}
+function pick(i) {
+  R = REC.runs[i]; T = 0; sel = null;
+  R.C = Object.fromEntries(R.cols.map((c, k) => [c, k]));
+  R.byId = {}; // (each person's rows by frame, for trails)
+  R.frames.forEach((f, fi) => { for (const row of f[1]) (R.byId[row[0]] || (R.byId[row[0]] = [])).push([f[0], row]); });
+  R.tEnd = R.frames.length ? R.frames[R.frames.length - 1][0] : 0;
+  $('t').max = R.tEnd; $('t').value = 0;
+  $('title').innerHTML = `${esc(R.sc)} · ${R.sides.map((s, k) => `<span style="color:${SIDE[k]}">${esc(s.name)} ×${Object.values(R.ents).filter((e) => e.side === k).length} (${s.role})</span>`).join(' vs ')}${R.pv >= 0 ? ' · you on ' + (R.sides[R.pv] ? R.sides[R.pv].name : 'your own side') : ''} · ${esc(R.room ? R.room.theme + ' seed ' + R.room.seed : '')}`;
+  summary(); fit(); log(); draw();
+}
+function summary() {
+  const S = R.sum, pct = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
+  let h = `<b style="color:var(--acc)">${S.winner == null ? 'No one won' : esc((R.sides[S.winner] || { name: 'You' }).name) + ' won'}</b> <span class="dim">(${esc(S.why)}, ${S.t}s)</span><table><thead><tr><th>side</th><th>up</th><th>shots</th><th>acc</th><th>dmg</th><th>outs</th><th>react</th><th>cover</th></tr></thead><tbody>`;
+  S.sides.forEach((s, k) => { h += `<tr style="color:${SIDE[k]}"><td>${esc(s.name)}</td><td>${s.left}/${s.n}</td><td>${s.shots}</td><td>${pct(s.acc)}</td><td>${Math.round(s.dmg)}</td><td>${s.kills}</td><td>${s.react == null ? '-' : s.react + 's'}</td><td>${pct(s.coverK)}</td></tr>`; });
+  for (const [id, p] of Object.entries(S.players || {})) h += `<tr style="color:var(--pl)"><td>you</td><td>${p.dead ? 0 : 1}/1</td><td>-</td><td>-</td><td>${Math.round(p.dmg)}</td><td>${p.kills}</td><td>-</td><td>-</td></tr>`;
+  h += `</tbody></table><table style="margin-top:6px"><thead><tr><th>who</th><th>wpn</th><th>shots</th><th>hit</th><th>dmg</th><th>outs</th><th>react</th><th>cover</th><th>end</th></tr></thead><tbody>`;
+  for (const [id, p] of Object.entries(S.per)) h += `<tr data-id="${id}" class="${String(sel) === id ? 'sel' : ''}" style="color:${SIDE[p.side]}"><td>${id} ${esc(p.type)}</td><td>${esc(p.wpn)}</td><td>${p.shots}</td><td>${pct(p.acc)}</td><td>${Math.round(p.dmg)}</td><td>${p.kills}</td><td>${p.react == null ? '-' : p.react}</td><td>${pct(p.coverK)}</td><td>${p.fate === 'up' ? 'up' : esc(p.fate) + (p.endAt != null ? ' ' + p.endAt : '')}</td></tr>`;
+  $('sum').innerHTML = h + '</tbody></table>';
+  for (const tr of $('sum').querySelectorAll('tr[data-id]')) tr.onclick = () => choose(+tr.dataset.id);
+}
+function choose(id) { sel = sel === id ? null : id; summary(); log(); draw(); }
+
+// the event list: everyone's, or the one chosen's (their own and what was done to them)
+const NAME = (id) => { if (id == null || id === '') return '-'; const s = String(id); if (s.startsWith('npc:')) return s.slice(4); if (s.startsWith('p:')) return 'you'; return R.ents[s] ? s : (R.pv >= 0 ? 'you' : s); };
+function line(e) {
+  const [t, k, d] = e, w = (x) => NAME(x);
+  switch (k) {
+    case 'fire': return `${w(d.e)} fires at ${w(d.tg)} ${d.d}m chance ${Math.round(d.ch * 100)}%${d.bl ? ' blind' : ''} mag ${d.mag}`;
+    case 'roll': return `  ${w(d.e)}→${w(d.o)} ${d.n ? d.n + ' land' : 'miss'}${d.n && !d.clear ? ' (blocked)' : ''}`;
+    case 'hit': return `${w(d.e)} hit by ${w(d.by)} −${d.d} → ${d.hp}${d.k ? ' KILLED' : ''}`;
+    case 'bleed': return `${w(d.e)} bleeds −${d.d} → ${d.hp}${d.k ? ' DIED' : ''}`;
+    case 'phit': return `you hit by ${w(d.by)} −${d.d} → ${d.hp}${d.k ? ' DOWN' : ''}`;
+    case 'see': return `${w(d.e)} sees ${w(d.tg)} at ${d.d}m`;
+    case 'lost': return `${w(d.e)} loses sight of ${w(d.tg)}`;
+    case 'alert': return `${w(d.e)} ALERT${d.tg ? ' (on ' + w(d.tg) + ')' : ''}`;
+    case 'tgt': return `${w(d.e)} targets ${w(d.tg)}`;
+    case 'cover': return `${w(d.e)} makes for cover ${d.at.join(',')}${d.lean ? ' lean ' + d.lean : ''}`;
+    case 'uncover': return `${w(d.e)} leaves cover`;
+    case 'state': return `${w(d.e)} ${d.was} → ${d.s}`;
+    case 'reload': return `${w(d.e)} reloads`;
+    case 'broken': return `${w(d.e)} BREAKS (morale ${d.m})`;
+    case 'down': return `${w(d.e)} DOWN${d.by ? ' (by ' + w(d.by) + ')' : ''}`;
+    case 'out': return `${w(d.e)} out: ${d.fate}${d.by ? ' (by ' + w(d.by) + ')' : ''}`;
+    case 'dead': return `${w(d.e)} DEAD${d.by ? ' (by ' + w(d.by) + ')' : ''}`;
+    case 'contact': return `${w(d.e)} contact drill: ${d.role === 'S' ? 'SUPPRESSES' : d.role === 'H' ? 'holds' : 'moves'} (team ${d.team})`;
+    case 'order': return `${w(d.e)} order ${d.role || ''} ${d.ph || '(none)'}`;
+    case 'start': return `start: ${d.sides.map((s) => s.name + ' ×' + s.n + ' ' + s.role).join(' vs ')}`;
+    case 'end': return `END: ${d.why}${d.winner != null ? ', ' + ((R.sides[d.winner] || { name: 'you' }).name) + ' won' : ''}`;
+    default: return k + ' ' + JSON.stringify(d);
+  }
+}
+function involves(e, id) { const d = e[2] || {}, s = String(id), n = 'npc:' + id; return String(d.e) === s || d.tg === n || String(d.by) === s || String(d.o) === s || d.p != null && false; }
+function log() {
+  if (!R) return;
+  const fF = $('fFire').checked, fM = $('fMove').checked;
+  const list = R.events.filter((e) => (fF || (e[1] !== 'fire' && e[1] !== 'roll')) && (fM || (e[1] !== 'cover' && e[1] !== 'uncover' && e[1] !== 'tgt' && e[1] !== 'order')) && (sel == null || involves(e, sel) || e[1] === 'start' || e[1] === 'end'));
+  $('log').innerHTML = list.map((e) => `<div data-t="${e[0]}">${String(e[0].toFixed(2)).padStart(7)}  ${esc(line(e))}</div>`).join('');
+  for (const dv of $('log').children) dv.onclick = () => seek(+dv.dataset.t);
+  R.logList = list;
+  if (sel != null) {
+    const p = R.sum.per[sel], en = R.ents[sel];
+    $('who').innerHTML = `<span style="color:${SIDE[en.side]}">${sel} · ${esc(en.name)}</span> · ${esc(en.type)} · ${esc(en.wpn)} (range ${en.range}m) · ${esc(en.role)}<br>first saw ${p.sawAt ?? '-'}s · alert ${p.alertAt ?? '-'}s · first shot ${p.firstShot ?? '-'}s · moved ${p.moved}m · crouched ${Math.round(p.crouchK * 100)}%<br>took ${p.taken} in ${p.hitBy} hits · ${esc(p.fate)}${p.by ? ' by ' + NAME(p.by) : ''}<div id="now"></div>`;
+  } else $('who').innerHTML = '<span class="dim">click someone (on the plan or in the table) to follow them</span>';
+}
+
+// the plan: fitted to the canvas, z down the screen
+function fit() {
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; cv.width = r.width * dpr; cv.height = r.height * dpr;
+  if (!R || !R.room) return;
+  const m = R.room, TS = m.TS, w = (m.x1 - m.x0) * TS, h = (m.z1 - m.z0) * TS, s = Math.min(cv.width / w, cv.height / h) * 0.96;
+  view = { s, ox: (cv.width - w * s) / 2 - m.x0 * TS * s, oz: (cv.height - h * s) / 2 - m.z0 * TS * s, dpr };
+}
+const P = (x, z) => [view.ox + x * view.s, view.oz + z * view.s];
+function frameAt(t) { const F = R.frames; let lo = 0, hi = F.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (F[mid][0] <= t) lo = mid; else hi = mid - 1; } return F[lo]; }
+function draw() {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = col('--bg'); g.fillRect(0, 0, cv.width, cv.height);
+  if (!R || !view) return;
+  const m = R.room, TS = m.TS, s = view.s, C = R.C, FL = R.flags;
+  // the floor and walls
+  m.cells.forEach((row, j) => { for (let i = 0; i < row.length; i++) { const c = row[i]; g.fillStyle = c === '#' ? col('--wall') : c === '.' ? col('--floor') : '#1d262c'; const [x, y] = P((m.x0 + i) * TS, (m.z0 + j) * TS); g.fillRect(x, y, TS * s + 0.5, TS * s + 0.5); } });
+  { const [x, y] = P(m.rm[0] * TS, m.rm[1] * TS); g.strokeStyle = '#2f4450'; g.lineWidth = 1; g.strokeRect(x, y, m.rm[2] * TS * s, m.rm[3] * TS * s); }
+  for (const b of m.boxes) { const [x, y] = P(b[0] - b[2], b[1] - b[3]); g.fillStyle = b[6] ? 'rgba(111,214,230,.28)' : col('--box'); g.fillRect(x, y, b[2] * 2 * s, b[3] * 2 * s); if (b[6]) { g.strokeStyle = col('--glass'); g.strokeRect(x, y, b[2] * 2 * s, b[3] * 2 * s); } }
+  const f = frameAt(T), rows = f[1], at = {};
+  for (const r of rows) at['npc:' + r[0]] = r;
+  for (const p of f[2] || []) at[p[0]] = p;
+  // trails: the last 4 s (all of it for the one chosen)
+  if ($('fTrail').checked) for (const [id, list] of Object.entries(R.byId)) {
+    const en = R.ents[id]; if (!en || (!$('fAll').checked && +id !== sel)) continue;
+    const from = +id === sel ? 0 : T - 4; g.strokeStyle = SIDE[en.side] + (+id === sel ? 'cc' : '55'); g.lineWidth = +id === sel ? 2 : 1; g.beginPath(); let n = 0;
+    for (const [t, r] of list) { if (t < from || t > T) continue; const [x, y] = P(r[C.x], r[C.z]); n++ ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  }
+  // rounds: fired in the last 0.35 s
+  for (const e of R.events) {
+    if (e[0] > T) break; if (e[0] < T - 0.35) continue;
+    if (e[1] === 'fire') { const d = e[2], [x0, y0] = P(d.f[0], d.f[2]), [x1, y1] = P(d.to[0], d.to[2]); g.strokeStyle = `rgba(255,220,140,${1 - (T - e[0]) / 0.35})`; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+    if (e[1] === 'hit' || e[1] === 'phit') { const r = at[e[1] === 'phit' ? e[2].p : 'npc:' + e[2].e]; if (r) { const [x, y] = P(r[1], r[2]); g.strokeStyle = '#ff4040'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 0.6 * s, 0, 7); g.stroke(); } }
+  }
+  // the people
+  const R0 = Math.max(4, 0.32 * s);
+  for (const r of rows) {
+    const en = R.ents[r[0]]; if (!en) continue;
+    const [x, y] = P(r[C.x], r[C.z]), fl = r[C.flags], c = SIDE[en.side], dim = !$('fAll').checked && r[0] !== sel;
+    g.globalAlpha = dim ? 0.25 : 1;
+    if (r[C.cover] && (r[0] === sel || $('fAll').checked)) { const [cx, cy] = P(r[C.cover][0], r[C.cover][1]); g.strokeStyle = c; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(cx, cy); g.stroke(); g.setLineDash([]); g.strokeRect(cx - 3, cy - 3, 6, 6); }
+    const tg = r[C.tgt] && at[r[C.tgt]]; if (tg && (fl & FL.see)) { const [tx, ty] = P(tg[1], tg[2]); g.strokeStyle = c + ((fl & FL.aim) ? 'ff' : '66'); g.lineWidth = (fl & FL.aim) ? 1.6 : 1; g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty); g.stroke(); }
+    const out = r[C.hp] <= 0 || (fl & FL.down);
+    g.fillStyle = out ? '#444' : c; g.beginPath(); g.arc(x, y, (fl & FL.crouch) ? R0 * 0.8 : R0, 0, 7); g.fill();
+    if (fl & FL.cover) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); }
+    if (r[0] === sel) { g.strokeStyle = col('--acc'); g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, R0 + 4, 0, 7); g.stroke(); }
+    const yw = r[C.yaw]; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x - Math.sin(yw) * R0 * 1.8, y - Math.cos(yw) * R0 * 1.8); g.stroke();
+    // hp bar, and what they're doing in a letter: A alert · S see · R reload · B broken · X suppressed; their contact drill role
+    g.fillStyle = '#000a'; g.fillRect(x - R0, y - R0 - 6, R0 * 2, 3); g.fillStyle = '#7f7'; g.fillRect(x - R0, y - R0 - 6, R0 * 2 * Math.max(0, r[C.hp]) / (en.hp0 || 100), 3);
+    const tags = (fl & FL.reload ? 'R' : '') + (fl & FL.broken ? 'B' : '') + (fl & FL.supp ? 'X' : '') + (r[C.role] || '') + (r[C.state] !== 'normal' ? ' ' + r[C.state] : '');
+    g.fillStyle = '#e8eef2'; g.font = `${Math.max(10, 11 * view.dpr)}px ui-monospace,monospace`; g.fillText(r[0] + (tags ? ' ' + tags : ''), x + R0 + 2, y + 4);
+    g.globalAlpha = 1;
+  }
+  for (const p of f[2] || []) { if (p[6] & 32) continue; const [x, y] = P(p[1], p[2]); g.fillStyle = (p[6] & 12) ? '#665' : col('--pl'); g.beginPath(); g.moveTo(x, y - R0 * 1.3); g.lineTo(x + R0, y + R0); g.lineTo(x - R0, y + R0); g.fill(); g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(x, y); g.lineTo(x - Math.sin(p[4]) * R0 * 2, y - Math.cos(p[4]) * R0 * 2); g.stroke(); g.fillText('you ' + Math.round(p[5]), x + R0 + 2, y + 4); }
+  $('clock').textContent = T.toFixed(1) + 's / ' + R.tEnd.toFixed(1) + 's';
+  // the one chosen, as they are now; the list kept at the moment
+  if (sel != null && $('now')) { const r = rows.find((q) => q[0] === sel); $('now').innerHTML = r ? `<span class="dim">now:</span> hp ${r[C.hp]} · ${r[C.state]} · ${Object.entries(FL).filter(([, b]) => r[C.flags] & b).map(([k]) => k).join(' ')} · tgt ${NAME(r[C.tgt])}${r[C.tgtD] ? ' ' + r[C.tgtD] + 'm' : ''} · morale ${r[C.morale]} · sup ${r[C.sup]} · mag ${r[C.mag]}${r[C.order] ? ' · order ' + r[C.order] : ''}${r[C.team] >= 0 ? ' · team ' + r[C.team] : ''}` : '<span class="dim">now: gone</span>'; }
+  if (R.logList) { const kids = $('log').children; let k = -1; for (let i = 0; i < R.logList.length; i++) if (R.logList[i][0] <= T) k = i; for (const d of $('log').querySelectorAll('.now')) d.classList.remove('now'); if (k >= 0 && kids[k]) { kids[k].classList.add('now'); if (playing) kids[k].scrollIntoView({ block: 'nearest' }); } }
+}
+function seek(t) { T = Math.max(0, Math.min(R ? R.tEnd : 0, t)); $('t').value = T; draw(); }
+function tick(now) { const dt = last ? (now - last) / 1000 : 0; last = now; if (playing && R) { T += dt * +$('spd').value; if (T >= R.tEnd) { T = R.tEnd; playing = false; $('play').textContent = '▶'; } $('t').value = T; draw(); } requestAnimationFrame(tick); }
+requestAnimationFrame(tick);
+
+$('play').onclick = () => { if (!R) return; if (T >= R.tEnd) T = 0; playing = !playing; $('play').textContent = playing ? '❚❚' : '▶'; };
+$('t').oninput = () => seek(+$('t').value);
+$('run').onchange = () => pick(+$('run').value);
+for (const id of ['fAll', 'fFire', 'fMove', 'fTrail']) $(id).onchange = () => { log(); draw(); };
+addEventListener('resize', () => { fit(); draw(); });
+addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return; if (e.code === 'Space') { e.preventDefault(); $('play').click(); } else if (e.code === 'ArrowRight') seek(T + (e.shiftKey ? 1 : 0.1)); else if (e.code === 'ArrowLeft') seek(T - (e.shiftKey ? 1 : 0.1)); });
+cv.onclick = (e) => {
+  if (!R || !view) return; const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * view.dpr, y = (e.clientY - r.top) * view.dpr;
+  let best = null, bd = 20 * view.dpr; for (const q of frameAt(T)[1]) { const [px, py] = P(q[R.C.x], q[R.C.z]), d = Math.hypot(px - x, py - y); if (d < bd) { bd = d; best = q[0]; } }
+  choose(best);
+};
+const readFile = (f) => f.text().then((s) => load(JSON.parse(s))).catch((err) => alert('not a lab recording: ' + err.message));
+$('file').onchange = () => { if ($('file').files[0]) readFile($('file').files[0]); };
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); });
+// from the game (F8: js/labui.ts), or ?f=<a path this server serves>
+addEventListener('message', (e) => { if (e.origin === location.origin && e.data && e.data.labRec) load(e.data.labRec); });
+if (window.opener) try { window.opener.postMessage({ labReady: 1 }, location.origin); } catch (err) { /* (opened some other way) */ }
+{ const f = new URLSearchParams(location.search).get('f'); if (f) fetch(f).then((r) => r.json()).then(load).catch((err) => { $('drop').textContent = 'could not load ' + f + ': ' + err.message; }); }
+fit();
+</script>
+</body>
+</html>

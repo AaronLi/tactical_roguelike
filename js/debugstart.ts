@@ -2,6 +2,7 @@
 import { THEMES, WEAPONS, ammoOk, calOf } from './data.js';
 import { Game } from './game.js';
 import { Gear } from './gear.js';
+import { LabUI } from './labui.js';
 import { Landing } from './landing.js';
 import { Net } from './net.js';
 import { Gunsmith } from './parts.js';
@@ -35,11 +36,15 @@ import { Views } from './views.js';
 //   ?assault=<place>      straight to a planetary assault on that kind of place (&dock: set down on its pad)
 //   ?spectate             (with &board...&dock) a free camera to watch the fight from: you stay in the squad's ship, out of it, and the
 //                         camera flies (WASD, Space up, C down, Shift faster, the mouse to look)
+//   ?lab=<scenario>       the combat lab (docs/combat-lab.md, js/combatlab.ts): a liner's court (?board=large&seed=9&hull=3&dock unless
+//                         given), the scenario's sides put in it, recorded; &kit=rifle|smg|shotgun|marksman|heavy|pistol your loadout;
+//                         &a=4&b=4 how many, &ta=grunt,rusher their types, &ra=push|hold|patrol their roles, &pv=0|1|-1 your side, &civ, &alert, &T, &loop
 //   ?tick                 stepped by a timer, not animation frames: it keeps running in a window that isn't shown (scripts, agents)
 // It plays as if the mouse were captured (no click-to-play screen). When it's there, window.__debugReady is true and
 // DebugStart.ready resolves: scripts wait on that. Add ?mute to keep it quiet.
 export const DebugStart = (() => {
   const q = new URLSearchParams(location.search);
+  if (q.has('lab')) LabUI.prime(q); // (the combat lab's: the ship, the dock, the camera and your kit, as if the URL had said them)
   const sleep = (s: number) => new Promise<void>((r) => setTimeout(r, s * 1000));
   const until = async (f: () => unknown, max = 60) => { const t0 = performance.now(); while (!f() && performance.now() - t0 < max * 1000) await sleep(0.1); return !!f(); };
   // ?tick: the game stepped by a timer instead of animation frames (a browser hands a page no frames while its window isn't
@@ -120,9 +125,11 @@ export const DebugStart = (() => {
 
   // ?spectate: you're put out of the way in the squad's own ship (where nobody aboard her comes looking: the mission goes on, the
   // ship's docked), standing still and unarmed, and the camera's your own: flown with the movement keys, looked round with the mouse.
+  let camTo: ((x: number, y: number, z: number, yaw: number, pitch: number) => void) | null = null;
   function spectate() {
     const Me = G_Me as any, Sp = Space as any, cam = R.camera, at = new THREE.Vector3(), f = new THREE.Vector3(), rt = new THREE.Vector3();
     at.set(Me.pos.x, Me.pos.y + 1.6, Me.pos.z); // (the camera starts where you stood: in her airlock, with &dock)
+    camTo = (x, y, z, yaw, pitch) => { at.set(x, y, z); Me.yaw = yaw; Me.pitch = pitch; }; // (put elsewhere: the combat lab's, over the court)
     if (Sp.S && Sp.S.on) { const p = Sp.seatPos(0); Me.seat = null; Me.pos.set(p.x, p.y, p.z); }
     Me.stowed = true;
     const place = () => { cam.position.copy(at); cam.rotation.set(Me.pitch, Me.yaw, 0); if (R.vm) R.vm.visible = false; };
@@ -192,6 +199,7 @@ export const DebugStart = (() => {
     }
     captured();
     if (q.has('spectate')) spectate();
+    if (q.has('lab')) { LabUI.init(q, (x, y, z, yw, pt) => camTo && camTo(x, y, z, yw, pt)); LabUI.start(); }
     (window as any).__debugReady = true;
     say(`ready: ${Game.hub ? 'the hangar' : `level ${Game.level}, ${(Game.map && Game.map.theme && Game.map.theme.name) || '?'}`}`);
     done();
@@ -214,7 +222,7 @@ export const DebugStart = (() => {
       el.textContent = `mouse, as the browser reports it (devicePixelRatio ${window.devicePixelRatio})\nno button: ${last[0] || 'move the mouse'}\nbutton held: ${last[1] || 'hold a button and move it'}\nsensitivity setting ${Game && Game.settings ? Game.settings.sens : '?'}, raw movement ${raw}`;
     }, 300);
   });
-  if (q.has('play') || q.has('hangar') || q.has('board') || q.has('assault') || q.has('fly')) window.addEventListener('load', () => setTimeout(() => { run().catch((e) => console.error('[debug start]', e)); }, 300));
+  if (q.has('play') || q.has('hangar') || q.has('lab') || q.has('board') || q.has('assault') || q.has('fly')) window.addEventListener('load', () => setTimeout(() => { run().catch((e) => console.error('[debug start]', e)); }, 300));
   return { run, ready };
 })();
 

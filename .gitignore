@@ -33,3 +33,6 @@ assets/wasm/
 
 # tools/rig_parity_steps.mjs recordings: made locally before a change to js/rig.ts, compared after
 reports/rig-parity/
+
+# the combat lab's recordings (tools/combat_lab.mjs --out lab-out, docs/combat-lab.md)
+lab-out/
