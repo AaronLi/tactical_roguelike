@@ -154,8 +154,8 @@ The tiers differ a little in numbers and mostly in what they know to do. The num
 | Tier | Name | Aim | Tempo | Pace | Reload | Nerve (morale loss) | Skills |
 |---|---|---|---|---|---|---|---|
 | 0 | Guard | 0.92 | 1.1 | 1.0 | 1.08 | 1.0 | none; 0.8 s before they look for cover |
-| 1 | Officer | 0.97 | 1.03 | 1.0 | 1.02 | 0.9 | callout |
-| 2 | Tactical | 1.03 | 0.97 | 1.02 | 0.95 | 0.8 | callout, preaim, displace, tacReload, fallback; a burst before moving for cover |
+| 1 | Officer | 0.97 | 1.03 | 1.0 | 1.02 | 0.9 | callout, reach |
+| 2 | Tactical | 1.03 | 0.97 | 1.02 | 0.95 | 0.8 | callout, reach, cover, preaim, displace, tacReload, fallback; a burst before moving for cover |
 | 3 | Operator | 1.08 | 0.92 | 1.05 | 0.9 | 0.7 | all of tier 2, plus bound and focus; they advance after 6 s of quiet |
 
 **Pirates: aggressive pushers.**
@@ -168,8 +168,8 @@ The tiers differ a little in numbers and mostly in what they know to do. The num
 | Tier | Name | Aim | Tempo | Pace | Aim on the move | Close to | Go to ground at | Longest pin | Blind fire | Skills |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 0 | Thug | 0.92 | 1.08 | 1.0 | 0.55 | 8 m | 1.0 | 7 s | none | none |
-| 1 | Raider | 0.97 | 1.03 | 1.02 | 0.58 | 7 m | 1.15 | 6 s | 1.5 s | callout, base |
-| 2 | Veteran | 1.03 | 0.97 | 1.04 | 0.62 | 6 m | 1.3 | 5 s | 2 s | callout, base, bound, exploit, tacReload |
+| 1 | Raider | 0.97 | 1.03 | 1.02 | 0.58 | 7 m | 1.15 | 6 s | 1.5 s | callout, reach, cover |
+| 2 | Veteran | 1.03 | 0.97 | 1.04 | 0.62 | 6 m | 1.3 | 5 s | 2 s | callout, reach, cover, bound, exploit, tacReload |
 | 3 | Elite | 1.08 | 0.92 | 1.08 | 0.66 | 5 m | 1.45 | 4 s | 2.5 s | all of tier 2, plus flank, flush, focus |
 
 **The skills**
@@ -181,12 +181,37 @@ The tiers differ a little in numbers and mostly in what they know to do. The num
 | displace | tacticals+ | After 3–4 bursts from one spot, or a hit there, they move to another (not within 2.5 m of it for 10 s); at most every 5 s. |
 | tacReload | tacticals+, veterans+ | After 1.5 s with nobody in sight, they top up below 70% of a magazine (the rest wait for half empty), but not while someone of theirs within 10 m is reloading. |
 | fallback | tacticals+ | With no cover within 16 m, they look out to 28 m rather than kneel in the open. |
-| bound | operators, veterans+, any pirate with a shotgun | Cover to cover: the next spot 1.5–9 m off and at least 2.5 m nearer the enemy, at a run, then 0.6–1.3 s there (down, up for a burst), then on. Operators bound one at a time while the rest watch from cover. |
+| bound | operators, veterans+, any pirate with a shotgun | Cover to cover: the next spot 1.5–9 m off and at least 2.5 m nearer the enemy, at a run, then 0.6–1.3 s there (down, up for a burst), then on. Operators bound one at a time while the rest watch from cover. In a fireteam they don't leave cover until a teammate is putting covering fire on the enemy, or 1.5 s have passed. |
 | focus | operators, elites | They prefer a target who is reloading (5 m "nearer" in their choice), hurt (3 m), or one their side's already shooting (3 m). |
-| base | raiders+ (not shotguns) | One of a side's pushers at a time stops for 3–5 s and puts long bursts on the enemy, with shorter pauses, while the rest move; then another takes a turn. |
-| exploit | veterans+ | The enemy is reloading (you, or one of theirs), pinned or flinching, within 16 m: they rush him to 2.5 m at full pace, heat or not. |
+| reach | officers+, raiders+ | They fight where their gun works (see Weapon reach below). |
+| cover | tacticals+, raiders+ | Covering fire, by fireteam (see Fireteams below). |
+| exploit | veterans+ | The enemy is reloading (you, or one of theirs), pinned or flinching, within 16 m (or their gun's distance + 4 m, if nearer): they rush him to 2.5 m at full pace, heat or not. |
 | flank | elites | Every other one picks bound cover that's off to one side of the line the rest come in on, so the enemy is shot at from two directions. |
 | flush | elites | They carry grenades (rifles and SMGs). With the enemy 6–18 m off and out of sight for 1.5–8 s, they throw one where he was. |
+
+### Weapon reach
+
+Everyone with a doctrine has an effective distance for their gun (`eff`, set in `Doctrine.apply`): 60% of the weapon's range, between 4 and 40 m. That's about 8 m for an Uzi, 10–11 m for a pistol or shotgun, 12 m for an MP5, 21 m for an AK or M249, and 40 m for a sniper rifle. Their range (where their hit chance falls to its floor) becomes at most 2.5× that, never more than the type's. Before, every NPC of a type had the type's range whatever it carried: a grunt with an Uzi reached as far as one with an AK.
+
+With `reach`:
+- **Pushers close to their gun's distance** rather than the tier's fixed one: 45% of `eff`, no farther than the tier's `close` (an Uzi to under 4 m, a rifle as before). A long gun (`eff` 25 m or more: sniper rifles, DMRs, the SCAR) doesn't push at all once within 80% of it; it takes cover and fights from there.
+- **A short gun still far off doesn't cross open floor:** a pusher more than twice its distance away bounds cover to cover instead of weaving across.
+- **Cover is chosen at their gun's distance:** about 70% of `eff`, with a penalty beyond it.
+- **Security move up:** tacticals and operators in cover, with the enemy past 1.5× their distance and things quiet (heat under 0.5), bound to cover nearer him.
+- **No wasted rounds:** past 2.2× their distance they hold fire, unless they're on covering fire.
+
+### Fireteams
+
+Teams form by themselves (`teamForm`, every second): everyone who fights, near each other, in teams of up to three under the highest-ranked man. Posted guards are excluded, as are anyone guarding something or at a station. Teams were never checked for side, so pirates and crew near each other could be put in one; now they never are. In the lab, a `hold` side's people are posted but no longer guards, so they form teams like anyone else.
+
+A team already ran the contact drill: the first to see the enemy fires within 0.2–0.4 s with a long burst, while the rest hold until he has. A team with the `cover` skill also has a brain (`teamTick`, four times a second):
+- Anyone of it who needs covering fire, while one of the team can see the enemy, gets it. Needing it means reloading, waiting to leave cover for a bound, or (security) moving in the open. For a pirate, moving in the open counts only when bounding, or pushing into heavy fire (heat over 0.4).
+- The coverer is the best placed of the rest who can see the enemy and reach him with their gun: in cover, with the longest gun, whoever is already at it. Security only pick someone settled, not on his way to cover. Turns change after about 4 s when someone else can take over.
+- The coverer stops (a pusher too) and fires long bursts with shorter pauses for as long as he's needed.
+
+This replaces last round's base of fire, a single token per side.
+
+**What joining teams did to the lab:** with lab security now in teams, they fire first through the contact drill instead of hesitating on coming alert. Raiders went from 14–13 against officers to 5–23 before covering fire, and 8–18 with it. Covering fire for security at tier 1 swung it further (6–22), so for security it starts at tier 2.
 
 The first try at flank swung every other elite wide across open floor, weaving. It cost them: 14–14 against officers, against 18–7 with no flank at all. Choosing cover off the line instead gives 17–9. Fire discipline (letting the gun settle between shots, not firing on the move past 10 m) was tried on tacticals and operators and taken out: they fired half as many rounds and won less.
 
@@ -200,27 +225,27 @@ These apply to everyone:
 
 | Scenario | Pirate wins | Security wins | Draws |
 |---|---|---|---|
-| `skirmish` (raiders v officers) | 13 | 13 | 4 |
-| `meet` | 10 | 18 | 2 |
-| `swarm` (8 v 4) | 19 | 6 | 5 |
-| `crowd` | 10 | 16 | 4 |
-| `elite` (elites v operators) | 12 | 16 | 2 |
-| `mismatch` (elites v guards) | 16 | 11 | 3 |
-| `shotguns` | 1 | 28 | 1 |
+| `skirmish` (raiders v officers) | 8 | 18 | 4 |
+| `meet` | 12 | 14 | 4 |
+| `swarm` (8 v 4) | 26 | 2 | 2 |
+| `crowd` | 6 | 20 | 4 |
+| `elite` (elites v operators) | 6 | 22 | 2 |
+| `mismatch` (elites v guards) | 21 | 7 | 2 |
+| `shotguns` | 0 | 27 | 3 |
 
 By tier in `skirmish`, each against the other side's tier 1:
 
 | Tier | Security v raiders (sec wins–losses) | Pirates v officers (pirate wins–losses) |
 |---|---|---|
-| 0 | 10–18 | 6–20 |
-| 1 | 13–13 | 13–13 |
-| 2 | 18–9 | 13–9 (8 draws) |
-| 3 | 22–6 | 16–12 |
+| 0 | 8–18 | 6–22 |
+| 1 | 18–8 | 8–18 |
+| 2 | 22–4 | 13–14 |
+| 3 | 21–7 | 18–7 |
 
-Like against like: thugs v guards 11–16, veterans v tacticals 10–16, elites v operators 13–15.
+Like against like: thugs v guards 6–20, raiders v officers 8–18, veterans v tacticals 11–16, elites v operators 7–22. Security win every same-tier fight now: they're fireteams with the contact drill and, from tier 2, covering fire, holding cover against pirates who must cross 25 m of the court to reach them. Tacticals and operators spend 14–15% of their time in cover, down from about 20%: they now choose cover at their gun's distance and move up to it.
 
 With the tiers this close in numbers, results move by a few fights from one batch of 30 to the next: treat a difference of 3 or 4 as noise.
 
 **Still open**
-- **Shotgunners can't cross the court.** In `shotguns`, rushers lose 1–28 even bounding and closing in. They cross 25 m of floor with too little cover to bound between, against riflemen holding cover. Mixed in with riflemen (`skirmish`), they get in.
+- **Shotgunners can't cross the court.** In `shotguns`, rushers lose 0–27 even bounding and closing in. They cross 25 m of floor with too little cover to bound between, against riflemen holding cover. Mixed in with riflemen (`skirmish`), they get in.
 - **Pirates ignore a `hold` role.** The pirate doctrine pushes them regardless, so `standoff` is now a pirate push.

@@ -12,6 +12,7 @@
 //             putting fire on him, bound cover to cover, rush him when he's reloading; the top tier (action heroes) come at him from two
 //             ways and grenade him out of where he's gone to ground.
 // Who has which: js/combatlab.ts (a side's skill), js/spaceserver.ts (by the run's level: tierOf).
+import { WEAPONS } from './data.js';
 export type DocFac = 'sec' | 'pir';
 // What the better of them know to do (think reads these: js/server.ts). The numbers between tiers differ only a little; what sets a
 // veteran apart from a thug is what he does.
@@ -20,14 +21,18 @@ export type DocFac = 'sec' | 'pir';
 //             (the rest take a moment, and the first time, the moment it takes to come awake to it)
 //   displace  fights from one spot a few bursts, or is hit there, and moves to another (the enemy has it zeroed)
 //   tacReload tops up in every lull, not only when half spent, and not while the man beside him is reloading
-//   bound     moves up on the enemy cover to cover, one at a time, the rest watching (security's advance; pirates' push)
+//   bound     moves up on the enemy cover to cover, one at a time, the rest watching (security's advance; pirates' push), and
+//             in a fireteam doesn't leave cover till one of the team's putting fire on the enemy
 //   focus     picks the target who can't shoot back just now (reloading, hurt) and the one his side's already on
-//   base      one of a push stops and puts long bursts on the enemy while the rest move (fire and movement), in turns
+//   cover     covering fire, a fireteam's: one of a team moving in the open or reloading, another of it who can see the enemy (the
+//             best placed, the longest gun) stops and puts long bursts on him till it's done (js/server.ts teamTick)
+//   reach     fights where their gun works: pushers close to their gun's distance (an SMG right in, a long gun not at all), cover's
+//             chosen at it, security with a short gun move up when the enemy's past it, and nobody wastes rounds far past it
 //   exploit   the enemy reloading or pinned: on him now, whatever the heat
 //   flank     every other one bounds to cover off to the side of the line the rest come in on: he's shot at from two ways
 //   flush     carries grenades and puts one where the enemy's gone to ground
 //   fallback  no cover to be had near him: back to some farther off, not down on a knee in the open
-export type DocSkill = 'callout' | 'preaim' | 'displace' | 'tacReload' | 'bound' | 'focus' | 'base' | 'exploit' | 'flank' | 'flush' | 'fallback';
+export type DocSkill = 'reach' | 'callout' | 'preaim' | 'displace' | 'tacReload' | 'bound' | 'focus' | 'cover' | 'exploit' | 'flank' | 'flush' | 'fallback';
 export interface Doc {
   fac: DocFac; tier: number; name: string;
   acc: number; tempo: number; speed: number; reload: number; spot: number; steady: number; // (on their def: aim, the trigger's tempo, pace, reloads, how fast they spot, nerve)
@@ -44,17 +49,17 @@ export interface Doc {
 export const Doctrine = (() => {
   const SEC: (Partial<Doc> & { k: DocSkill[] })[] = [
     { name: 'Guard', acc: 0.92, tempo: 1.1, speed: 1.0, reload: 1.08, spot: 0.95, steady: 1.0, cover: 0.8, kneel: true, moveFire: 0.6, burst: 1, advance: 0, k: [] },
-    { name: 'Officer', acc: 0.97, tempo: 1.03, speed: 1.0, reload: 1.02, spot: 1.0, steady: 0.9, cover: 0.4, kneel: true, moveFire: 0.62, burst: 1, advance: 0, k: ['callout'] },
-    { name: 'Tactical', acc: 1.03, tempo: 0.97, speed: 1.02, reload: 0.95, spot: 1.05, steady: 0.8, cover: 0, kneel: true, moveFire: 0.66, burst: 1, advance: 0, firstShot: true, k: ['callout', 'preaim', 'displace', 'tacReload', 'fallback'] },
-    { name: 'Operator', acc: 1.08, tempo: 0.92, speed: 1.05, reload: 0.9, spot: 1.1, steady: 0.7, cover: 0, kneel: true, moveFire: 0.7, burst: 1, advance: 6, firstShot: true, k: ['callout', 'preaim', 'displace', 'tacReload', 'fallback', 'bound', 'focus'] },
+    { name: 'Officer', acc: 0.97, tempo: 1.03, speed: 1.0, reload: 1.02, spot: 1.0, steady: 0.9, cover: 0.4, kneel: true, moveFire: 0.62, burst: 1, advance: 0, k: ['callout', 'reach'] },
+    { name: 'Tactical', acc: 1.03, tempo: 0.97, speed: 1.02, reload: 0.95, spot: 1.05, steady: 0.8, cover: 0, kneel: true, moveFire: 0.66, burst: 1, advance: 0, firstShot: true, k: ['callout', 'cover', 'reach', 'preaim', 'displace', 'tacReload', 'fallback'] },
+    { name: 'Operator', acc: 1.08, tempo: 0.92, speed: 1.05, reload: 0.9, spot: 1.1, steady: 0.7, cover: 0, kneel: true, moveFire: 0.7, burst: 1, advance: 6, firstShot: true, k: ['callout', 'cover', 'reach', 'preaim', 'displace', 'tacReload', 'fallback', 'bound', 'focus'] },
   ];
   const PIR: (Partial<Doc> & { k: DocSkill[] })[] = [
     { name: 'Thug', acc: 0.92, tempo: 1.08, speed: 1.0, reload: 1.08, spot: 0.95, steady: 1.05, close: 8, pushSp: 0.8, weave: 0.4, heatPin: 1.0, heatGo: 0.4, pinMax: 7, moveFire: 0.55, supMove: 0, burst: 1.2, k: [] },
-    { name: 'Raider', acc: 0.97, tempo: 1.03, speed: 1.02, reload: 1.02, spot: 1.0, steady: 0.95, close: 7, pushSp: 0.85, weave: 0.45, heatPin: 1.15, heatGo: 0.45, pinMax: 6, moveFire: 0.58, supMove: 1.5, burst: 1.2, k: ['callout', 'base'] },
-    { name: 'Veteran', acc: 1.03, tempo: 0.97, speed: 1.04, reload: 0.95, spot: 1.05, steady: 0.85, close: 6, pushSp: 0.9, weave: 0.5, heatPin: 1.3, heatGo: 0.5, pinMax: 5, moveFire: 0.62, supMove: 2, burst: 1.25, k: ['callout', 'base', 'bound', 'exploit', 'tacReload'] },
-    { name: 'Elite', acc: 1.08, tempo: 0.92, speed: 1.08, reload: 0.9, spot: 1.1, steady: 0.75, close: 5, pushSp: 0.95, weave: 0.55, heatPin: 1.45, heatGo: 0.55, pinMax: 4, moveFire: 0.66, supMove: 2.5, burst: 1.3, k: ['callout', 'base', 'bound', 'exploit', 'tacReload', 'flank', 'flush', 'focus'] },
+    { name: 'Raider', acc: 0.97, tempo: 1.03, speed: 1.02, reload: 1.02, spot: 1.0, steady: 0.95, close: 7, pushSp: 0.85, weave: 0.45, heatPin: 1.15, heatGo: 0.45, pinMax: 6, moveFire: 0.58, supMove: 1.5, burst: 1.2, k: ['callout', 'cover', 'reach'] },
+    { name: 'Veteran', acc: 1.03, tempo: 0.97, speed: 1.04, reload: 0.95, spot: 1.05, steady: 0.85, close: 6, pushSp: 0.9, weave: 0.5, heatPin: 1.3, heatGo: 0.5, pinMax: 5, moveFire: 0.62, supMove: 2, burst: 1.25, k: ['callout', 'cover', 'reach', 'bound', 'exploit', 'tacReload'] },
+    { name: 'Elite', acc: 1.08, tempo: 0.92, speed: 1.08, reload: 0.9, spot: 1.1, steady: 0.75, close: 5, pushSp: 0.95, weave: 0.55, heatPin: 1.45, heatGo: 0.55, pinMax: 4, moveFire: 0.66, supMove: 2.5, burst: 1.3, k: ['callout', 'cover', 'reach', 'bound', 'exploit', 'tacReload', 'flank', 'flush', 'focus'] },
   ];
-  const ALL: DocSkill[] = ['callout', 'preaim', 'displace', 'tacReload', 'bound', 'focus', 'base', 'exploit', 'flank', 'flush', 'fallback'];
+  const ALL: DocSkill[] = ['reach', 'callout', 'preaim', 'displace', 'tacReload', 'bound', 'focus', 'cover', 'exploit', 'flank', 'flush', 'fallback'];
   function of(fac: DocFac, tier: number): Doc {
     const t = Math.max(0, Math.min(3, tier | 0)), { k, ...b } = (fac === 'sec' ? SEC : PIR)[t];
     const sk = Object.fromEntries(ALL.map((n) => [n, k.includes(n)])) as Record<DocSkill, boolean>;
@@ -76,6 +81,8 @@ export const Doctrine = (() => {
     if (D.fac === 'pir' && d.hunt == null) d.hunt = true;
     if (D.sk.flush && d.pellets <= 1) d.nades = true; // (the best of the pirates carry grenades)
     if (D.fac === 'pir' && d.pellets > 1) { D.sk.bound = true; D.close = Math.min(D.close, Math.max(2.5, d.range * 0.4)); } // (a shotgun's no use across a room: any pirate with one goes cover to cover, and right in)
+    if (d.eff == null) { const w = WEAPONS[d.wpn]; d.eff = Math.max(4, Math.min(40, (w && w.range ? w.range : d.range) * 0.6)); }
+    d.range = Math.min(d.range, Math.max(d.eff * 2.5, 9)); // (and how far it reaches at all: the gun's, not only the type's (an SMG on a rifleman's type)) // (where their gun works: how far, as they'd reckon it)
     e.doc = D; e.heat = 0;
   }
   return { of, apply, facOf, tierOf, SEC, PIR, ALL };

@@ -125,7 +125,7 @@ export const CombatLab = (() => {
         { const df = Doctrine.facOf(sd.wear), sk = sd.skill == null ? 1 : sd.skill; if (df && sk >= 0) Doctrine.apply(e, df, sk); else e.doc = null; } // (their way of fighting, at the side's skill: tier 1 unless it says) e.title = sv.titleOf(e); e.drawn = !sd.slung; e.yaw = Math.atan2(-(to.x - e.x), -(to.z - e.z));
         e.ally = si === pv; // (on your side: you're no target of theirs, and they're not a hostile left)
         e.home = { x: e.x, y: e.y || 0, z: e.z };
-        if (sd.role === 'hold') { e.guard = true; e.post = { x: e.x, y: e.y || 0, z: e.z, yaw: e.yaw }; }
+        if (sd.role === 'hold') { e.post = { x: e.x, y: e.y || 0, z: e.z, yaw: e.yaw }; }
         else if (sd.role === 'push') { const px = to.x + (Math.random() - 0.5) * 3, pz = to.z + (Math.random() - 0.5) * 3; e.raid = true; e.bold = true; e.post = { x: px, y: to.y, z: pz, yaw: e.yaw, flow: sv.flowTo(px, to.y, pz) }; e.home = { x: px, y: to.y, z: pz }; }
         if (sd.alert) sv.alertEnemy(e, false);
         R.ents[e.id] = { side: si, type, wear: sd.wear, name: e.title || e.def.name, doc: e.doc ? e.doc.name + ' ' + e.doc.tier : '', wpn: e.def.wpn, range: e.def.range, hp0: e.hp, role: sd.role, x0: r2(e.x), z0: r2(e.z) };

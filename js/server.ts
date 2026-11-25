@@ -1985,6 +1985,7 @@ export const Server = {
     e.flinchT = Math.max(0, (e.flinchT || 0) - dt);
     e.sup = Math.max(0, (e.sup || 0) - dt * 0.3); e.shock = Math.max(0, (e.shock || 0) - dt * 0.35); // (rattled, and getting over it)
     if (e.doc) {
+      this.teamTick(e);
       e.heat = Math.max(0, (e.heat || 0) * Math.exp(-dt * 0.35) - dt * 0.03); // (how hot it is round them, cooling: doctrine)
       const D0 = e.doc; // (a pusher gone to ground: up again once it's cooled, or after a while whatever it's like)
       if (D0.push && e.pinned && ((e.heat || 0) < D0.heatGo || this.clock - (e.pinAt || 0) > D0.pinMax)) { e.pinned = false; e.heat = Math.min(e.heat || 0, D0.heatGo); }
@@ -2190,21 +2191,23 @@ export const Server = {
       let baseNow = false, rush = false;
       if (D && D.push && !bo && !po && !bs && !held) {
         // (exploit: he's reloading, or pinned: on him now, whatever it's like round them)
-        rush = D.sk.exploit && d < 16 && this.exposed(p);
+        const eff = this.effOf(e), longGun = D.sk.reach && eff >= 25; // (reach: a long gun doesn't close in: it fights from where it reaches)
+        rush = D.sk.exploit && d < Math.min(16, eff + 4) && this.exposed(p);
         if (rush && e.pinned) { e.pinned = false; e.heat = Math.min(e.heat || 0, D.heatGo); }
         if (e.pinned) { /* (up again: above, at the top) */ }
         else if (!rush && (e.heat || 0) > D.heatPin) { e.pinned = true; e.pinAt = this.clock; e.cover = null; e.inCover = false; e.coverT = 0; e.hop = null; }
-        pushNow = !e.pinned && d > (rush ? 2.5 : D.close) && e.reloadT <= 0;
+        pushNow = !e.pinned && d > (rush ? 2.5 : D.sk.reach ? (longGun ? eff * 0.8 : Math.min(D.close, Math.max(2.5, eff * 0.45))) : D.close) && e.reloadT <= 0;
         rush = rush && pushNow;
         if (rush && this.clock - (e.rushAt ?? -9) > 1) CombatLab.skill(this, e, 'exploit'); if (rush) e.rushAt = this.clock;
-        // (base of fire: one of them stops and puts fire on him while the rest push, in turns)
-        if (pushNow && !rush && D.sk.base && def.pellets <= 1 && this.baseFire(e)) { baseNow = true; pushNow = false; e.baseT = this.clock + 0.3; }
+        // (covering fire: their team's put them on it while another of them moves (teamTick): they stop and fire on him)
+        if (pushNow && !rush && (e.baseT ?? 0) > this.clock) { baseNow = true; pushNow = false; }
+        if (longGun && !pushNow && !rush) e.stand = this.clock + 0.3;
         if (pushNow && e.cover && !(e.hop && e.cover === e.hop.c && !rush)) { e.cover = null; e.inCover = false; e.peek = false; e.leanOut = 0; }
         if (rush) e.hop = null;
       }
       if (D && D.fac === 'sec' && !e.cover) e.coverT = Math.min(e.coverT, e.sawCov ? 1.5 : D.cover);
       e.sawCov = true;
-      const coverOk = usesCover && !pushNow && (!D || !D.push || e.pinned || e.reloadT > 0);
+      const coverOk = usesCover && !pushNow && (!D || !D.push || e.pinned || e.reloadT > 0 || (e.stand ?? 0) > this.clock);
       // Cover: move to a spot with a crate between us and the target, crouch, pop up to shoot. (Behind a borrowed shield, still
       // looking now and then: cover of their own found, they leave him for it.) None to be had: in behind a shield man near, if any
       if (!bo && !po && (!bs || e.shieldBy != null) && coverOk && !e.cover && e.coverT <= 0 && !held) {
@@ -2229,8 +2232,10 @@ export const Server = {
         mx = 0; mz = 0; // (security who know their business: seen in the open, they stop and put a burst on them first, then go for cover)
       } else if (baseNow) {
         mx = 0; mz = 0; // (the base of fire: where they stand, fire on him)
+      } else if (D && D.fac === 'sec' && D.sk.reach && (D.sk.displace || D.sk.bound) && !e.order && d > this.effOf(e) * 1.5 && e.reloadT <= 0 && (e.heat || 0) < 0.5 && (e.inCover || e.hop) && (e.hopMv = this.hopStep(e, st.p, true, true))) {
+        mx = e.hopMv[0]; mz = e.hopMv[1]; sp = e.hopMv[2]; if (this.clock - (e.reachAt ?? -9) > 4) CombatLab.skill(this, e, 'reach'); e.reachAt = this.clock; // (reach: he's past where their gun works, it's quiet enough: up to cover nearer him)
       } else if (pushNow) {
-        const h = D!.sk.bound && !rush ? this.hopStep(e, st.p, false) : null; // (bound: cover to cover, a pause and a burst at each)
+        const h = (D!.sk.bound || (D!.sk.reach && d > this.effOf(e) * 2)) && !rush ? this.hopStep(e, st.p, false) : null; // (bound: cover to cover, a pause and a burst at each; reach: so too a short gun still far off)
         if (h) { mx = h[0]; mz = h[1]; sp = h[2]; }
         else { const pm2 = this.pushMove(e, st.p[0], st.p[1], st.p[2], d, dt, D!); mx = pm2[0]; mz = pm2[1]; sp = rush ? 1 : D!.pushSp; }
       } else if (bs) {
@@ -2276,7 +2281,8 @@ export const Server = {
       }
 
       // shooting: from cover, stand up first (a short window where the head is exposed)
-      if (d < def.range && e.drawT <= 0 && !e.flinchT && !scr) {
+      const far = !!(D && D.sk.reach && d > this.effOf(e) * 2.2 && !((e.baseT ?? 0) > this.clock) && !sup); // (reach: far past where it works, no rounds wasted (unless it's covering fire))
+      if (d < def.range && e.drawT <= 0 && !e.flinchT && !scr && !far) {
         e.cool -= dt;
         const ready = def.aimTime ? e.aiming || e.cool <= 0 : e.cool <= 0;
         if (e.inCover && ready && !e.peek) { e.peek = true; e.peekT = this.PEEK.UP; e.peekOut = this.PEEK.MIN; e.peekDone = false; }
@@ -2980,7 +2986,7 @@ export const Server = {
       for (const l of all) {
         const n = size.get(l.id) || 0;
         if (l === e || !this.leads(l) || rank(l) <= rank(e) || n < 2 || n >= T.N) continue;
-        const d = dist(l, e); if (d > T.R || !this.sameHull(l, e)) continue;
+        const d = dist(l, e); if (d > T.R || !this.sameHull(l, e) || this.foe(l, e) || !l.ally !== !e.ally) continue; // (never one of the other side's)
         if (n * 100 + d < bs) { bs = n * 100 + d; best = l; }
       }
       if (best) { if (this.leads(e)) size.delete(e.id); e.team = best.id; size.set(best.id, (size.get(best.id) || 0) + 1); }
@@ -2990,7 +2996,7 @@ export const Server = {
     // as even as they can be (5: 3 and 2, not 4 and 1); the highest-ranked of them lead, and each of the others goes to the nearest
     // leader with room
     const grp = left.map((_, i) => i), root = (i: number): number => (grp[i] === i ? i : (grp[i] = root(grp[i])));
-    for (let i = 0; i < left.length; i++) for (let j = i + 1; j < left.length; j++) if (dist(left[i], left[j]) <= T.R && this.sameHull(left[i], left[j])) grp[root(i)] = root(j);
+    for (let i = 0; i < left.length; i++) for (let j = i + 1; j < left.length; j++) if (dist(left[i], left[j]) <= T.R && this.sameHull(left[i], left[j]) && !this.foe(left[i], left[j]) && !left[i].ally === !left[j].ally) grp[root(i)] = root(j);
     const clusters = new Map<number, Enemy[]>();
     left.forEach((e, i) => { const r = root(i); if (!clusters.has(r)) clusters.set(r, []); clusters.get(r)!.push(e); });
     for (const C of clusters.values()) {
@@ -3455,13 +3461,14 @@ export const Server = {
     if (e.def.shield) return null; // (a handheld shield is their cover: they stand behind it and fight)
     const L = Level, map = this.map!, def = e.def, ground = this.ground(), now = Math.hypot(e.x - st.p[0], e.z - st.p[2]); // (now: how far off the police are)
     let best: EnemyCover | null = null, bs = 1e9;
+    const rch = e.doc && e.doc.sk.reach && !e.order ? this.effOf(e) * 0.7 : 0;
     const here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - (e.y || 0)) < 1.5 && !(SpaceData.ON && SpaceSv.offLimits(e, q.x, q.z)); // (on their own floor; not in a ship's shelter unless they're of it)
     for (const c of map.cover as FlPt[]) {
       const d = Math.hypot(c.x - e.x, c.z - e.z);
       if (d > far || !here(c)) continue;
       const dt = Math.hypot(c.x - st.p[0], c.z - st.p[2]);
       if (dt < 4 || dt > def.range * 0.9 || (ground && dt < now - 1)) continue; // (on the ground: none nearer the police than where they are)
-      const score = d * (e.doc && e.doc.fac === 'sec' ? 1.6 : 1) + Math.abs(dt - def.pref) * 0.4; // (security: the nearest that'll do, not a run for a better one)
+      const score = d * (e.doc && e.doc.fac === 'sec' ? 1.6 : 1) + (rch ? Math.abs(dt - rch) * 0.8 + Math.max(0, dt - rch / 0.7) * 1.5 : Math.abs(dt - def.pref) * 0.4); // (security: the nearest that'll do, not a run for a better one; reach: at their gun's distance)
       if (score >= bs || !this.coverProtects(c as EnemyCover, st) || this.avoided(e, c)) continue;
       let claimed = false;
       for (const o of this.enemies.values()) if (o !== e && !o.down && o.hp > 0 && ((o.cover && Math.hypot(o.cover.x - c.x, o.cover.z - c.z) < 1.2) || Math.hypot(o.x - c.x, o.z - c.z) < 0.9)) { claimed = true; break; } // (someone's going there, or standing on it)
@@ -3893,6 +3900,47 @@ export const Server = {
   },
   // someone of a side's gone down: it's hot round them (doctrine's heat) for their own within 15 m
   // ---- doctrine's skills (js/doctrine.ts sk)
+  // where their gun works (js/doctrine.ts apply: eff): the type's own preferred distance for someone with no doctrine
+  effOf(e: Enemy) { return e.def.eff || e.def.pref * 2; },
+  // A fireteam's brain (covering fire: sk.cover), a few times a second for each team that has it. Anyone of it moving in the open, reloading,
+  // or waiting to move (wantCover), while one of them can see the enemy: the best placed of the rest who can (in cover, not reloading, the
+  // longest gun, whoever's at it already) is put on covering fire for a moment (baseT: he stops, long bursts, short pauses). Bounding
+  // movers wait for it (hopStep: covered).
+  TEAMBR: { T: 0.25, HOLD: 0.6 },
+  teamTick(e: Enemy) {
+    if (e.team == null || !e.doc || !e.doc.sk.cover) return;
+    const map = this.map as any, br: Map<number, { at: number; cov: number | null; since: number }> = map.tbr || (map.tbr = new Map());
+    let b = br.get(e.team); if (!b) br.set(e.team, (b = { at: -9, cov: null, since: 0 }));
+    if (this.clock - b.at < this.TEAMBR.T) return;
+    b.at = this.clock;
+    const ms: Enemy[] = [];
+    for (const o of this.enemies.values()) if (o.team === e.team && o.doc && o.doc.sk.cover && this.able(o) && o.armed && !o.order) ms.push(o);
+    if (ms.length < 2 || !ms.some((o) => o.canSee)) { b.cov = null; return; }
+    // (in need of it: reloading, waiting to leave cover, or out in the open on the move. A pirate pushing fires as he goes: only one bounding
+    // from cover to cover needs it, or one pushing into fire (heat))
+    const moving = (o: Enemy) => o.reloadT > 0 || (o.wantCov ?? -9) > this.clock - 0.3 || (this.clock - (o.movedAt ?? -9) < 0.2 && !o.inCover && (o.doc!.fac === 'sec' || !!o.hop || (o.heat || 0) > 0.4));
+    const need = ms.filter(moving);
+    if (!need.length) { b.cov = null; return; }
+    let best: Enemy | null = null, bs = -1e9;
+    for (const o of ms) {
+      if (!o.canSee || o.reloadT > 0 || (need.length === 1 && need[0] === o) || o.tgtD > Math.min(o.def.range, this.effOf(o) * 1.8)) continue; // (and one whose gun reaches him)
+      if (o.doc!.fac === 'sec' && !o.inCover && this.clock - (o.movedAt ?? -9) < 0.3) continue; // (security: one who's settled, not one on his way to cover)
+      const cur = b.cov === o.id, long = cur && this.clock - b.since > 4; // (taken in turns: 4 s or so each, when there's another who can)
+      const sc = (o.inCover ? 3 : 0) + this.effOf(o) / 10 + (cur ? (long ? -4 : 2) : 0) - (this.clock - (o.movedAt ?? -9) < 0.3 ? 1 : 0);
+      if (sc > bs) { bs = sc; best = o; }
+    }
+    if (!best) { b.cov = null; return; }
+    if (b.cov !== best.id) { b.since = this.clock; CombatLab.skill(this, best, 'cover', { for: need.map((o) => o.id) }); }
+    b.cov = best.id; best.baseT = this.clock + this.TEAMBR.HOLD;
+  },
+  // one of their team's on covering fire just now (and firing: or about to)
+  covered(e: Enemy) {
+    if (e.team == null) return true; // (no team: nobody to wait for)
+    const b = ((this.map as any).tbr as Map<number, { cov: number | null }> | undefined)?.get(e.team), o = b && b.cov != null ? this.enemies.get(b.cov) : null;
+    if (!o) { let any = false; for (const q of this.enemies.values()) if (q !== e && q.team === e.team && q.doc && q.doc.sk.cover && this.able(q) && q.canSee) { any = true; break; } return !any; } // (nobody of theirs who could: no use waiting)
+    return o !== e && (o.baseT ?? 0) > this.clock && this.clock - (o.firedAt ?? -9) < 1.2;
+  },
+  wantCover(e: Enemy) { e.wantCov = this.clock; },
   // the rest of their side near them (of the same doctrine's faction, not a foe, up and in the fight)
   mates(e: Enemy, r: number): Enemy[] {
     const out: Enemy[] = [];
@@ -3924,16 +3972,6 @@ export const Server = {
   exposed(p: any) { if (!p) return false; const n = p.npc; return n ? n.reloadT > 0 || !!n.pinned || n.flinchT > 0 : !!(p.st && p.st.rl != null && p.st.rl >= 0); },
   // a spot they moved off (displace): not again for a while
   avoided(e: Enemy, c: { x: number; z: number }) { return !!e.avoidCov && this.clock - (e.dispAt ?? -99) < 10 && Math.hypot(c.x - e.avoidCov.x, c.z - e.avoidCov.z) < 2.5; },
-  // base of fire: one of a side's pushers at a time (3-5 s each, and not again for 4), while there's someone else of theirs to push
-  baseFire(e: Enemy) {
-    const map = this.map as any, bases: Map<string, { id: number; until: number }> = map.bases || (map.bases = new Map()), key = (e.side ?? 'x') + ':' + e.doc!.fac;
-    const b = bases.get(key);
-    if (b && b.id === e.id) { if (this.clock < b.until) return true; bases.delete(key); e.baseCd = this.clock + 4; return false; }
-    if (b && this.clock < b.until) { const h = this.enemies.get(b.id); if (h && !h.down && h.hp > 0 && h.canSee) return false; }
-    if (this.clock < (e.baseCd || 0) || !this.mates(e, 20).some((o) => o.canSee || (o.lostT || 0) < 5)) return false;
-    bases.set(key, { id: e.id, until: this.clock + 3 + Math.random() * 2 }); CombatLab.skill(this, e, 'base');
-    return true;
-  },
   // bound (security's advance): one of a side moving at a time, till they're at their next cover (or 4 s); the rest watch
   boundTurn(e: Enemy) {
     const map = this.map as any, bnd: Map<string, { id: number; until: number }> = map.bnd || (map.bnd = new Map()), key = (e.side ?? 'x') + ':' + e.doc!.fac;
@@ -3968,7 +4006,7 @@ export const Server = {
     return best;
   },
   // a bound's step: to the next cover at a run, a moment there (down behind it, up for a burst), then on. null: no cover on the way (they go as they would)
-  hopStep(e: Enemy, tp: number[], adv: boolean): [number, number, number] | null {
+  hopStep(e: Enemy, tp: number[], adv: boolean, own = false): [number, number, number] | null {
     const L = Level, map = this.map!;
     let h = e.hop;
     if (h && this.clock > h.until) { if (e.cover === h.c) { e.cover = null; e.inCover = false; } h = e.hop = null; }
@@ -3977,11 +4015,14 @@ export const Server = {
       if (this.clock < (e.hopCd || 0)) return null;
       const c = this.hopCover(e, tp);
       if (!c) { e.hopCd = this.clock + 1; return null; }
+      // (bound, in a fireteam: not out of cover till one of the team's putting fire on him, or a moment's wait for it)
+      if (e.doc && e.doc.sk.bound && e.inCover && !this.covered(e)) { if (e.waitCov == null) e.waitCov = this.clock; if (this.clock - e.waitCov < 1.5) { this.wantCover(e); return [0, 0, 0]; } }
+      if (e.waitCov != null && this.covered(e)) CombatLab.skill(this, e, 'covered'); e.waitCov = null;
       h = e.hop = { c, flow: L.flow(map, [L.src(map, c.x, c.y || 0, c.z)]), until: this.clock + 6, holdTo: 0 }; CombatLab.skill(this, e, 'hop');
       e.cover = null; e.inCover = false; e.peek = false; e.leanOut = 0;
     }
     const cd = Math.hypot(h.c.x - e.x, h.c.z - e.z);
-    if (cd < 0.35) { h.holdTo = this.clock + (adv ? 0.5 : 0.6 + Math.random() * 0.7); h.until = h.holdTo + 0.1; e.cover = h.c; e.inCover = true; e.covIn = this.clock; if (adv) this.boundDone(e); return [0, 0, 0]; }
+    if (cd < 0.35) { h.holdTo = this.clock + (adv ? 0.5 : 0.6 + Math.random() * 0.7); h.until = h.holdTo + 0.1; e.cover = h.c; e.inCover = true; e.covIn = this.clock; if (adv && !own) this.boundDone(e); return [0, 0, 0]; }
     const step = cd > 1.6 ? L.flowStep(map, h.flow, e.x, e.z, e.y) : null, tx = step ? step.x : h.c.x, tz = step ? step.z : h.c.z;
     let mx = tx - e.x, mz = tz - e.z; const m = Math.hypot(mx, mz) || 1; mx /= m; mz /= m;
     e.inCover = false;
