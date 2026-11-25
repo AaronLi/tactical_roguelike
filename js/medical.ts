@@ -27,7 +27,7 @@ export const Med = (() => {
     pills: { name: 'Painkillers', fixes: 'pain', where: 'any', time: 2, size: [1, 1], price: 90, stack: 4, desc: 'A dose: two minutes without pain throwing your aim. Doesn\'t fix anything.' },
   };
   const BLEED_K = 0.5; // everyone bleeds at this share of the rates below (suspects too: js/server.ts BLEED_K)
-  const DRAIN = { light: 0.35, heavy: 2.2, massive: 8, gut: 0.08 }; // blood per second, before BLEED_K (massive: gone in about 25 s)
+  const DRAIN = { light: 0.35, heavy: 2.2, massive: 8, gut: 0.08, gutNpc: 0.6, heart: 35 }; // blood per second, before BLEED_K (massive: gone in about 25 s; heart: a few seconds, down or not)
   const PK = 120; // painkillers, seconds
   const BAG = 40; // a blood bag, % blood
   const DOWNABLE = 40; // this much blood or less: the next hit puts you down
@@ -36,10 +36,12 @@ export const Med = (() => {
   // blood lost at once to a wound, per point of damage (the torso bleeds most; the head's a different matter)
   const HIT_BLOOD: Record<string, number> = { head: 0, thorax: 0.55, stomach: 0.55, limb: 0.35, frag: 0.3 };
 
-  function newBody() {
+  // npc: an NPC's body, which takes the three wounds yours is spared (a massive internal bleed, a gut wound's, and the
+  // heart's: wrecked, the blood's gone in seconds). The rest is the same body.
+  function newBody(npc = false) {
     const parts: Record<string, MedPart> = {};
     for (const [k, , max] of PARTS) parts[k] = { hp: max, max, light: false, heavy: false, massive: false, frac: false, tq: false, lung: false, gut: false, spine: false, org: {} }; // org: organ id -> share of it gone (0..1)
-    return { parts, blood: 100, pk: 0 } as MedBody;
+    return (npc ? { parts, blood: 100, pk: 0, npc: true } : { parts, blood: 100, pk: 0 }) as MedBody;
   }
   // the part a zone hit lands on (arms and legs: a side, or the one given)
   function partOf(zone: string, side?: string) {
@@ -79,12 +81,13 @@ export const Med = (() => {
     b.blood = Math.max(Math.min(b.blood, 1), b.blood - dmg * HIT_BLOOD[isLimb(part) ? 'limb' : part === 'head' ? 'thorax' : part]);
     for (const [id, d, hp] of organs || []) p.org[id] = Math.min(1, (p.org[id] || 0) + d / hp);
     if (E.has('dead')) { b.parts.head.hp = 0; return 'dead'; }
-    // if (E.has('massive')) p.massive = true;
+    if (b.npc && E.has('massive')) p.massive = true; // (not yours: nothing you carry stops one)
     if (E.has('heavy')) { p.heavy = true; if (isLimb(part)) p.tq = false; } // (a new wound past the tourniquet)
     if (E.has('light') && !p.heavy) bleed(p);
     if (E.has('frac')) { if (isLimb(part)) p.frac = true; else { const pl = (organs || []).find(([id]: [string, number, number]) => id === 'pelvisL' || id === 'pelvisR'); b.parts[pl ? 'leg' + pl[0].slice(-1) : Math.random() < 0.5 ? 'legL' : 'legR'].frac = true; } } // (the pelvis: the leg on its side won't take your weight)
     if (E.has('lung')) b.parts.thorax.lung = true;
-    // if (E.has('gut')) p.gut = true;
+    if (b.npc && E.has('gut')) p.gut = true;
+    if (b.npc && E.has('cardiac')) b.heart = true;
     // (a spinal hit lower than the neck doesn't paralyse an officer: it's its damage and bleeding, like any other. The
     // neck's is the end: 'dead', above. p.spine stays in the state for its format.)
     if (E.has('out')) b.blood = Math.min(b.blood, UNCON); // (the heart wrecked: you black out where you stand)
@@ -104,9 +107,9 @@ export const Med = (() => {
   // blood lost per second (down: slower, see DOWN_K)
   function drainOf(b: MedBody, down: boolean) {
     let d = 0;
-    for (const p of Object.values(b.parts)) d += (p.light ? DRAIN.light * Math.max(1, p.ln || 1) : 0) + (p.heavy ? DRAIN.heavy : 0) + (p.massive ? DRAIN.massive : 0) + (p.gut ? DRAIN.gut : 0);
+    for (const p of Object.values(b.parts)) d += (p.light ? DRAIN.light * Math.max(1, p.ln || 1) : 0) + (p.heavy ? DRAIN.heavy : 0) + (p.massive ? DRAIN.massive : 0) + (p.gut ? (b.npc ? DRAIN.gutNpc : DRAIN.gut) : 0);
     d *= BLEED_K;
-    return down ? d * DOWN_K : d;
+    return (down ? d * DOWN_K : d) + (b.heart ? DRAIN.heart * BLEED_K : 0); // (a wrecked heart: lying still doesn't slow it)
   }
   // down: seconds until you've bled out, or null when nothing's bleeding (stable)
   function bleedOut(b: MedBody) { const d = drainOf(b, true); return d > 0 ? b.blood / d : null; }

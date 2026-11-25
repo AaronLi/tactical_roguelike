@@ -1,7 +1,7 @@
 // Types js/medical.ts shares with the other files: declared here, globally, so any file can name them whether it's a
 // script or (docs/modules-plan.md) a module. What makes and uses them is in js/medical.ts.
 
-interface MedBody { parts: Record<string, MedPart>; blood: number; pk: number; }
+interface MedBody { parts: Record<string, MedPart>; blood: number; pk: number; npc?: boolean; heart?: boolean; }
 
 // Injuries, for everyone: the officers and every NPC (js/server.ts bodyHit puts theirs on, as js/player.ts applyWounds puts yours).
 //

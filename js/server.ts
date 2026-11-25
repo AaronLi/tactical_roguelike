@@ -1017,7 +1017,7 @@ export const Server = {
     const def = this.equip(type, wear);
     const e: Enemy = {
       id: this.nextEid++, type, def, x, z, yaw: Math.random() * Math.PI * 2,
-      hp: 100, maxHp: 100, body: Med.newBody(), alert: false, // (a person, as you are: the medical body, js/medical.ts; hp is what it comes to, Med.overall)
+      hp: 100, maxHp: 100, body: Med.newBody(true), alert: false, // (a person, as you are: the medical body, js/medical.ts; hp is what it comes to, Med.overall)
       spot: 0, tgt: null, tgtD: 99, canSee: false,
       percT: Math.random() * 0.3, cool: 1, burstLeft: 0, aiming: false, aimT: 0, strafe: 0, strafeT: 0,
       idleT: Math.random() * 3, idleYaw: 0, pendingAlert: -1, lostT: 0, lastHit: null,
@@ -1645,7 +1645,7 @@ export const Server = {
   // ---- the body: an NPC's is the medical one, as an officer's (js/medical.ts): seven parts, blood, bleeds, fractures, a lung.
   // Every harm goes onto it as it goes onto yours: a round's wounds (Med.wound), fragments and a fireball (Med.hit), bleeding
   // (Med.tick). What it leaves them (hp, strength, down, out, dead, limping, shaking) is read off it: bodySync.
-  bodyOf(e: Enemy): MedBody { return e.body || (e.body = Med.newBody()); },
+  bodyOf(e: Enemy): MedBody { return e.body || (e.body = Med.newBody(true)); },
   worseFate(a: string | null, b: string | null) { const R: Record<string, number> = { down: 1, out: 2, dead: 3 }; return (R[b || ''] || 0) > (R[a || ''] || 0) ? b : a; },
   // what a hit message does to their body: the round's wounds (each its part, its damage, what it did, the organs: js/player.ts
   // hitEnemy), a blast's fragments (d: spread as they are over you, js/player.ts takeDamage), a fireball (tb: burns and blast, as

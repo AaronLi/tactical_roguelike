@@ -293,6 +293,11 @@ What only a screen shows (marks, holes, the replay's path) isn't kept, and handh
 - aim and pace: `Med.aimPenalty`, `Med.speedMult`;
 - vacuum: blood gone, 20% a second.
 
+Three wounds are NPCs' only (`Med.newBody(true)`); officers are spared them by choice:
+- a massive internal bleed (the aorta, an iliac artery, a torn liver, spleen or kidney): 4% of their blood a second;
+- a gut wound: 0.3% a second;
+- a wrecked heart: 17.5% a second on top of the rest, down or not (lying still doesn't slow it), so dead in seconds.
+
 `e.hp` is only what the body comes to (`Med.overall`, as your health's shown), kept for what reads it. There's no per-type health any more (a heavy's 150, the Kingpin's 600): what makes someone hard to put down is their armour.
 
 **How much tougher.** From a probe: rounds at a standing man's chest from 12 m, 60 men each. The old rule counted down at about 31% health.
