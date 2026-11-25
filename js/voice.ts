@@ -32,7 +32,7 @@ export interface Pose {
   burst?: number;           // a stop: the burst when it opens
   vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
 }
-export interface VoiceOpts { sr?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
+export interface VoiceOpts { sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
   const LIP0 = 40; // the lips: the last 4 segments
@@ -255,7 +255,9 @@ export const Voice = (() => {
 
   // ---- render: a phoneme string (space-separated: "a s a", or [ph, seconds] pairs) to samples
   function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
-    const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
+    // size: the tract's length against the 16 cm it's built for (1.08: a bigger man's, every resonance 8% lower). The 44 segments
+    // stay; the tract is run that much slower and what it makes resampled to the output's rate, so the time and the pitch keep.
+    const srOut = o.sr || 48000, size = o.size ?? 1.05, sr = srOut / size, f0 = o.pitch || 90, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
     const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
@@ -356,7 +358,14 @@ export const Voice = (() => {
     // normalised to a peak of 0.9
     let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(out[i]));
     if (pk > 0) for (let i = 0; i < n; i++) out[i] *= 0.9 / pk;
-    return { samples: out, sr, segs: segs.map((s) => ({ ph: s.ph, t0: s.t0, t1: s.t1 })) };
+    // to the output's rate (Catmull-Rom between the tract's samples)
+    let res = out;
+    if (Math.abs(sr - srOut) > 1e-6) {
+      const m = Math.floor((n / sr) * srOut); res = new Float32Array(m);
+      const at = (i: number) => out[Math.max(0, Math.min(n - 1, i))];
+      for (let j = 0; j < m; j++) { const x = (j * sr) / srOut, i = Math.floor(x), u = x - i, p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2); res[j] = p1 + 0.5 * u * (p2 - p0 + u * (2 * p0 - 5 * p1 + 4 * p2 - p3 + u * (3 * (p1 - p2) + p3 - p0))); }
+    }
+    return { samples: res, sr: srOut, segs: segs.map((s) => ({ ph: s.ph, t0: s.t0, t1: s.t1 })) };
   }
 
   // ---- for the fitting (tools/voice_render.mjs --fit): a static shape's resonances, from the tract's impulse response

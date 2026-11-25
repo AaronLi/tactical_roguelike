@@ -11,7 +11,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
 import { Voice } from '../dist/js/voice.js';
 const argv = process.argv.slice(2), arg = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
-const out = arg('--out', 'scratch/voice'), opts = { pitch: +arg('--pitch', 105), tense: +arg('--tense', 0.8), rate: +arg('--rate', 1.3), accent: arg('--accent', 'general') };
+const out = arg('--out', 'scratch/voice'), opts = { pitch: +arg('--pitch', 90), size: +arg('--size', 1.05), tense: +arg('--tense', 0.8), rate: +arg('--rate', 1.3), accent: arg('--accent', 'general') };
 // Hillenbrand, Getty, Clark & Wheeler (1995), the men's means: F1, F2, F3 (Hz); the schwa a usual middle
 const HILL = { i: [342, 2322, 3000], I: [427, 2034, 2684], e: [476, 2089, 2691], E: [580, 1799, 2605], ae: [588, 1952, 2601], a: [768, 1333, 2522], O: [652, 997, 2538], o: [497, 910, 2459], U: [469, 1122, 2434], u: [378, 997, 2343], V: [623, 1200, 2550], 3: [474, 1379, 1710], '@': [500, 1500, 2500] };
 const LIPS = { u: [0.3, 0.7], U: [0.5, 0.9], o: [0.4, 0.8], O: [0.6, 1.0], 3: [0.6, 1.0] };

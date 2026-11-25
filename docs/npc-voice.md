@@ -38,6 +38,13 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `Voice.render(seq, { pitch, tense })` returns samples. It's plain arithmetic with no Web Audio, so the same code runs in the page and in node. A one-second utterance takes about 100 ms to render.
 
+## How low
+
+- **`pitch`** is the voice's fundamental, 90 Hz by default (a low man's; it was 105).
+- **`size`** is the tract's length against the 16 cm it's built for: 1.05 by default (every resonance 5% lower, a bigger man's), 1.1 to 1.15 for a big one. The tract keeps its 44 segments: it's run that much slower and resampled to the output's rate, so durations and pitch don't change with it.
+
+Both have sliders in `voice.html` and flags in the tool (`--pitch`, `--size`).
+
 ## Pauses and the walkie-talkie
 
 `_` is a pause of 0.32 s, its own length whatever the pace (`_:0.5` for another). A length after a colon works in the tool's `--say` too.
