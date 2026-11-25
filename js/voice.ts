@@ -85,6 +85,7 @@ export const Voice = (() => {
   };
   // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
   PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
+  const PAUSE = 0.32; // _ : a pause between words or phrases, seconds (or _:0.5)
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
 
   // ---- accents: what an accent does to the phonemes and the tune.
@@ -147,6 +148,17 @@ export const Voice = (() => {
 
   // ---- a little DSP: noise, a bandpass (RBJ biquad)
   function rng(seed: number) { let a = seed | 0 || 1; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // a biquad of any of the usual kinds (RBJ's cookbook): lowpass, highpass, a peak (gain in dB)
+  function biquad(sr: number, kind: 'lp' | 'hp' | 'peak', f: number, q: number, db = 0) {
+    const w = (2 * Math.PI * f) / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * q), A = Math.pow(10, db / 40);
+    let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number;
+    if (kind === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+    else if (kind === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+    else { b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A; }
+    b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    return (x: number) => { const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
+  }
   function bandpass(sr: number, f: number, q: number) {
     const w = (2 * Math.PI * f) / sr, al = Math.sin(w) / (2 * q), a0 = 1 + al;
     const b0 = al / a0, b2 = -al / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - al) / a0;
@@ -214,7 +226,7 @@ export const Voice = (() => {
       let ph = Array.isArray(s) ? s[0] : s; const given = Array.isArray(s) ? s[1] : null, st = ph.startsWith("'"); if (st) ph = ph.slice(1);
       if (!PH[ph] && ph !== '_') throw new Error('voice: no phoneme ' + ph);
       const vowel = PH[ph] && PH[ph].kind === 'vowel', stressed = vowel && (marked ? st : ph !== '@');
-      const dur = (given ?? (PH[ph] ? PH[ph].dur * (vowel ? (stressed ? acc.len : marked ? 0.8 : 1) : 1) : 0.1)) / (rate * acc.rate);
+      const dur = ph === '_' ? (given ?? PAUSE) : (given ?? PH[ph].dur * (vowel ? (stressed ? acc.len : marked ? 0.8 : 1) : 1)) / (rate * acc.rate); // (a pause is its own length, whatever the pace)
       const rw = vowel && acc.rw[ph] && (stressed || acc.always.includes(ph)) ? acc.rw[ph] : null;
       g++;
       if (rw) for (const [p, k, over] of rw) items.push({ ph: p, dur: dur * k, over, st: stressed, g });
@@ -238,7 +250,7 @@ export const Voice = (() => {
   // ---- render: a phoneme string (space-separated: "a s a", or [ph, seconds] pairs) to samples
   function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
     const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
-    const list = typeof seq === 'string' ? seq.trim().split(/\s+/) : seq;
+    const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
     const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), target = new Float64Array(N);
@@ -355,5 +367,32 @@ export const Voice = (() => {
     pk.bw = bw;
     return pk;
   }
-  return { render, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
+  // ---- the walkie-talkie: what's said, keyed up and sent over a cheap radio. The squelch of the key going down (a burst of
+  // band-limited noise), the voice through the radio's band (steep below 350 Hz and above 2.8 kHz, a lift round 1.6 kHz where
+  // the little speaker rings), overdriven (he's close to the mic and the set's cheap: soft-clipped, which also squashes it
+  // level), coarse (an 8-bit-ish quantising), a hiss under it all while the key's down, and the squelch tail when he lets go.
+  // As js/audio.ts radio does for its synthesized bark (the same bursts: 2.4 kHz at the key, 2 kHz at the release).
+  function radio(x: Float32Array, sr: number, o: { drive?: number; hiss?: number; seed?: number } = {}) {
+    const rnd = rng(o.seed ?? 11), drive = o.drive ?? 4, hiss = o.hiss ?? 0.03;
+    const pre = 0.12, post = 0.11, n = Math.ceil((pre + post) * sr) + x.length, y = new Float32Array(n), off = Math.round(pre * sr);
+    const band = [biquad(sr, 'hp', 350, 0.7), biquad(sr, 'hp', 350, 0.7), biquad(sr, 'lp', 2800, 0.7), biquad(sr, 'lp', 2800, 0.7), biquad(sr, 'peak', 1600, 1.2, 5)];
+    const post2 = [biquad(sr, 'hp', 300, 0.7), biquad(sr, 'lp', 3200, 0.7)]; // (after the clipping: its harmonics band-limited again, as the set's own speaker would)
+    const nzF = [biquad(sr, 'hp', 500, 0.7), biquad(sr, 'lp', 3500, 0.7)];
+    const sq = (at: number, len: number, f: number, amp: number) => { const bp = bandpass(sr, f, 2), a = Math.round(at * sr), m = Math.round(len * sr); for (let i = 0; i < m && a + i < n; i++) { const e = Math.min(1, i / (0.004 * sr)) * Math.exp(-i / (len * sr * 0.45)); y[a + i] += bp(rnd() * 2 - 1) * amp * e * 3; } };
+    const q = 1 / 96; // (the quantising step)
+    for (let i = 0; i < n; i++) {
+      const j = i - off; let v = j >= 0 && j < x.length ? x[j] : 0;
+      for (const f of band) v = f(v);
+      v = Math.tanh(v * drive) / Math.tanh(drive);
+      const key = i > 0.06 * sr && i < n - 0.06 * sr ? 1 : 0; let h = rnd() * 2 - 1; for (const f of nzF) h = f(h);
+      v = Math.round((v + h * hiss * key) / q) * q; // (coarse, then band-limited again: the grain stays in the radio's band)
+      for (const f of post2) v = f(v);
+      y[i] = v;
+    }
+    sq(0, 0.07, 2400, 0.35); sq((n / sr) - post + 0.01, 0.09, 2000, 0.3);
+    let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(y[i]));
+    if (pk > 0) for (let i = 0; i < n; i++) y[i] *= 0.9 / pk;
+    return y;
+  }
+  return { radio, render, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
 })();

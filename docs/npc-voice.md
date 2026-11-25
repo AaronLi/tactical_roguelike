@@ -37,6 +37,19 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `Voice.render(seq, { pitch, tense })` returns samples. It's plain arithmetic with no Web Audio, so the same code runs in the page and in node. A one-second utterance takes about 100 ms to render.
 
+## Pauses and the walkie-talkie
+
+`_` is a pause of 0.32 s, its own length whatever the pace (`_:0.5` for another). A length after a colon works in the tool's `--say` too.
+
+`Voice.radio(samples, sr)` is a line said over a cheap walkie-talkie, in the style of the game's `Audio.radio`:
+- the squelch of the key going down (noise round 2.4 kHz), and its tail when he lets go (2 kHz);
+- the voice through the radio's band: steep below 350 Hz and above 2.8 kHz, with a lift round 1.6 kHz where the little speaker rings;
+- overdriven (he's close to the mic and the set's cheap), which also squashes it level;
+- a hiss under it while the key's down;
+- coarse quantising, band-limited again so the grain stays in the radio's band.
+
+It's on a checkbox in `voice.html`, and `--radio` in the tool.
+
 ## Accents
 
 `accent` (`js/voice.ts` ACCENTS) is what an accent does to the phonemes and the tune. Mark a stressed vowel with `'` (`k 'O n t 'ae k t`); with no marks, every full vowel counts as stressed.

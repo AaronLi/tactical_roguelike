@@ -3,6 +3,7 @@
 //                                                                          a s a, ...): <out>/<name>.wav, all of them one after another in
 //                                                                          <out>/all.wav, and a spectrogram of each (<name>.png, by ffmpeg)
 //   node tools/voice_render.mjs --say "h E l o"                            one utterance (space-separated phonemes, ' before a stressed vowel): <out>/say.wav
+//   --radio                                                                over a walkie-talkie (Voice.radio)
 //   --accent southern                                                      in an accent (js/voice.ts ACCENTS: general, southern)
 //   node tools/voice_render.mjs --formants                                 each vowel's resonances against the men's measured means
 //   node tools/voice_render.mjs --fit                                      search the tongue and lips for each vowel's formants (paste into js/voice.ts PH)
@@ -51,8 +52,8 @@ if (argv.includes('--formants') || argv.includes('--fit')) {
 }
 fs.mkdirSync(out, { recursive: true });
 if (argv.includes('--say')) {
-  const r = Voice.render(arg('--say', 'a'), opts), f = path.join(out, 'say.wav'); wav(f, r.samples, r.sr); spectro(f, path.join(out, 'say.png'));
-  console.log(f, (r.samples.length / r.sr).toFixed(2) + ' s');
+  const r = Voice.render(arg('--say', 'a'), opts), f = path.join(out, 'say.wav'), x = argv.includes('--radio') ? Voice.radio(r.samples, r.sr) : r.samples; wav(f, x, r.sr); spectro(f, path.join(out, 'say.png'));
+  console.log(f, (x.length / r.sr).toFixed(2) + ' s');
   process.exit(0);
 }
 // every phoneme: the vowels held, the consonants between a's
