@@ -144,63 +144,83 @@ A frame's row also carries `heat`, and its flags include `moving` and `pinned`.
 
 `js/doctrine.ts` gives a ship's people (uniform `civil` or `navy`) the security doctrine and pirates the pirate doctrine, each at a skill tier from 0 to 3. In missions the tier follows the run's level: 0 up to level 3, 1 from level 4, 2 from 7, 3 from 10. It is applied the first time they think (`js/server.ts`). In the lab it comes from the side's skill.
 
-The numbers go onto their own def: aim, the trigger's tempo (hesitation, pauses, aim time), pace, reload time, how fast they spot someone, nerve, range and burst length. The behaviour is in `think`.
+The tiers differ a little in numbers and mostly in what they know to do. The numbers go onto their own def: aim, the trigger's tempo (hesitation, pauses, aim time), pace, reload time, how fast they spot someone, nerve and burst length. They differ by under 10% from one end of the tiers to the other. The skills (`sk` on the doctrine) are read in `think`, and each use is an event in the recording (`skill`, counted per side in the summary and in `tools/combat_lab.mjs`'s table).
 
 **Security: calm, cover first.**
 - They go for cover at once when they see a foe, and choose the nearest cover that will do rather than run for a better spot.
 - Out of sight, they take cover against where the foe was last seen and wait there. They no longer walk back to a post across open floor.
 - With no cover, they kneel where they are instead of strafing.
-- From tier 2, if they see a foe in the open within range, they stop and fire a burst first, then move to cover.
-- Operators (tier 3): after 6 s of quiet they move up on where the enemy was, at a walk with their gun up.
 
-| Tier | Name | Aim | Tempo | Pace | Reload | Nerve (morale loss) | Range |
+| Tier | Name | Aim | Tempo | Pace | Reload | Nerve (morale loss) | Skills |
 |---|---|---|---|---|---|---|---|
-| 0 | Guard | 0.85 | 1.2 | 0.95 | 1.15 | 1.0 | 1 |
-| 1 | Officer | 1.0 | 1.0 | 1.0 | 1.0 | 0.8 | 1 |
-| 2 | Tactical | 1.15 | 0.85 | 1.05 | 0.85 | 0.55 | 1.1 |
-| 3 | Operator | 1.35 | 0.6 | 1.15 | 0.65 | 0.3 | 1.25 |
+| 0 | Guard | 0.92 | 1.1 | 1.0 | 1.08 | 1.0 | none; 0.8 s before they look for cover |
+| 1 | Officer | 0.97 | 1.03 | 1.0 | 1.02 | 0.9 | callout |
+| 2 | Tactical | 1.03 | 0.97 | 1.02 | 0.95 | 0.8 | callout, preaim, displace, tacReload, fallback; a burst before moving for cover |
+| 3 | Operator | 1.08 | 0.92 | 1.05 | 0.9 | 0.7 | all of tier 2, plus bound and focus; they advance after 6 s of quiet |
 
 **Pirates: aggressive pushers.**
 - While they can see their target, they push at him (by a flow field, weaving), firing as they go, until they're within `close`.
 - When they lose sight, they keep coming toward where he was. From tier 1 they put blind fire there as they advance (`supMove` seconds).
 - **Heat** builds from rounds going past them, hits, and friends going down within 15 m, and cools over a few seconds. At `heatPin` they go to ground: into cover (searched for every second, held out of sight too), or down on a knee. They push again below `heatGo`, or after `pinMax` seconds whatever it's like.
 - If they have had nobody in sight for 10 s, they head for where they'd guess by ear the nearest foe is: within 40 m, about 4 m off, renewed every 6 s.
+- A pirate with a shotgun bounds at any tier and closes to within 3.5 m.
 
-| Tier | Name | Aim | Tempo | Pace | Aim on the move | Close to | Go to ground at | Longest pin | Blind fire after losing him |
-|---|---|---|---|---|---|---|---|---|---|
-| 0 | Thug | 0.8 | 1.15 | 1.0 | 0.5 | 9 m | 0.9 | 9 s | none |
-| 1 | Raider | 0.95 | 1.0 | 1.05 | 0.6 | 8 m | 1.1 | 7 s | 1.5 s |
-| 2 | Veteran | 1.05 | 0.85 | 1.15 | 0.75 | 6 m | 1.4 | 5 s | 2.5 s |
-| 3 | Elite | 1.2 | 0.7 | 1.3 | 0.9 | 4 m | 1.8 | 3.5 s | 3.5 s |
+| Tier | Name | Aim | Tempo | Pace | Aim on the move | Close to | Go to ground at | Longest pin | Blind fire | Skills |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | Thug | 0.92 | 1.08 | 1.0 | 0.55 | 8 m | 1.0 | 7 s | none | none |
+| 1 | Raider | 0.97 | 1.03 | 1.02 | 0.58 | 7 m | 1.15 | 6 s | 1.5 s | callout, base |
+| 2 | Veteran | 1.03 | 0.97 | 1.04 | 0.62 | 6 m | 1.3 | 5 s | 2 s | callout, base, bound, exploit, tacReload |
+| 3 | Elite | 1.08 | 0.92 | 1.08 | 0.66 | 5 m | 1.45 | 4 s | 2.5 s | all of tier 2, plus flank, flush, focus |
 
-Three changes apply to everyone:
+**The skills**
+
+| Skill | Who | What they do |
+|---|---|---|
+| callout | officers+, raiders+ | Seeing the enemy, they tell their side within 25 m where he is, at most every 1.2 s. Those not yet alert come awake; those alert but blind turn to it. |
+| preaim | tacticals+ | Seen again after half a second out of sight, where their gun was already pointing (within 25°): they fire at once, skipping even the hesitation of coming alert. Everyone else with a doctrine takes 0.2–0.4 s to find him over the sights, 0.25 s more if he comes from somewhere they weren't looking. |
+| displace | tacticals+ | After 3–4 bursts from one spot, or a hit there, they move to another (not within 2.5 m of it for 10 s); at most every 5 s. |
+| tacReload | tacticals+, veterans+ | After 1.5 s with nobody in sight, they top up below 70% of a magazine (the rest wait for half empty), but not while someone of theirs within 10 m is reloading. |
+| fallback | tacticals+ | With no cover within 16 m, they look out to 28 m rather than kneel in the open. |
+| bound | operators, veterans+, any pirate with a shotgun | Cover to cover: the next spot 1.5–9 m off and at least 2.5 m nearer the enemy, at a run, then 0.6–1.3 s there (down, up for a burst), then on. Operators bound one at a time while the rest watch from cover. |
+| focus | operators, elites | They prefer a target who is reloading (5 m "nearer" in their choice), hurt (3 m), or one their side's already shooting (3 m). |
+| base | raiders+ (not shotguns) | One of a side's pushers at a time stops for 3–5 s and puts long bursts on the enemy, with shorter pauses, while the rest move; then another takes a turn. |
+| exploit | veterans+ | The enemy is reloading (you, or one of theirs), pinned or flinching, within 16 m: they rush him to 2.5 m at full pace, heat or not. |
+| flank | elites | Every other one picks bound cover that's off to one side of the line the rest come in on, so the enemy is shot at from two directions. |
+| flush | elites | They carry grenades (rifles and SMGs). With the enemy 6–18 m off and out of sight for 1.5–8 s, they throw one where he was. |
+
+The first try at flank swung every other elite wide across open floor, weaving. It cost them: 14–14 against officers, against 18–7 with no flank at all. Choosing cover off the line instead gives 17–9. Fire discipline (letting the gun settle between shots, not firing on the move past 10 m) was tried on tacticals and operators and taken out: they fired half as many rounds and won less.
+
+These apply to everyone:
 - A round fired at someone of the other side now suppresses the other side's people near its line, as an officer's round does (`suppressBy`). Before, NPC-on-NPC fire was never felt.
 - Anyone with a doctrine shoots worse on the move (`moveFire`).
+- A team's first to see someone suppresses while the rest wait for his opening burst (the contact drill). If he's out of his gun's range he can't, so he's no longer held: shotgunners used to stand at 10 m for seconds, waiting.
 - In the lab, being downed in a fight against you doesn't end the run: F6 stands you up again, whole, for the next fight.
 
-## Results after the doctrine revisions (30 fights each, seed 9, level 3, tier 1 unless named)
+## Results (30 fights each, seed 9, level 3, tier 1 unless named)
 
-| Scenario | Pirate wins | Security wins | Draws | Pirates: mvfire / pinned / cover | Security: cover / accuracy |
-|---|---|---|---|---|---|
-| `skirmish` | 8 | 19 | 3 | 78% / 11% / 4% | 33% / 13% (pirates 6%) |
-| `meet` | 3 | 22 | 5 | 75% / 18% / 5% | 17% / 8% |
-| `swarm` (8 v 4) | 26 | 2 | 2 | 83% / 7% / 2% | 35% / 13% |
-| `crowd` | 4 | 25 | 1 | 81% / 10% / 3% | 41% / 14% |
-| `elite` (tiers 3 v 3) | 15 | 14 | 1 | 84% / 2% / 1% | 25% / 20% |
-| `mismatch` (tiers 3 v 0) | 25 | 4 | 1 | 93% / 2% / 1% | 22% / 11% |
-
-In `skirmish`, by tier (40 fights each):
-
-| Pirates | Security | Pirate wins | Security wins |
+| Scenario | Pirate wins | Security wins | Draws |
 |---|---|---|---|
-| raiders (1) | guards (0) | 16 | 22 |
-| raiders (1) | operators (3) | 5 | 33 |
+| `skirmish` (raiders v officers) | 13 | 13 | 4 |
+| `meet` | 10 | 18 | 2 |
+| `swarm` (8 v 4) | 19 | 6 | 5 |
+| `crowd` | 10 | 16 | 4 |
+| `elite` (elites v operators) | 12 | 16 | 2 |
+| `mismatch` (elites v guards) | 16 | 11 | 3 |
+| `shotguns` | 1 | 28 | 1 |
 
-Before the revisions, security spent 44% of their alert time kneeling in the open with no cover, and walked back to their posts across open floor. Now:
-- They spend 51–55% of it in cover.
-- Pirates went from 4–7% of their time in cover to 75–93% of their rounds fired on the move.
-- Draws, mostly stalemates of pirates dug in at their objective, fell from 8 in 30 to 1–3.
+By tier in `skirmish`, each against the other side's tier 1:
+
+| Tier | Security v raiders (sec wins–losses) | Pirates v officers (pirate wins–losses) |
+|---|---|---|
+| 0 | 10–18 | 6–20 |
+| 1 | 13–13 | 13–13 |
+| 2 | 18–9 | 13–9 (8 draws) |
+| 3 | 22–6 | 16–12 |
+
+Like against like: thugs v guards 11–16, veterans v tacticals 10–16, elites v operators 13–15.
+
+With the tiers this close in numbers, results move by a few fights from one batch of 30 to the next: treat a difference of 3 or 4 as noise.
 
 **Still open**
-- **Shotgunners can't cross the court.** In `shotguns`, rushers (any tier) cross 25 m of open floor and lose 0–28, firing about 3 rounds a fight. They need cover-to-cover bounding.
+- **Shotgunners can't cross the court.** In `shotguns`, rushers lose 1–28 even bounding and closing in. They cross 25 m of floor with too little cover to bound between, against riflemen holding cover. Mixed in with riflemen (`skirmish`), they get in.
 - **Pirates ignore a `hold` role.** The pirate doctrine pushes them regardless, so `standoff` is now a pirate push.

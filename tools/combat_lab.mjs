@@ -75,6 +75,9 @@ const tbl = names.map((nm, i) => {
   const ss = rows.map((r) => r.sides[i]), w = rows.filter((r) => r.winner === i).length;
   const t = { name: nm, wins: w, left: mean(ss.map((s) => s.left / Math.max(1, s.n))), shots: mean(ss.map((s) => s.shots)), acc: mean(ss.filter((s) => s.acc != null).map((s) => s.acc)), dmg: mean(ss.map((s) => s.dmg)), kills: mean(ss.map((s) => s.kills)), react: mean(ss.filter((s) => s.react != null).map((s) => s.react)), cover: mean(ss.map((s) => s.coverK)), pin: mean(ss.map((s) => s.pinK || 0)), mv: mean(ss.filter((s) => s.mvK != null).map((s) => s.mvK)), closed: mean(ss.filter((s) => s.closed != null).map((s) => s.closed)), nearest: mean(ss.filter((s) => s.nearest != null).map((s) => s.nearest)) };
   console.log(`${nm.padEnd(11)} ${String(w).padStart(4)}  ${pct(t.left)}  ${t.shots.toFixed(0).padStart(5)}  ${pct(t.acc)}  ${t.dmg.toFixed(0).padStart(5)}  ${t.kills.toFixed(1).padStart(4)}  ${t.react == null ? '  -  ' : (t.react.toFixed(2) + 's').padStart(5)}  ${pct(t.cover)}  ${pct(t.pin)}  ${pct(t.mv)}  ${t.closed == null ? '   -' : t.closed.toFixed(1).padStart(5)}m ${t.nearest == null ? '   -' : t.nearest.toFixed(1).padStart(5)}m`);
+  const sk = {}; for (const s of ss) for (const [k, n] of Object.entries(s.sk || {})) sk[k] = (sk[k] || 0) + n;
+  t.sk = Object.fromEntries(Object.entries(sk).map(([k, n]) => [k, +(n / ss.length).toFixed(1)]));
+  if (Object.keys(t.sk).length) console.log(`${''.padEnd(11)} skills a fight: ${Object.entries(t.sk).map(([k, n]) => `${k} ${n}`).join(', ')}`);
   return t;
 });
 const draws = rows.filter((r) => r.winner == null).length, dur = mean(rows.map((r) => r.t));

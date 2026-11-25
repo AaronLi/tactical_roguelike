@@ -49,7 +49,7 @@ export const CombatLab = (() => {
   const PCOLS = ['id', 'x', 'z', 'y', 'yaw', 'hp', 'flags'], PF = { crouch: 1, prone: 2, down: 4, dead: 8, lean: 16, seated: 32 };
 
   interface Ent { side: number; type: string; wear: string; name: string; doc: string; wpn: string; range: number; hp0: number; role: Role; x0: number; z0: number }
-  interface Stat { shots: number; rounds: number; hitsN: number; dmg: number; kills: number; downs: number; sawAt: number | null; firstShot: number | null; alertAt: number | null; engAt: number | null; coverT: number; crouchT: number; moveD: number; aliveT: number; endAt: number | null; by: string | null; hitBy: number; dmgTaken: number; lastX: number; lastZ: number; fate: string; mvShots: number; pinT: number; near0: number | null; near: number }
+  interface Stat { shots: number; rounds: number; hitsN: number; dmg: number; kills: number; downs: number; sawAt: number | null; firstShot: number | null; alertAt: number | null; engAt: number | null; coverT: number; crouchT: number; moveD: number; aliveT: number; endAt: number | null; by: string | null; hitBy: number; dmgTaken: number; lastX: number; lastZ: number; fate: string; mvShots: number; pinT: number; near0: number | null; near: number; sk?: Record<string, number> }
   interface Run {
     i: number; sc: string; t: number; tNext: number; over: number | null; why: string | null; winner: number | null;
     ents: Record<string, Ent>; lastBy: Record<string, string | null>; out: Set<string>; frames: any[]; events: any[]; st: Record<string, Stat>; prev: Map<string, any>; shots: { t: number; e: number; tg: string; f: number[] }[];
@@ -162,6 +162,12 @@ export const CombatLab = (() => {
     const s = stat(R, e.id); s.shots++; if (sv.clock - (e.movedAt ?? -9) < 0.15) s.mvShots++; s.rounds += e.def.pellets || 1; if (s.firstShot == null) s.firstShot = R.t;
     R.shots.push({ t: R.t, e: e.id, tg, f: from }); if (R.shots.length > 400) R.shots.shift();
     ev(R, 'fire', { e: e.id, tg, f: from.map(r2), to: to.map(r2), ch: r2(chance), d: r2(d), ks: r2(ks), bl: blind ? 1 : 0, mag: e.mag });
+  }
+  // one of doctrine's skills used (js/doctrine.ts sk: callout, preaim, displace, tacReload, bound, base, exploit, flank, flush): counted per side
+  function skill(sv: any, e: any, k: string, d?: any) {
+    const R = run; if (!R || R.over != null || R.mapRef !== sv.map || !R.ents[e.id]) return;
+    const s = stat(R, e.id); s.sk = s.sk || {}; s.sk[k] = (s.sk[k] || 0) + 1;
+    ev(R, 'skill', Object.assign({ e: e.id, k }, d || {}));
   }
   // settled between two sides (fire's npc branch): how many pellets landed, whether the way to the chest was clear
   function npcHit(sv: any, e: any, o: any, n: number, clear: boolean) {
@@ -280,17 +286,17 @@ export const CombatLab = (() => {
 
   // ---- the fight's numbers: per person and per side
   function summary(R: Run) {
-    const per: Record<string, any> = {}, sides = R.sides.map((sd, i) => ({ name: sd.name, n: 0, left: 0, shots: 0, rounds: 0, hits: 0, dmg: 0, kills: 0, react: [] as number[], cover: 0, alive: 0, mv: 0, pin: 0, closed: [] as number[], nearest: [] as number[] }));
+    const per: Record<string, any> = {}, sides = R.sides.map((sd, i) => ({ name: sd.name, n: 0, left: 0, shots: 0, rounds: 0, hits: 0, dmg: 0, kills: 0, react: [] as number[], cover: 0, alive: 0, mv: 0, pin: 0, closed: [] as number[], nearest: [] as number[], sk: {} as Record<string, number> }));
     for (const [id, en] of Object.entries(R.ents)) {
       const s = stat(R, id), react = s.engAt != null && s.firstShot != null && s.firstShot >= s.engAt - SAMPLE ? r2(Math.max(0, s.firstShot - s.engAt)) : null, spot = s.sawAt != null && s.alertAt != null && s.alertAt >= s.sawAt ? r2(s.alertAt - s.sawAt) : null; // (react: first seeing one of them in range while alert to their first round; spot: first sight of anyone to alert)
       per[id] = { side: en.side, type: en.type, name: en.name, wpn: en.wpn, role: en.role, shots: s.shots, rounds: s.rounds, hits: s.hitsN, acc: s.rounds ? r2(s.hitsN / s.rounds) : null, dmg: r2(s.dmg), kills: s.kills, sawAt: s.sawAt == null ? null : r2(s.sawAt), firstShot: s.firstShot == null ? null : r2(s.firstShot), react, spot, alertAt: s.alertAt == null ? null : r2(s.alertAt), fate: s.fate, mvK: s.shots ? r2(s.mvShots / s.shots) : null, pinK: s.aliveT ? r2(s.pinT / s.aliveT) : 0, closed: s.near0 == null ? null : r2(s.near0 - s.near), nearest: s.near < 1e9 ? r2(s.near) : null, coverK: s.aliveT ? r2(s.coverT / s.aliveT) : 0, crouchK: s.aliveT ? r2(s.crouchT / s.aliveT) : 0, moved: r2(s.moveD), alive: s.fate === 'up', endAt: s.endAt == null ? null : r2(s.endAt), by: s.by, taken: r2(s.dmgTaken), hitBy: s.hitBy };
-      const sd = sides[en.side]; sd.n++; if (s.fate === 'up') sd.left++; sd.shots += s.shots; sd.rounds += s.rounds; sd.hits += s.hitsN; sd.dmg += s.dmg; sd.kills += s.kills; if (react != null) sd.react.push(react); sd.cover += s.coverT; sd.alive += s.aliveT; sd.mv += s.mvShots; sd.pin += s.pinT; if (s.near0 != null) { sd.closed.push(s.near0 - s.near); sd.nearest.push(s.near); }
+      const sd = sides[en.side]; sd.n++; if (s.fate === 'up') sd.left++; sd.shots += s.shots; sd.rounds += s.rounds; sd.hits += s.hitsN; sd.dmg += s.dmg; sd.kills += s.kills; if (react != null) sd.react.push(react); sd.cover += s.coverT; sd.alive += s.aliveT; sd.mv += s.mvShots; sd.pin += s.pinT; if (s.near0 != null) { sd.closed.push(s.near0 - s.near); sd.nearest.push(s.near); } if (s.sk) for (const [k, n] of Object.entries<number>(s.sk)) sd.sk[k] = (sd.sk[k] || 0) + (n as number);
     }
     const pl: Record<string, any> = {};
     for (const [id, s] of Object.entries(R.st)) if (id.startsWith('p:')) pl[id] = { hits: s.hitsN, dmg: r2(s.dmg), kills: s.kills, taken: r2(s.dmgTaken), hitBy: s.hitBy, dead: s.endAt != null };
     return {
       t: r2(R.over == null ? R.t : R.over), why: R.why, winner: R.winner, players: pl, per,
-      sides: sides.map((s) => ({ name: s.name, n: s.n, left: s.left, shots: s.shots, rounds: s.rounds, hits: s.hits, acc: s.rounds ? r2(s.hits / s.rounds) : null, dmg: r2(s.dmg), kills: s.kills, react: s.react.length ? r2(s.react.reduce((a, b) => a + b, 0) / s.react.length) : null, coverK: s.alive ? r2(s.cover / s.alive) : 0, mvK: s.shots ? r2(s.mv / s.shots) : null, pinK: s.alive ? r2(s.pin / s.alive) : 0, closed: s.closed.length ? r2(s.closed.reduce((a, b) => a + b, 0) / s.closed.length) : null, nearest: s.nearest.length ? r2(Math.min(...s.nearest)) : null })),
+      sides: sides.map((s) => ({ name: s.name, n: s.n, left: s.left, shots: s.shots, rounds: s.rounds, hits: s.hits, acc: s.rounds ? r2(s.hits / s.rounds) : null, dmg: r2(s.dmg), kills: s.kills, react: s.react.length ? r2(s.react.reduce((a, b) => a + b, 0) / s.react.length) : null, coverK: s.alive ? r2(s.cover / s.alive) : 0, mvK: s.shots ? r2(s.mv / s.shots) : null, pinK: s.alive ? r2(s.pin / s.alive) : 0, closed: s.closed.length ? r2(s.closed.reduce((a, b) => a + b, 0) / s.closed.length) : null, nearest: s.nearest.length ? r2(Math.min(...s.nearest)) : null, sk: s.sk })),
     };
   }
   function recOf(R: Run, room: any) { return { v: 1, i: R.i, sc: R.sc, o: spec ? spec.o : {}, sides: R.sides, pv: R.pv, room, ents: R.ents, flags: F, sample: SAMPLE, cols: COLS, pcols: PCOLS, pflags: PF, frames: R.frames, events: R.events, sum: summary(R), over: R.over, why: R.why, winner: R.winner }; }
@@ -309,5 +315,5 @@ export const CombatLab = (() => {
   }
   // while a level a fight against you's been set up in is live (loaded, or kept: the squad's ship's level steps too), no squad wipe (js/server.ts update)
   const holds = (sv: any) => { if (sv.phase === 'shop' || sv.phase === 'lobby') spec = null; const R = runs[runs.length - 1]; return !!spec && !!R && R.pv >= 0 && sv.phase === 'level'; }; // (back in the hangar: over)
-  return { SCENARIOS, holds, handle, tick, shot, npcHit, hit, playerHit, dump, setup, summary, get run() { return run; }, get runs() { return runs; }, get on() { return !!run; } };
+  return { SCENARIOS, holds, handle, tick, shot, skill, npcHit, hit, playerHit, dump, setup, summary, get run() { return run; }, get runs() { return runs; }, get on() { return !!run; } };
 })();
