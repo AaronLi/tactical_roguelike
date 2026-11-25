@@ -32,7 +32,7 @@ export interface Pose {
   burst?: number;           // a stop: the burst when it opens
   vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
 }
-export interface VoiceOpts { sr?: number; pitch?: number; tense?: number; loud?: number; seed?: number; }
+export interface VoiceOpts { sr?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
   const LIP0 = 40; // the lips: the last 4 segments
@@ -174,8 +174,8 @@ export const Voice = (() => {
   // ---- what's to be said, as a timeline of targets: a list of phonemes (with their durations) becomes the pose to
   // head for at each moment; the consonants filled in from the vowels next to them
   interface Seg { ph: string; t0: number; t1: number; pose: Required<Omit<Pose, 'burst' | 'vot' | 'c'>> & { c: [Place, number] | null; burst: number; vot: number }; kind: string; }
-  function plan(seq: (string | [string, number])[], lead = 0.12, tail = 0.15) {
-    const items = seq.map((s) => (Array.isArray(s) ? { ph: s[0], dur: s[1] } : { ph: s, dur: PH[s] ? PH[s].dur : 0.1 }));
+  function plan(seq: (string | [string, number])[], rate = 1, lead = 0.06, tail = 0.12) {
+    const items = seq.map((s) => (Array.isArray(s) ? { ph: s[0], dur: s[1] / rate } : { ph: s, dur: (PH[s] ? PH[s].dur : 0.1) / rate }));
     for (const it of items) if (!PH[it.ph] && it.ph !== '_') throw new Error('voice: no phoneme ' + it.ph);
     const vow = (k: number, dir: number) => { for (let j = k; j >= 0 && j < items.length; j += dir) if (PH[items[j].ph] && PH[items[j].ph].kind === 'vowel') return PH[items[j].ph]; return null; };
     const segs: Seg[] = []; let t = lead;
@@ -195,33 +195,49 @@ export const Voice = (() => {
   function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
     const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.6, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/) : seq;
-    const { segs, T } = plan(list);
+    const { segs, T } = plan(list, o.rate ?? 1.3);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), lf = lfShape(tense), target = new Float64Array(N);
     const aspF = bandpass(sr * 2, 1800, 0.6), fricF = bandpass(sr * 2, 2500, 0.5), fricF2 = bandpass(sr * 2, 6000, 0.7);
-    // the moving parts, eased toward their targets (the tongue slower than the lips and the tip; closures snap)
+    // Each phoneme's target is held through the middle of its time and lerped to the next one's across the boundary (eased in
+    // and out): the whole word one continuous motion of the tongue, lips, velum and voice. How much of a phoneme is held: a
+    // vowel its middle half; a stop from a third in to its end (it closes on the way in and opens at once: the burst); a
+    // glide (w, j, l, r) hardly at all, it's mostly the movement. Before the first phoneme and after the last, the mouth at rest.
+    const HOLD: Record<string, [number, number]> = { vowel: [0.25, 0.25], stop: [0.35, 0], nasal: [0.25, 0.25], fric: [0.2, 0.2], approx: [0.4, 0.4] };
+    type Key = { h0: number; h1: number; d: Float64Array; voice: number; asp: number; fric: number; vel: number };
+    const keys: Key[] = segs.map((g) => { const [a, b] = HOLD[g.kind], du = g.t1 - g.t0, P = g.pose; return { h0: g.t0 + a * du, h1: g.t1 - b * du, d: shape(new Float64Array(N), P.ti, P.td, P.lip, P.c), voice: P.voice, asp: P.asp, fric: g.kind === 'stop' ? 0 : P.fric, vel: P.vel }; }); // (a stop hisses as it opens, not as it shuts: below)
+    const rest = (g: Seg | undefined, at: number): Key => ({ h0: at, h1: at, d: g ? shape(new Float64Array(N), g.pose.ti, g.pose.td, Math.max(g.pose.lip, 0.8), null) : shape(new Float64Array(N), 20, 1.5, 1.2, null), voice: 0, asp: 0, fric: 0, vel: 0 });
+    if (segs.length) { keys.unshift({ ...keys[0], h0: segs[0].t0 - 0.04, h1: segs[0].t0 - 0.04, voice: 0, asp: 0, fric: 0 }); // (the mouth already in place for the first sound, silent)
+      keys.push(rest(segs[segs.length - 1], segs[segs.length - 1].t1 + 0.06)); }
+    const sm = (u: number) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+    // then eased a little more (a few ms: the corners rounded off, a closure pressed past touching so it shuts cleanly)
     const cur = { voice: 0, asp: 0, fric: 0, vel: 0 }; const dd = new Float64Array(N); shape(dd, 20, 1.5, 1.2, null);
     let phase = 0, burstAmp = 0, burstAt = -1, vib = 0, prevC: [Place, number] | null = null, prevLip = 1;
-    let si = 0, hp = 0, hpx = 0, wall = 0;
-    const kT = 1 - Math.exp(-1 / (0.035 * sr)), kFast = 1 - Math.exp(-1 / (0.012 * sr)), kSrc = 1 - Math.exp(-1 / (0.012 * sr));
+    let si = 0, ki = 0, hp = 0, hpx = 0, wall = 0;
+    const kT = 1 - Math.exp(-1 / (0.008 * sr)), kFast = 1 - Math.exp(-1 / (0.005 * sr)), kSrc = 1 - Math.exp(-1 / (0.006 * sr));
     for (let s = 0; s < n; s++) {
       const t = s / sr;
       while (si < segs.length - 1 && t >= segs[si].t1) si++;
       const sg = segs.length ? segs[Math.min(si, segs.length - 1)] : null, inside = sg && t >= sg.t0 && t < sg.t1;
       const P = sg ? sg.pose : null;
-      // the targets now: inside a segment its pose; before the first and after the last, the rest (silent)
-      let voiceT = 0, aspT = 0, fricT = 0, velT = 0, c: [Place, number] | null = null;
-      if (P && inside) {
-        shape(target, P.ti, P.td, P.lip, P.c); voiceT = P.voice; aspT = P.asp; fricT = P.fric; velT = P.vel; c = P.c;
-        // a voiceless stop's release: breath, then the voice (the vowel after it, unvoiced for vot seconds)
-      } else if (P) shape(target, P.ti, P.td, Math.max(P.lip, 0.8), null);
+      // the targets now: held, or between two keys
+      let voiceT = 0, aspT = 0, fricT = 0, velT = 0;
+      if (keys.length) {
+        while (ki < keys.length - 1 && t >= keys[ki + 1].h0) ki++;
+        const A = keys[ki], B = keys[Math.min(ki + 1, keys.length - 1)], u = t <= A.h1 || B === A ? 0 : sm((t - A.h1) / Math.max(1e-4, B.h0 - A.h1));
+        for (let i = 0; i < N; i++) target[i] = A.d[i] + (B.d[i] - A.d[i]) * u;
+        voiceT = A.voice + (B.voice - A.voice) * u; aspT = A.asp + (B.asp - A.asp) * u; fricT = A.fric + (B.fric - A.fric) * u; velT = A.vel + (B.vel - A.vel) * u;
+      }
+      const c = P && inside ? P.c : null;
+      // a voiceless stop's release: breath, then the voice (the vowel after it, unvoiced for vot seconds)
       const prev = segs[si - 1];
       if (P && inside && prev && prev.pose.vot && t - prev.t1 < prev.pose.vot) { voiceT = 0; aspT = Math.max(aspT, 0.9); }
+      if (P && inside && prev && prev.kind === 'stop' && t - prev.t1 < 0.03) fricT = Math.max(fricT, prev.pose.fric); // (the gap just opened: a hiss through it)
       // the release of a closure: a burst where it was
       const closedNow = !!(c && c[1] === 0) || (P && inside && P.lip === 0);
       if (!closedNow && (prevC || prevLip === 0) && prev && prev.pose.burst) { burstAmp = prev.pose.burst; burstAt = prevC ? Math.round(PLACE[prevC[0]][0]) : N - 2; }
       prevC = c && c[1] === 0 ? c : null; prevLip = P && inside ? P.lip : 1;
-      for (let i = 0; i < N; i++) { const g = target[i], k = g < dd[i] ? kFast : i >= LIP0 || g < 0.5 || dd[i] < 0.5 ? kFast : kT; dd[i] = Math.max(0, dd[i] + ((g <= 0.001 ? -0.25 : g) - dd[i]) * k); } // (a closure pressed past touching, so it shuts in ~20 ms, not easing in forever)
+      for (let i = 0; i < N; i++) { const g = target[i], k = g < dd[i] || i >= LIP0 || g < 0.5 ? kFast : kT; dd[i] = Math.max(0, dd[i] + ((g <= 0.001 ? -0.25 : g) - dd[i]) * k); }
       for (let i = 0; i < N; i++) tr.d[i] = dd[i];
       cur.voice += (voiceT - cur.voice) * kSrc; cur.asp += (aspT - cur.asp) * kSrc; cur.fric += (fricT - cur.fric) * kFast; cur.vel += (velT - cur.vel) * kFast;
       tr.nd[0] = 0.01 + cur.vel * 0.45;

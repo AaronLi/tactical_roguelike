@@ -18,7 +18,15 @@ A synthesized voice for the NPCs' barks (docs/npc-audio-cues.md). It comes from 
 - **Turbulence.** Noise is put in just past the narrowest gap when it's narrow but open (s, sh, f, th, and a stop as it opens), plus a short burst where a closure opens.
 - **What a narrow mouth does to the voice.** The air backs up behind the constriction, so the voice is weaker in z and v, and down to a faint voice bar while b, d or g is shut. That bar is heard through the walls of the throat and cheeks.
 
-The articulators ease toward each phoneme's target: the tongue's body in about 35 ms, the lips and closures in about 12 ms, and a closure is pressed past touching so it shuts at once. So the transitions come out of the motion itself.
+**A word is one continuous motion.** Each phoneme's settings are held through the middle of its time and lerped (eased in and out) to the next phoneme's across the boundary: every diameter of the tract, the velum, the voicing, the breath and the hiss. How much of each is held:
+- a vowel or nasal: its middle half;
+- a stop: from a third of the way in to its end. It closes on the way in, and opens at once into the next sound, with the burst;
+- a fricative: its middle 60%;
+- a glide (w, j, l, r): only its middle fifth, since it's mostly movement.
+
+On top of that the articulators ease by a few ms, which rounds off the corners. A closure is pressed past touching, so it shuts cleanly. A stop hisses only as it opens (for 30 ms), not as it closes. Before the first sound the mouth is already in place, silent.
+
+`rate` sets how fast it's said. 1 is the table's lengths; the default is 1.3. "contact" takes about 0.7 s at the default and 0.57 s at 1.7.
 
 A consonant leaves out the tongue's body and takes it from the next vowel. That's coarticulation: the k in "key" and in "coo" are made in different places.
 
