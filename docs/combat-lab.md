@@ -92,9 +92,11 @@ Each fight is a fresh simulation: whole glass, its own random seed. The output i
 
     node tools/space_shot.mjs "mute&lab=elite" tools/lab_film.mjs --port 8151 --gpu --out lab-out/films
 
-- **The camera:** drifts round the fight (the nearest pair of opposite sides), 5–11 m off and 3.2 m up, under the upper deck. Where a wall, a pillar or the stair would block the view, it swings round to a clear angle.
+- **The camera:** follows one fighter (`FOLLOW=sec`, the default: the first of security's; `pir`, the first pirate's; or an id): over their shoulder, 3.6 m behind and 2.4 m up, looking the way they face, nearer when a wall's in the way, rising over them when they go down. `FOLLOW=off` drifts round the fight instead (the nearest pair of opposite sides), 5–11 m off and 3.2 m up, under the upper deck; where a wall, a pillar or the stair would block the view, it swings round to a clear angle.
 - **The picture:** the game's HUD is hidden; the lab's panel stays.
-- **The output:** `<out>/<scenario>.mp4`, 30 fps, no sound (a headless page plays none).
+- **The sound:** a headless page plays none, so it's made afterwards from the fight's recording (`tools/lab_barks.mjs`): what everyone says (`js/barks.ts`, docs/npc-audio-cues.md, in the synthesized voice, docs/npc-voice.md) and their shots (a stand-in crack and thump), heard as the followed fighter hears them. Each is placed where it was said or fired from: quieter and duller with distance, panned by where it is against the way they face. Their own voice is close and centred, and their side's radio calls are in their earpiece. The fight's clock is put on the video's from the lab's ticks.
+- **The subtitles:** who said what, burned in at the bottom left; and `<out>/<scenario>-barks.txt`, the same as a list.
+- **The output:** `<out>/<scenario>.mp4`, 30 fps, with the sound.
 - **Known faults:** the occlusion test only knows the level's walls, so the camera can still sit behind a partition or the stair's side for a moment. Several films at once on one machine can stall the page, and the first seconds show the wrong part of the ship: film them one or two at a time.
 
 ## The recording

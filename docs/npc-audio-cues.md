@@ -1,6 +1,6 @@
 # NPC audio cues and callouts
 
-The moments in a fight where an NPC should be heard, either as a sound or as words to their own side. Each one marks something the AI decides (`js/server.ts`, `js/doctrine.ts`). Hearing it tells the player what is about to happen, and what the NPCs know. Nothing here is built yet. This is the list of targets.
+The moments in a fight where an NPC should be heard, either as a sound or as words to their own side. Each one marks something the AI decides (`js/server.ts`, `js/doctrine.ts`). Hearing it tells the player what is about to happen, and what the NPCs know. The first part is built: `js/barks.ts` has the kinds, the lines (each faction, loud and terse), each speaker's voice and the thinning, and reads a combat-lab recording into a fight's barks. `tools/lab_film.mjs` puts them on its films (docs/combat-lab.md, Films). The game itself doesn't raise them yet (the server's `bark` broadcast, below).
 
 ## What's there now
 
