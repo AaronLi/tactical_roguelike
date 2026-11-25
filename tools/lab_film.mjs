@@ -89,12 +89,12 @@ export default async ({ ev, sleep, log, send, on, out }) => {
   const sync = (await ev(`window.__sync`)) || [], v0 = frames[0].t, vEnd = frames[frames.length - 1].t - v0;
   let a = 0, b = 1; // wall = a + b * fight time (fitted to the ticks after the start)
   { const p = sync.filter((q) => q[1] > 0); if (p.length >= 2) { const n = p.length, mx = p.reduce((s, q) => s + q[1], 0) / n, my = p.reduce((s, q) => s + q[0], 0) / n; let sxy = 0, sxx = 0; for (const q of p) { sxy += (q[1] - mx) * (q[0] - my); sxx += (q[1] - mx) ** 2; } b = sxx > 0 ? sxy / sxx : 1; a = my - b * mx; } else if (sync.length) a = sync[sync.length - 1][0]; }
-  const mp4 = path.join(out, sc + '.mp4'), args = ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list];
+  const mp4 = path.join(out, sc + '.mp4'), args = ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', path.resolve(list)]; // (every path absolute: ffmpeg runs in the frames' folder)
   let vf = 'fps=30,format=yuv420p';
   if (rec) {
     const s = soundtrack(rec, { follow: fid != null ? +fid : undefined, t2v: (t) => a + b * t - v0, dur: vEnd });
     wavStereo(path.join(dir, 'sound.wav'), s.L, s.R); srt(path.join(dir, 'subs.srt'), s.subs);
-    args.push('-i', path.join(dir, 'sound.wav'));
+    args.push('-i', path.resolve(dir, 'sound.wav'));
     vf += `,subtitles=subs.srt:force_style='FontName=Arial,FontSize=13,Alignment=1,MarginL=18,MarginV=22,Outline=1,Shadow=0'`;
     log(`sound: ${s.barks.length} barks, the fight's clock ${b.toFixed(3)}x the wall's (${sync.length} ticks)` + (fid != null && rec.ents[fid] ? `; heard as ${rec.ents[fid].doc} ${fid}` : ''));
     fs.writeFileSync(path.join(out, sc + '-barks.txt'), s.subs.map((q) => `${q.a.toFixed(1).padStart(6)}  ${q.text}`).join('\n') + '\n');
