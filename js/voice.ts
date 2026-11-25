@@ -266,6 +266,12 @@ export const Voice = (() => {
     type Key = { h0: number; h1: number; d: Float64Array; voice: number; asp: number; fric: number; vel: number };
     const keys: Key[] = segs.map((g) => { const [a, b] = HOLD[g.kind], du = g.t1 - g.t0, P = g.pose; return { h0: g.t0 + a * du, h1: g.t1 - b * du, d: shape(new Float64Array(N), P.ti, P.td, P.lip, P.c), voice: P.voice, asp: P.asp, fric: g.kind === 'stop' ? 0 : P.fric, vel: P.vel }; }); // (a stop hisses as it opens, not as it shuts: below)
     const rest = (g: Seg | undefined, at: number): Key => ({ h0: at, h1: at, d: g ? shape(new Float64Array(N), g.pose.ti, g.pose.td, Math.max(g.pose.lip, 0.8), null) : shape(new Float64Array(N), 20, 1.5, 1.2, null), voice: 0, asp: 0, fric: 0, vel: 0 });
+    // a pause: the voice stops and the mouth rests (shut lightly) through it, and starts again for the next word, not one long glide
+    // across the gap with the voice still going
+    for (let k = segs.length - 1; k > 0; k--) {
+      const a = segs[k - 1], b = segs[k], gap = b.t0 - a.t1;
+      if (gap > 0.02) { const r = rest(a, 0), m = Math.min(0.04, gap / 3); keys.splice(k, 0, { ...r, h0: a.t1 + m, h1: b.t0 - m }); }
+    }
     if (segs.length) { keys.unshift({ ...keys[0], h0: segs[0].t0 - 0.04, h1: segs[0].t0 - 0.04, voice: 0, asp: 0, fric: 0 }); // (the mouth already in place for the first sound, silent)
       keys.push(rest(segs[segs.length - 1], segs[segs.length - 1].t1 + 0.06)); }
     const sm = (u: number) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
