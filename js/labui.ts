@@ -8,7 +8,8 @@ import { Me as G_Me } from './player.js';
 // you put where your side starts (or, on no side, a free camera over the court), a panel of how it's going, the result when it's over,
 // and the recording saved to a file for the replay page (lab.html).
 //   F6  the scenario again       F7  this session's fights in the replay (lab.html, a tab of its own)       Shift+F7  saved to a file
-// window.__lab: start(sc, o), dump(all) (resolves with the recording), last (the last 'labEnd'), on (the last 'labOn'): for scripts.
+// window.__lab: start(sc, o), dump(all) (resolves with the recording), cam(x, y, z, yaw, pitch) (the free camera, spectating), last (the
+// last 'labEnd'), on (the last 'labOn'): for scripts (tools/lab_film.mjs).
 export const LabUI = (() => {
   let el: HTMLDivElement | null = null, on: any = null, last: any = null, t0 = 0, sc = 'skirmish', o: Record<string, any> = {}, wait: ((r: any) => void) | null = null, save = false, show: Window | null = null, shown: any = null;
   let camTo: ((x: number, y: number, z: number, yaw: number, pitch: number) => void) | null = null;
@@ -95,7 +96,7 @@ export const LabUI = (() => {
       if (on && !on.err && !friendly) { const d = hp0 - this.hp, k = !dn0 && !!(this.down || this.dead); if (d > 0 || k) Net.toHost({ t: 'labPh', d: Math.max(0, d), hp: this.hp, f: from && from.isVector3 ? [from.x, from.y, from.z] : null, k: k ? 1 : 0 }); }
       return r;
     };
-    (window as any).__lab = { start, dump, get last() { return last; }, get on() { return on; }, scenarios: Object.fromEntries(Object.entries(CombatLab.SCENARIOS).map(([k, v]) => [k, v.desc])) };
+    (window as any).__lab = { start, dump, cam: (x: number, y: number, z: number, yaw: number, pitch: number) => camTo && camTo(x, y, z, yaw, pitch), get last() { return last; }, get on() { return on; }, scenarios: Object.fromEntries(Object.entries(CombatLab.SCENARIOS).map(([k, v]) => [k, v.desc])) };
     void q;
   }
   return { prime, init, start, onMsg, dump, KITS };

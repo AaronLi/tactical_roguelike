@@ -86,6 +86,17 @@ node tools/combat_lab.mjs shotguns --runs 20 --set a=6,ra=patrol --level 5 --out
 
 Each fight is a fresh simulation: whole glass, its own random seed. The output is a line per fight, then a table of each side's wins and means. `--out` also writes each fight's recording, which `lab.html?f=lab-out/lab-<sc>-<n>.json` opens, and `summary.json`. `lab-out/` is ignored by git. Fights against you need a browser, because your screen flies their rounds at you.
 
+## Films
+
+`tools/lab_film.mjs` films a fight, spectated, from its start to 4 s after it's decided (or `FILM_MAX` seconds, 120 by default). It needs the page served (`node serve.js`):
+
+    node tools/space_shot.mjs "mute&lab=elite" tools/lab_film.mjs --port 8151 --gpu --out lab-out/films
+
+- **The camera:** drifts round the fight (the nearest pair of opposite sides), 5–11 m off and 3.2 m up, under the upper deck. Where a wall, a pillar or the stair would block the view, it swings round to a clear angle.
+- **The picture:** the game's HUD is hidden; the lab's panel stays.
+- **The output:** `<out>/<scenario>.mp4`, 30 fps, no sound (a headless page plays none).
+- **Known faults:** the occlusion test only knows the level's walls, so the camera can still sit behind a partition or the stair's side for a moment. Several films at once on one machine can stall the page, and the first seconds show the wrong part of the ship: film them one or two at a time.
+
 ## The recording
 
 ```
