@@ -32,7 +32,7 @@ A synthesized voice for the NPCs' barks (docs/npc-audio-cues.md). It comes from 
 
 On top of that the articulators ease by a few ms, which rounds off the corners. A closure is pressed past touching, so it shuts cleanly. A stop hisses only as it opens (for 30 ms), not as it closes. Before the first sound the mouth is already in place, silent.
 
-`rate` sets how fast it's said. 1 is the table's lengths; the default is 1.3. "contact" takes about 0.7 s at the default and 0.57 s at 1.7.
+`rate` sets how fast it's said: 1 is a syllable of 0.25 s, and the default is 1.7, fast and clipped (a syllable 0.15 s). "contact" takes 0.35 s at the default, 0.46 s at 1.3 and 0.30 s at 2.
 
 A consonant leaves out the tongue's body and takes it from the next vowel. That's coarticulation: the k in "key" and in "coo" are made in different places.
 
@@ -40,7 +40,7 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 ## Timing: by the syllable
 
-`timing: 'syllable'` (the default) paces speech by syllables, not phonemes. Every syllable gets the same time: 0.25 s at rate 1, so 0.19 s at the default 1.3, about five a second. A marked stress gets 1.2 times that, an unstressed syllable 0.8, and the accent's drawl stretches a stressed one further. The time is shared among the syllable's sounds by their table lengths, each kept above a floor (stops and nasals 35 ms, fricatives 45, vowels 50), so a crowded syllable stretches rather than crushing a stop into a click.
+`timing: 'syllable'` (the default) paces speech by syllables, not phonemes. Every syllable gets the same time: 0.25 s at rate 1, so 0.15 s at the default 1.7, about seven a second. A marked stress gets 1.2 times that, an unstressed syllable 0.8, and the accent's drawl stretches a stressed one further. The time is shared among the syllable's sounds by their table lengths, each kept above a floor (stops and nasals 35 ms, fricatives 45, vowels 50), so a crowded syllable stretches rather than crushing a stop into a click.
 
 The syllables: one to a vowel. A single consonant between two vowels starts the next syllable; in a cluster, the first consonant ends the syllable before (cat-tle, con-tact). Consonants before a word's first vowel and after its last belong to it. A pause ends a word.
 

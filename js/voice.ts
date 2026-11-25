@@ -32,7 +32,7 @@ export interface Pose {
   burst?: number;           // a stop: the burst when it opens
   vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
 }
-export interface VoiceOpts { timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
+export interface VoiceOpts { timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
   const LIP0 = 40; // the lips: the last 4 segments
@@ -85,7 +85,7 @@ export const Voice = (() => {
   };
   // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
   PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
-  const SYLLABLE = 0.25, STRESS_K = 1.2; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.3: 0.19 s, about five a second), and a marked stress's share more
+  const SYLLABLE = 0.25, STRESS_K = 1.2; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
   const PAUSE = 0.32; // _ : a pause between words or phrases, seconds (or _:0.5)
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
 
@@ -290,7 +290,7 @@ export const Voice = (() => {
     // stay; the tract is run that much slower and what it makes resampled to the output's rate, so the time and the pitch keep.
     const srOut = o.sr || 48000, size = o.size ?? 1.05, sr = srOut / size, f0 = o.pitch || 90, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
-    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc, o.timing || 'syllable');
+    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.7, acc, o.timing || 'syllable');
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), target = new Float64Array(N);
     let lf = lfShape(tense), jit = 1, shim = 1; // (the pulse's shape, and this cycle's jitter and shimmer: set each cycle, below)
