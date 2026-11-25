@@ -98,7 +98,7 @@ interface PClimb { l: any; up: boolean; ph: PLadderPhase; t: number; from: THREE
 interface PHeld { kind: PHeldKind; cock: boolean; str: number; readyT: number; throwT: number; lastL: boolean; lastR: boolean; queued?: boolean; cook?: number } // (cook: the spoon's gone, the fuse burning in your hand: what's left of it)
 interface PTreat { name: string; part: string; mt: string; t0: number; dur: number }
 // what's owed the host for one suspect this frame: plain damage, wounds (as a share of a life), a headshot, a kill, armour got through, the wounds' detail
-interface PHitQ { d: number; f: number; h: boolean; k: boolean; ap?: boolean; w?: any[]; gr?: number; tb?: number[] } // (gr: a frag grenade's, its seed: js/highlights.ts)
+interface PHitQ { d: number; f: number; h: boolean; k: boolean; ap?: boolean; w?: any[]; gr?: number; tb?: number[]; e?: number; sh?: number } // (gr: a frag grenade's, its seed: js/highlights.ts)
 // your own limbs in the viewmodel pass (fpLimbs)
 interface PLimbs { arm: THREE.Group; leg: THREE.Group; armL: THREE.Group; tie: THREE.Mesh; held: THREE.Group; env: THREE.Group; nade: { frag: THREE.Mesh; flash: THREE.Mesh; tb: THREE.Mesh } }
 type PTrack = { t: number; v: number; bone: string }[] & { frags?: any[] };
@@ -173,7 +173,7 @@ export const Me = {
   noAmmoT: undefined as unknown as number | undefined, dryT: undefined as unknown as number | undefined, shoutT: undefined as unknown as number | undefined,
   sayAt: undefined as unknown as number | undefined, pingAt: undefined as unknown as number | undefined, lastR: undefined as unknown as number | undefined, midAt: undefined as unknown as number,
   sidN: undefined as unknown as number | undefined, burstId: undefined as unknown as number | undefined, packIdx: undefined as unknown as number | undefined,
-  hitQ: undefined as unknown as Map<number, PHitQ>, wheel: undefined as unknown as PWheel | null,
+  hitQ: undefined as unknown as Map<number, PHitQ>, npcHitQ: undefined as unknown as Map<string, PHitQ>, wheel: undefined as unknown as PWheel | null,
   navRearm: undefined as (() => void) | undefined,
   // caches (made the first time they're wanted)
   _quick: undefined as (PHeldKind | null)[] | undefined, _rm: undefined as WeakMap<WeaponDef, PRecoilModel> | undefined,
@@ -1754,10 +1754,10 @@ export const Me = {
   // The nearest suspect's handheld shield (js/rig.ts setShield) a round from o along unit d meets within tMax, as a world solid would be
   // met (World.raycast's { t, n, solid }): a convex solid (hull: the slab's six faces, as it's held this frame) of the shield's own
   // layers (its viewport's, struck there), for Ballistics crossSolid to take it through. Null: none.
-  shieldHit(o: THREE.Vector3, d: THREE.Vector3, tMax: number): { t: number; n: number[]; solid: any; view?: any; pane?: any } | null {
+  shieldHit(o: THREE.Vector3, d: THREE.Vector3, tMax: number, by?: number): { t: number; n: number[]; solid: any; view?: any; pane?: any } | null {
     let best: any = null;
     for (const ev of Views.enemies.values()) {
-      const g = ev.rig.shield; if (!g || !ev.alive || !ev.rig.root.visible) continue;
+      const g = ev.rig.shield; if (!g || !ev.alive || !ev.rig.root.visible || ev.id === by) continue; // (by: whoever fired it: not their own shield)
       const c = g.getWorldPosition(_shC), tc = (c.x - o.x) * d.x + (c.y - o.y) * d.y + (c.z - o.z) * d.z;
       if (tc < -0.8 || tc > tMax + 0.8 || Math.hypot(c.x - o.x - d.x * tc, c.y - o.y - d.y * tc, c.z - o.z - d.z * tc) > 0.8) continue; // (nowhere near the line)
       g.updateMatrixWorld(true);
@@ -1797,7 +1797,7 @@ export const Me = {
     const turn = (nd: THREE.Vector3, nv: number) => { d = nd; v = nv; turned = true; b.events = (b.events || 0) + 1; };
     const stopped = (p: THREE.Vector3, t: number, body: boolean, vs: number) => ({ p, t, body, v: vs });
     legs: for (let leg = 0; leg < 12 && rest > 1e-4 && v > ROUND_LIFE.v; leg++) {
-      const wall0 = L.raycast(map, o.x, o.y, o.z, d.x, d.y, d.z, rest, { bars: true }), wall = (b.enemy ? null : this.shieldHit(o, d, wall0.solid ? Math.min(wall0.t, rest) : rest)) || wall0; // (a suspect's handheld shield in the way first: shieldHit)
+      const wall0 = L.raycast(map, o.x, o.y, o.z, d.x, d.y, d.z, rest, { bars: true }), wall = this.shieldHit(o, d, wall0.solid ? Math.min(wall0.t, rest) : rest, b.enemy) || wall0; // (a suspect's handheld shield in the way first: shieldHit)
       const hitWall = !!wall.solid && wall.t < rest - 1e-4, wallT = Math.min(wall.t, rest);
       const look = hitWall ? wallT : rest + 0.8; // (a body that straddles the end of this step: all of it, now)
       for (const h of this.roundHits(b, o, d, wallT)) {
@@ -1915,8 +1915,8 @@ export const Me = {
   // who's on the line from a along dir, out to t, nearest first
   roundHits(b: PRound, a: THREE.Vector3, dir: THREE.Vector3, wallT: number) {
     const hits = [];
-    if (!b.enemy) for (const ev of Views.enemies.values()) { // (a suspect's round looks for officers: it goes by anyone else)
-      if (!ev.alive || b.hit.has(ev) || !ev.rig) continue;
+    for (const ev of Views.enemies.values()) { // (anyone's round: whoever's in its way, but the one who fired it)
+      if (!ev.alive || b.hit.has(ev) || !ev.rig || (b.enemy && ev.id === b.enemy)) continue;
       const sc = ev.def.scale;
       // cheap reject: the segment must pass within ~1.4 m of the body before testing bone capsules
       const cx = ev.pos.x - a.x, cy = ev.pos.y + sc - a.y, cz = ev.pos.z - a.z;
@@ -1990,10 +1990,13 @@ export const Me = {
   // standard person's life) and what it did there (bleeding, a broken bone, a collapsed lung, the organs it went
   // through), for the host to apply (js/server.ts applyHit, injure). A round through the brain, brainstem or the
   // spine in the neck is the end of them.
+  // (A suspect's round in another suspect, on this screen (b.enemy: who fired it): theirs, not yours. Kept apart (npcHitQ) and sent
+  // with who fired it (sh), for the host to put on that one's account.)
   hitEnemy(ev: VwEnemy, r: any, b: PRound) {
     let f = 0, kill = false, head = false, ap = false;
-    this.hitQ = this.hitQ || new Map();
-    const q: PHitQ = this.hitQ.get(ev.id) || { d: 0, f: 0, h: false, k: false };
+    this.hitQ = this.hitQ || new Map(); this.npcHitQ = this.npcHitQ || new Map();
+    const nk = b && b.enemy ? ev.id + ':' + b.enemy : null;
+    const q: PHitQ = (nk ? this.npcHitQ.get(nk) : this.hitQ.get(ev.id)) || { d: 0, f: 0, h: false, k: false };
     for (const h of r.hits) {
       const w = Ballistics.effects(h);
       if (w.dmg < 0.05 && !w.effects.length) continue;
@@ -2001,9 +2004,10 @@ export const Me = {
       if (w.effects.includes('dead')) kill = true;
       if (h.seg === 'cranium' || h.seg === 'jaw' || h.seg === 'neck') head = true;
       if (h.armour.some((a: any) => a.through)) ap = true; // (through their armour, and it still did harm: for the highlights)
-      (q.w = q.w || []).push([w.part, w.effects.join(','), w.side || '', w.organs.map(([id, d, hp]) => `${id}:${Math.round(Math.min(1, d / hp) * 100)}`).join(',')]);
+      (q.w = q.w || []).push([w.part, w.effects.join(','), w.side || '', w.organs.map(([id, d, hp]) => `${id}:${Math.round(Math.min(1, d / hp) * 100)}`).join(','), Math.round(w.dmg * 100) / 100]); // (its own damage, for their body: js/server.ts bodyHit)
     }
     q.f += f; q.h = q.h || head; q.k = q.k || kill; q.ap = q.ap || ap;
+    if (nk) { q.e = ev.id; q.sh = b.enemy; this.npcHitQ.set(nk, q); return; }
     this.hitQ.set(ev.id, q);
     if (b && f > 0 && Arsenal) Arsenal.hit(ev, b);
   },
@@ -2014,6 +2018,7 @@ export const Me = {
     this.hitQ.set(eid, q);
   },
   flushHits() {
+    if (this.npcHitQ && this.npcHitQ.size) { for (const q of this.npcHitQ.values()) Net.toHost({ t: 'hit', e: q.e, sh: q.sh, f: Math.round(q.f * 1000) / 1000, k: q.k ? 1 : 0, h: q.h, ap: q.ap ? 1 : undefined, w: q.w ? q.w.slice(0, 12) : undefined }); this.npcHitQ.clear(); } // (a suspect's rounds in suspects: js/server.ts 'hit' with sh)
     if (!this.hitQ || !this.hitQ.size) return;
     for (const [e, q] of this.hitQ) {
       Net.toHost({ t: 'hit', e, d: Math.round(q.d), f: Math.round(q.f * 1000) / 1000, k: q.k ? 1 : 0, h: q.h, ap: q.ap ? 1 : undefined, w: q.w ? q.w.slice(0, 12) : undefined, gr: q.gr || undefined, tb: q.tb || undefined });

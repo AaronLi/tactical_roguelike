@@ -134,6 +134,7 @@ export const DebugStart = (() => {
     Me.stowed = true;
     const place = () => { cam.position.copy(at); cam.rotation.set(Me.pitch, Me.yaw, 0); if (R.vm) R.vm.visible = false; };
     Me.update = function (dt: number) {
+      if (Game.map) { this.stepRounds(dt); this.stepFrags(dt); } // (the rounds in flight are flown on this screen, everyone's: js/player.ts stepRounds)
       const k = this.keys || {}, v = (k.ShiftLeft || k.ShiftRight ? 24 : 7) * dt;
       f.set(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch)); rt.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
       if (k.KeyW) at.addScaledVector(f, v); if (k.KeyS) at.addScaledVector(f, -v);

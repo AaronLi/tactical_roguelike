@@ -36,7 +36,7 @@ const { G, advance } = await load(5), S = G.Server, ME = 'p1', said = [];
 let T = 0;
 S.net.broadcast = (m) => { if (m && m.t === 'chat') said.push(`[${T.toFixed(0).padStart(3)}s] ${m.m}`); };
 S.net.sendTo = () => {};
-S.net.myId = ME; S.reset();
+S.net.myId = ME; S.reset(); S.flyHere = true; // (no screen: rounds at NPCs flown in the simulation, js/server.ts flyRound)
 S.handle({ t: 'hello', name: 'Check', prefs: [], look: {} }, ME);
 S.handle({ t: 'startRun', dbg: {} }, ME);
 for (let i = 0; i < 200 && S.phase !== 'shop'; i++) { S.update(0.05); advance(0.05); }

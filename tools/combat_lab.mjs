@@ -36,7 +36,7 @@ async function fight(sc, o, k, seed, level) {
   let ended = null, on = null;
   S.net.broadcast = (m) => { if (m && m.t === 'labEnd') ended = m; };
   S.net.sendTo = (_, m) => { if (m && m.t === 'labOn') on = m; };
-  S.net.myId = ME; S.reset();
+  S.net.myId = ME; S.reset(); S.flyHere = true; // (no screen here: NPCs' rounds at each other are flown in the simulation, js/server.ts flyRound)
   S.handle({ t: 'hello', name: 'Lab', prefs: [], look: {} }, ME);
   S.handle({ t: 'startRun', dbg: {} }, ME);
   for (let i = 0; i < 200 && S.phase !== 'shop'; i++) { S.update(0.05); advance(0.05); }

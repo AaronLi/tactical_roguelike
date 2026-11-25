@@ -176,14 +176,16 @@ export const CombatLab = (() => {
     if (n && clear) stat(R, e.id).hitsN += n;
   }
   // someone hit (applyHit, before it's taken off them): by an officer (from), a round settled here (sh: its shooter), or their wounds (bo)
-  function hit(sv: any, e: any, d: number, from: string | null, sh: number | null, bo: boolean) {
+  // (after it's on their body: e.hp is what it's left them, dead its verdict; d, the points of a person it did. A round's hit is one
+  // hit to whoever fired it, all its pellets in them together)
+  function hit(sv: any, e: any, d: number, from: string | null, sh: number | null, bo: boolean, dead: boolean) {
     const R = run; if (!R || R.over != null || R.mapRef !== sv.map || !R.ents[e.id]) return;
-    const by = sh != null ? String(sh) : from ? 'p:' + from : bo ? 'bleed' : null, dd = Math.min(d, Math.max(0, e.hp));
+    const by = sh != null ? String(sh) : from ? 'p:' + from : bo ? 'bleed' : null, dd = Math.max(0, d);
     const v = stat(R, e.id); v.dmgTaken += dd; if (!bo) v.hitBy++;
-    if (by && by !== 'bleed') { const a = stat(R, by.startsWith('p:') ? by : +by); a.dmg += dd; if (by.startsWith('p:')) a.hitsN++; }
-    const kill = e.hp - d <= 0;
+    if (by && by !== 'bleed') { const a = stat(R, by.startsWith('p:') ? by : +by); a.dmg += dd; a.hitsN++; }
+    const kill = dead;
     if (by && by !== 'bleed') R.lastBy[e.id] = by;
-    ev(R, bo ? 'bleed' : 'hit', { e: e.id, by, d: r2(dd), hp: r2(Math.max(0, e.hp - d)), k: kill ? 1 : 0 });
+    ev(R, bo ? 'bleed' : 'hit', { e: e.id, by, d: r2(dd), hp: r2(Math.max(0, e.hp)), k: kill ? 1 : 0 });
     if (kill) { v.fate = 'dead'; ev(R, 'dead', { e: e.id, by }); takedown(R, String(e.id)); }
   }
   // out of the fight (down, dead, given up, tied, run): once, the credit to whoever hit them last (kills: those, however it ended for them)

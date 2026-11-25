@@ -120,7 +120,7 @@ Event kinds:
 
 | Group | Kinds |
 |---|---|
-| Fire | `fire` (from, to, the hit chance, the spread factor, blind fire, the magazine); `roll` (a round between two sides settled on the server: how many landed, and whether the way was clear, glass included). |
+| Fire | `fire` (from, to, the hit chance, the spread factor, blind fire, the magazine)|
 | Hits and outcomes | `hit`, `bleed`, `phit` (you hit), `down`, `out` (down, dead, surrendered, cuffed or fled, credited to whoever hit them last), `dead`. |
 | Awareness | `see`, `lost`, `alert`, `tgt`. |
 | Movement and state | `cover`, `uncover`, `state`, `reload`, `broken`, `contact`, `order`. |
@@ -221,7 +221,7 @@ At tier 3 each faction has its own kit (`kitUp` in `js/doctrine.ts`), laid over 
 | civil (a liner's response team) | ceramic plates, a light helmet, a light and a laser | black combat dress, shooting glasses, tactical gloves, a headset |
 | pirate (action heroes) | ceramic plates they've taken; no helmet; a red laser | the crew's colours: a black jacket over red, a red bandana and sash, goggles, fingerless gloves |
 
-The armour counts against you: your rounds go through the ballistics, armour and all. **It doesn't count in the lab's NPC-against-NPC fights.** A hit there is settled as a flat share of health (`fire`'s NPC branch, then `applyHit` with `f`), whatever either man wears. That's true of all armour, not only this.
+The armour counts as anyone's does: every round, whoever fired it, goes through it (see Damage below).
 
 ### Faction weapons
 
@@ -267,31 +267,60 @@ These apply to everyone:
 - A team's first to see someone suppresses while the rest wait for his opening burst (the contact drill). If he's out of his gun's range he can't, so he's no longer held: shotgunners used to stand at 10 m for seconds, waiting.
 - In the lab, being downed in a fight against you doesn't end the run: F6 stands you up again, whole, for the next fight.
 
-## Results (30 fights each, seed 9, level 3, tier 1 unless named)
+## Damage: one model for everyone
+
+A round is a round, whoever fired it, and a person is a person, NPC or officer.
+
+**The flight.** On the host's screen (`stepRound` in `js/player.ts`), every round flies the same way through the walls, glass and crates (`Ballistics.crossSolid`), the handheld shields, and the bodies standing there (`Ballistics.through`, with that body's armour):
+- your rounds and the squad's;
+- an NPC's round at you;
+- an NPC's round at another NPC.
+
+Two old exemptions are gone. An NPC's round used to pass through every NPC (only officers were in its way) and through a shield man's shield; now only its own shooter, and his own shield, are out of its way. Its wounds go to the host as a `hit` with who fired it (`sh`), on his account.
+
+**With no screen** (the node tools: `combat_lab.mjs`, `check_sim_golden.mjs`, `defend_sim.mjs` set `Server.flyHere`), the server flies NPC rounds at NPCs itself (`flyRound`), leg by leg as the screen does:
+- through solids by `crossSolid`;
+- through a body by `through`, on a skeleton of them (`skelOf`: the joints of `js/rig.ts`, posed standing, aiming, crouched or down, turned their way);
+- with their armour (`suspectArmour`), worn as it's struck.
+
+What only a screen shows (marks, holes, the replay's path) isn't kept, and handheld shields aren't flown there yet.
+
+**The body.** Every NPC has the medical body you have (`js/medical.ts`): seven parts, blood, bleeds that clot, fractures, a punctured lung. The same functions apply to both:
+- a round's wounds: `Med.wound`, each with its own damage;
+- blast fragments and a thermobaric's burns and blast: `Med.hit`, spread over the body as over yours;
+- bleeding: `Med.tick`;
+- going down: hit with 40% of your blood or less, unconscious at 15%, dead at none or with the head gone;
+- aim and pace: `Med.aimPenalty`, `Med.speedMult`;
+- vacuum: blood gone, 20% a second.
+
+`e.hp` is only what the body comes to (`Med.overall`, as your health's shown), kept for what reads it. There's no per-type health any more (a heavy's 150, the Kingpin's 600): what makes someone hard to put down is their armour.
+
+**How much tougher.** From a probe: rounds at a standing man's chest from 12 m, 60 men each. The old rule counted down at about 31% health.
+
+| Weapon | Armour | Old rule (median) | Now (median) |
+|---|---|---|---|
+| AK | none | 2 | 3 |
+| AK | steel plate, helmet | 2 | 5 |
+| P9 pistol | none | 4 | 6 |
+| Saiga | none | 1 | 2 |
+| M4 | ceramic plate, rifle helmet | 2 | 5 |
+
+Armour counts for much more: a round a plate stops leaves blunt trauma that hurts but barely bleeds. That's how yours already worked.
+
+## Results (30 fights each, seed 9, level 3, tier 1 unless named; one damage model)
 
 | Scenario | Pirate wins | Security wins | Draws |
 |---|---|---|---|
-| `skirmish` (raiders v officers) | 8 | 18 | 4 |
-| `meet` | 12 | 14 | 4 |
-| `swarm` (8 v 4) | 26 | 2 | 2 |
-| `crowd` | 6 | 20 | 4 |
-| `elite` (elites v operators) | 6 | 22 | 2 |
-| `mismatch` (elites v guards) | 21 | 7 | 2 |
-| `shotguns` | 0 | 27 | 3 |
+| `skirmish` (raiders v officers) | 14 | 12 | 4 |
+| `swarm` (8 v 4) | 22 | 1 | 7 |
+| `elite` (elites v operators) | 10 | 19 | 1 |
+| `mismatch` (elites v guards) | 20 | 10 | 0 |
+| `shotguns` | 3 | 22 | 5 |
 
-By tier in `skirmish`, each against the other side's tier 1:
-
-| Tier | Security v raiders (sec wins–losses) | Pirates v officers (pirate wins–losses) |
-|---|---|---|
-| 0 | 8–18 | 6–22 |
-| 1 | 18–8 | 8–18 |
-| 2 | 22–4 | 13–14 |
-| 3 | 21–7 | 18–7 |
-
-Like against like: thugs v guards 6–20, raiders v officers 8–18, veterans v tacticals 11–16, elites v operators 7–22. Security win every same-tier fight now: they're fireteams with the contact drill and, from tier 2, covering fire, holding cover against pirates who must cross 25 m of the court to reach them. Tacticals and operators spend 14–15% of their time in cover, down from about 20%: they now choose cover at their gun's distance and move up to it.
+Fights run longer than before: 55–68 s against 45–55. Up close, a shotgun's pellets now wound as they should, so shotgunners win the odd fight. The tier ladders in the earlier sections were measured on the old damage and need running again.
 
 With the tiers this close in numbers, results move by a few fights from one batch of 30 to the next: treat a difference of 3 or 4 as noise.
 
 **Still open**
-- **Shotgunners can't cross the court.** In `shotguns`, rushers lose 0–27 even bounding and closing in. They cross 25 m of floor with too little cover to bound between, against riflemen holding cover. Mixed in with riflemen (`skirmish`), they get in.
+- **Shotgunners mostly can't cross the court.** In `shotguns`, rushers lose 3–22, even bounding and closing in. They cross 25 m of floor with too little cover to bound between, against riflemen holding cover. Mixed in with riflemen (`skirmish`), they get in.
 - **Pirates ignore a `hold` role.** The pirate doctrine pushes them regardless, so `standoff` is now a pirate push.

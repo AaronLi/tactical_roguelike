@@ -66,7 +66,7 @@ async function run(sc) {
   S.net.sendTo = (id, m) => said(id, m);
   const ME = 'p1';
   S.net.myId = ME;
-  S.reset();
+  S.reset(); S.flyHere = true; // (no screen: rounds at NPCs flown in the simulation, js/server.ts flyRound)
   S.handle({ t: 'hello', name: 'Check', prefs: [], look: {} }, ME);
   if (sc.board) {
     // (as js/debugstart.ts asks it: the run, the hangar, the mission, docked)

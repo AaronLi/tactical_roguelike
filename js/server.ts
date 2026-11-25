@@ -1,8 +1,9 @@
 'use strict';
 import { Arsenal } from './arsenal.js';
+import { Ballistics } from './ballistics.js';
 import { Callsigns } from './callsigns.js';
 import { Damage } from './damage.js';
-import { AMMO, ammoOk, ballFor, calOf, capOf, cartOf, chambered, dragOf, ENEMIES, ENEMY_GEAR, gearTier, GRAVITY, loadFor, obtainable, rollAmmo, roundOf, roundSpeed, SHIELDS, THEMES, WEAPON_LIST, WEAPONS } from './data.js';
+import { ROUND_LIFE, AMMO, ammoOk, ballFor, calOf, capOf, cartOf, chambered, dragOf, ENEMIES, ENEMY_GEAR, gearTier, GRAVITY, loadFor, obtainable, rollAmmo, roundOf, roundSpeed, SHIELDS, THEMES, WEAPON_LIST, WEAPONS } from './data.js';
 import { Gear } from './gear.js';
 import { Level } from './level.js';
 import { Med } from './medical.js';
@@ -243,7 +244,10 @@ export const Server = {
         break;
       }
       case 'skinReq': if (this.skins.has(m.h)) SvNet.sendTo(from, { t: 'skin', h: m.h, l: this.skins.get(m.h) }); break;
-      case 'hit': this.applyHit(m, from); break;
+      case 'hit': // (a round in a suspect: yours; or, from the host's screen, a suspect's in another (sh: who fired it), on their account)
+        if (m.sh != null) { if (from === SvNet.myId) { const sh = this.enemies.get(+m.sh); this.applyHit(Object.assign({}, m, { byn: sh ? (sh.wear ? this.titleOf(sh) : sh.def.name) : undefined }), null); } }
+        else this.applyHit(m, from);
+        break;
       case 'lab': case 'labDump': case 'labStop': case 'labPh': CombatLab.handle(this, m, from); break; // (the combat lab: js/combatlab.ts)
       // an officer's armour stopped rounds and they're still up: everyone's highlights (js/highlights.ts saved)
       case 'saved': if (p && this.phase === 'level') SvNet.broadcast({ t: 'saved', id: from, n: Math.max(1, Math.min(9, m.n | 0)) }); break;
@@ -462,7 +466,9 @@ export const Server = {
     const bd = this.bodies && this.bodies.get(id), e = this.enemies.get(id) || (bd && bd.rec);
     if (!e) return null;
     const o = e.order;
-    return { state: e.state, hp: e.hp, maxHp: e.maxHp, str: e.str, bleedH: e.bleedH, bleedL: e.bleedL, clotT: e.clotT, bleedK: this.BLEED_K, cardiac: e.cardiac, out: e.out, spine: e.spine, lung: e.lung, broke: e.broke, collapsed: e.collapsed, down: e.down,
+    // (their bleeding, as the medical body has it: blood a second, heavy or light, and the light's clotting; js/hud.ts reads it as a rate)
+    const B = e.body, P = B ? Object.values(B.parts) : [], rate = B ? Med.drainOf(B, !!e.down) : 0, heavy = P.some((q) => q.heavy || q.massive), clot = P.filter((q) => q.light && q.clot != null).reduce((m, q) => Math.min(m, q.clot!), 99);
+    return { state: e.state, hp: e.hp, maxHp: e.maxHp, str: e.str, bleedH: heavy ? rate : 0, bleedL: heavy ? 0 : rate, clotT: clot < 99 ? 30 - clot : 0, bleedK: 1, body: B, cardiac: e.cardiac, out: e.out, spine: e.spine, lung: e.lung, broke: e.broke, collapsed: e.collapsed, down: e.down,
       organs: e.organs, calls: e.calls, radioT: e.radioT, callLog: e.callLog, morale: e.morale, broken: e.broken, alert: e.alert, canSee: e.canSee, surprisedT: e.surprisedT, suppressT: e.suppressT,
       armed: e.armed, drawn: e.drawn, mag: e.mag, magMax: e.magMax, reloadT: e.reloadT, tb: e.tb, tbRate: this.tbRate(e), // (tb: a thermobaric's burns and blast, and what they drain a second)
       order: o ? { own: o.own, by: o.by, role: o.cordon ? 'cordon:' + o.cordon : o.role, phase: o.phase, entry: { kind: o.entry.kind, x: o.entry.x, z: o.entry.z }, x: o.x, z: o.z, left: o.until - (this.clock || 0) } : null };
@@ -1011,7 +1017,8 @@ export const Server = {
     const def = this.equip(type, wear);
     const e: Enemy = {
       id: this.nextEid++, type, def, x, z, yaw: Math.random() * Math.PI * 2,
-      hp: def.hp, maxHp: def.hp, alert: false, spot: 0, tgt: null, tgtD: 99, canSee: false,
+      hp: 100, maxHp: 100, body: Med.newBody(), alert: false, // (a person, as you are: the medical body, js/medical.ts; hp is what it comes to, Med.overall)
+      spot: 0, tgt: null, tgtD: 99, canSee: false,
       percT: Math.random() * 0.3, cool: 1, burstLeft: 0, aiming: false, aimT: 0, strafe: 0, strafeT: 0,
       idleT: Math.random() * 3, idleYaw: 0, pendingAlert: -1, lostT: 0, lastHit: null,
       cover: null, inCover: false, peek: false, peekT: 0, coverT: Math.random(), coverStuck: 0, crouch: false,
@@ -1621,29 +1628,56 @@ export const Server = {
   // (both), a gut wound (a slow bleed), a spine (they go down and stay down) or a heart wrecked (they black out).
   // Bleeding drains their health and their nerve, and can kill them (credited to whoever shot them). Restraining
   // someone stops it: you treat them as you cuff them. organs: what was hit, kept for the record (id:% of it gone).
+  // A wound's record on them (what the F9 readout and the highlights show, and the bleeds the body draws: js/views.ts woundStreams).
+  // What it does to them is the medical body's (bodyHit: Med.wound, as yours).
   injure(e: Enemy, part: string, effs: string, side: any, organs: string) {
     if (!Med.NAME[part]) return;
-    const person = e.maxHp * (100 / e.def.hp), E = new Set(effs.split(',').filter(Boolean));
-    if (E.has('massive')) e.bleedH = (e.bleedH || 0) + person * 0.12;
-    if (E.has('heavy')) e.bleedH = (e.bleedH || 0) + person * 0.02;
-    if (E.has('light') || E.has('gut')) { e.bleedL = (e.bleedL || 0) + person * (E.has('gut') ? 0.006 : 0.004); e.clotT = 0; }
+    const E = new Set(effs.split(',').filter(Boolean));
     // (a moderate or worse bleed also shows as a stream on the body, js/views.ts woundStreams: a wound is the part's index,
     // + 8 for an artery (it spurts), + 16 for a massive one; the last four kept)
     if (E.has('heavy') || E.has('massive') || E.has('cardiac')) {
       const pi = Med.PARTS.findIndex((q: any) => q[0] === part);
       if (pi >= 0) { const w = e.wnd || (e.wnd = []); w.push(pi | (/carotid|brachial|femoral|iliac|aorta|heart/.test(organs || '') ? 8 : 0) | (E.has('massive') || E.has('cardiac') ? 16 : 0)); if (w.length > 4) w.shift(); }
     }
-    if (E.has('frac')) {
-      // which limb (the pelvis: the leg on its side, from the organs), kept for the record (e.broke: the F9 readout)
-      const pl = /pelvis([LR])/.exec(organs || ''), limb = part.startsWith('arm') || part.startsWith('leg') ? part : 'leg' + (pl ? pl[1] : side === 'L' ? 'L' : 'R');
-      e.broke = e.broke || {};
-      if (!e.broke[limb]) { e.broke[limb] = 1; if (limb.startsWith('arm')) e.arms = (e.arms || 0) + 1; else e.legs = (e.legs || 0) + 1; }
-    }
-    if (E.has('lung')) e.lung = true;
-    if (E.has('spine')) e.spine = true;
-    if (E.has('out')) e.out = true;
-    if (E.has('cardiac')) { e.cardiac = true; e.bleedH = (e.bleedH || 0) + person * 0.35; } // (a wrecked heart: gone in a second or two)
+    if (E.has('cardiac')) e.cardiac = true;
     if (organs) { e.organs = e.organs || {}; for (const o of organs.split(',')) { const [id, pct] = o.split(':'); if (id) e.organs[id] = Math.max(e.organs[id] || 0, +pct || 0); } }
+  },
+  // ---- the body: an NPC's is the medical one, as an officer's (js/medical.ts): seven parts, blood, bleeds, fractures, a lung.
+  // Every harm goes onto it as it goes onto yours: a round's wounds (Med.wound), fragments and a fireball (Med.hit), bleeding
+  // (Med.tick). What it leaves them (hp, strength, down, out, dead, limping, shaking) is read off it: bodySync.
+  bodyOf(e: Enemy): MedBody { return e.body || (e.body = Med.newBody()); },
+  worseFate(a: string | null, b: string | null) { const R: Record<string, number> = { down: 1, out: 2, dead: 3 }; return (R[b || ''] || 0) > (R[a || ''] || 0) ? b : a; },
+  // what a hit message does to their body: the round's wounds (each its part, its damage, what it did, the organs: js/player.ts
+  // hitEnemy), a blast's fragments (d: spread as they are over you, js/player.ts takeDamage), a fireball (tb: burns and blast, as
+  // js/player.ts tbOnMe). Returns the points of damage (of a 100-point person) and their fate.
+  bodyHit(e: Enemy, m: any): { pts: number; fate: string | null } {
+    const b = this.bodyOf(e); let pts = 0, fate: string | null = null;
+    if (Array.isArray(m.w)) {
+      const ws = m.w.slice(0, 12).filter(Array.isArray), each = ws.length ? Math.max(0, +m.f || 0) * 100 / ws.length : 0;
+      for (const w of ws) {
+        const dmg = Number.isFinite(+w[4]) ? +w[4] : each; // (each wound's own; an old message's: the total shared out)
+        const organs = String(w[3] || '').split(',').filter(Boolean).map((o) => { const [id, pc] = o.split(':'); return [id, (+pc || 0) / 100, 1] as [string, number, number]; });
+        pts += dmg; fate = this.worseFate(fate, Med.wound(b, String(w[0]), dmg, String(w[1] || '').split(',').filter(Boolean), organs));
+      }
+    } else if (+m.f > 0) { const dmg = +m.f * 100; pts += dmg; fate = this.worseFate(fate, Med.hit(b, 'thorax', dmg, true)); } // (a wound with no track: the chest)
+    if (m.k) { b.parts.head.hp = 0; fate = 'dead'; }
+    if (+m.d > 0) { const d = +m.d; pts += d; for (const [part, share] of [['legL', 0.25], ['legR', 0.25], ['stomach', 0.2], ['thorax', 0.15], ['armL', 0.075], ['armR', 0.075]] as [string, number][]) fate = this.worseFate(fate, Med.hit(b, part, d * share, false, 1, false)); }
+    if (Array.isArray(m.tb) && m.tb.length === 2) {
+      const burn = G_U.clamp(+m.tb[0] || 0, 0, 2) * 100, blast = G_U.clamp(+m.tb[1] || 0, 0, 2) * 100; pts += burn + blast;
+      for (const [part, bk, uk] of [['thorax', 0.45, 0.15], ['stomach', 0.25, 0.1], ['head', 0.05, 0.3], ['armL', 0.05, 0.15], ['armR', 0.05, 0.15], ['legL', 0.075, 0.075], ['legR', 0.075, 0.075]] as [string, number, number][]) fate = this.worseFate(fate, Med.hit(b, part, blast * bk + burn * uk, false, 0, true));
+      if (blast > 30) b.parts.thorax.lung = true;
+    }
+    return { pts, fate };
+  },
+  // what the body leaves them, for everything that reads it (hp: Med.overall, as your health's shown; down/out from its fate)
+  bodySync(e: Enemy) {
+    const b = this.bodyOf(e), P = b.parts;
+    if (e.hp > 0) e.hp = Math.max(0.01, Med.overall(b));
+    const bad = (k: string) => P[k].frac || P[k].hp <= 0;
+    e.legs = (bad('legL') ? 1 : 0) + (bad('legR') ? 1 : 0); e.arms = (bad('armL') ? 1 : 0) + (bad('armR') ? 1 : 0);
+    e.lung = !!P.thorax.lung; e.spine = Med.paralysed(b); e.out = Med.unconscious(b);
+    e.broke = {}; for (const k of Med.LIMBS) if (P[k].frac) e.broke[k] = 1;
+    e.bleedH = Object.values(P).filter((q) => q.heavy || q.massive).length; e.bleedL = Object.values(P).filter((q) => q.light).length; // (how many: the F9 readout)
   },
   // Would they have given up, told to now (roughly the odds a shout has: js/server.ts shout)? For the highlights.
   wouldYield(e: Enemy) {
@@ -1653,38 +1687,21 @@ export const Server = {
     c *= [1, 0.3, 0.08, 0.03][Math.min(3, this.allies ? this.allies(e) : 0)];
     return c >= 0.55;
   },
-  // bleeding, every tick; true when it killed them. (BLEED_K: everyone bleeds at this share of the wounds' rates, as
-  // officers do: js/medical.ts)
-  BLEED_K: 0.5,
-  // A thermobaric's injuries (e.tb: its burns and its blast, each a share of a life, js/player.ts tbDose), each a kind of harm of its own
-  // that goes on after the fireball, as a bleed does, nothing clots, and only zip-tying them stops (they're out of harm's way then):
-  //   burns: burn shock, the fluid the burned skin weeps away, faster the more of them is burned (BURN_K a second, of a person, for
-  //     each share of a life the burns did)
-  //   blast lung: the air sacs torn by the pressure, filling: less and less air, faster the harder the blast (LUNG_K likewise)
-  // So anyone caught in the fireball itself and still alive (its burns alone near half a life) goes in under a minute; at its edge
-  // the harm's slow enough to outlast a level. A death of it is the thrower's (a civilian's counted as killed), of burns or the
-  // blast, whichever drained more (cz).
-  TB_HARM: { BURN_K: 0.004, LUNG_K: 0.004 },
-  tbRate(e: Enemy) { if (!e.tb) return 0; const H = this.TB_HARM, person = e.maxHp * (100 / e.def.hp); return (e.tb.burn * H.BURN_K + e.tb.blast * H.LUNG_K) * person; },
+  // bleeding, every tick (Med.tick: clotting, drain, slower once down); true when it killed them. Zip-tied, they're out of harm's way.
+  BLEED_K: 0.5, // (shown in the F9 readout: the medical body's own, js/medical.ts BLEED_K)
+  tbRate(e: Enemy) { void e; return 0; }, // (a fireball's harm is done when it goes off now, as it is to you: bodyHit)
   injuryTick(e: Enemy, dt: number) {
-    if (e.state === 'cuffed') { e.bleedH = e.bleedL = 0; e.wnd = undefined; return false; } // (zip-tied: out of harm's way, applyHit)
-    const tr = this.tbRate(e);
-    if (tr > 0 && e.hp > 0) {
-      e.hp -= tr * dt;
-      if (!e.def.civ && e.morale != null) e.morale = Math.max(0, e.morale - dt * 0.6 * tr / e.maxHp);
-      if (e.hp <= 0) { e.hp = 0.01; this.applyHit({ e: e.id, d: 1, bo: 1, cz: e.tb!.burn * this.TB_HARM.BURN_K >= e.tb!.blast * this.TB_HARM.LUNG_K ? 'burns' : 'blast' }, e.lastHit); return true; }
-    }
-    if (e.bleedL) { e.clotT = (e.clotT || 0) + dt; if (e.clotT > 30) { e.bleedL = 0; e.clotT = 0; } }
-    const b = ((e.bleedH || 0) + (e.bleedL || 0)) * this.BLEED_K;
-    if (!b) return false;
-    e.hp -= b * dt;
-    if (!e.def.civ && e.morale != null) e.morale = Math.max(0, e.morale - dt * 0.6 * b / e.maxHp); // weakening: closer to giving up
-    if (e.hp <= 0) { e.hp = 0.01; this.applyHit({ e: e.id, d: 1, bo: 1 }, e.lastHit); return true; }
+    if (e.state === 'cuffed') { e.wnd = undefined; return false; } // (zip-tied: out of harm's way, applyHit)
+    const b = this.bodyOf(e), bl = b.blood, fate = Med.tick(b, dt, !!e.down);
+    if (!e.def.civ && e.morale != null && b.blood < bl) e.morale = Math.max(0, e.morale - 0.6 * (bl - b.blood) / 100); // weakening: closer to giving up
+    if (fate === 'dead') { e.hp = 0.01; this.applyHit({ e: e.id, bo: 1, cz: e.dieOf || undefined }, e.lastHit); return true; }
+    if (fate === 'out') e.medDown = true;
+    this.bodySync(e);
     return false;
   },
   // what wounds leave of their pace and aim
-  injSpeed(e: Enemy) { return (e.legs ? (e.legs > 1 ? 0.45 : 0.65) : 1) * (e.lung ? 0.85 : 1); },
-  injAim(e: Enemy) { return (e.arms ? (e.arms > 1 ? 0.45 : 0.7) : 1) * (e.lung ? 0.8 : 1) * (0.6 + 0.4 * (e.str == null ? 1 : e.str)); },
+  injSpeed(e: Enemy) { return Med.speedMult(this.bodyOf(e)); }, // (as yours: js/medical.ts)
+  injAim(e: Enemy) { return 1 - 0.6 * Med.aimPenalty(this.bodyOf(e)); },
   // Strength (0..1): what blood loss (their health) and broken legs leave them to hold themselves up with. Full
   // above 70% health, falling steadily to nothing at 15%. Weak, they slow and stagger (their body is physically
   // simulated on every screen, held up by muscles this strong: js/rig.ts). Below TWO_HAND they can't get the
@@ -1727,7 +1744,7 @@ export const Server = {
     return on || e.onWait > 0.8;
   },
   strength(e: Enemy) {
-    const f = e.hp / e.maxHp;
+    const f = this.bodyOf(e).blood / 100; // (their blood, as it holds you up)
     return G_U.clamp((f - 0.15) / 0.55, 0, 1) * (e.legs ? (e.legs > 1 ? 0.6 : 0.85) : 1);
   },
 
@@ -1761,13 +1778,13 @@ export const Server = {
     if (e.state === 'cuffed') return; // zip-tied: nothing hurts them any more (no round, chip, blast or fire, and no wound goes on: injuryTick)
     // the wounds, for injuries: the part, what the round did there (js/ballistics.ts effects), the side, the organs
     if (Array.isArray(m.w)) for (const w of m.w.slice(0, 12)) if (Array.isArray(w)) this.injure(e, String(w[0]), String(w[1] || ''), w[2], String(w[3] || ''));
-    // wounds are a share of a standard person's life (tougher types have proportionally more), so lethality
-    // doesn't fall as health scales up with the level and the squad; an unarmoured headshot kills outright
-    const person = e.maxHp * (100 / e.def.hp);
-    const d = m.k ? e.hp + 1 : Math.min(5000, (+m.d || 0) + Math.min(5, Math.max(0, +m.f || 0)) * person);
-    if (!(d > 0)) return;
-    if (CombatLab.on) CombatLab.hit(this, e, d, from, m.sh != null ? m.sh : null, !!m.bo);
-    e.hp -= d;
+    // onto their body, as onto yours (bodyHit): its fate is theirs (bo: it's already their end: bled out, the vacuum)
+    const bh = m.bo ? { pts: 0, fate: 'dead' } : this.bodyHit(e, m);
+    if (!(bh.pts > 0) && bh.fate !== 'dead') return;
+    if (bh.fate === 'down' || bh.fate === 'out') e.medDown = true;
+    const d = bh.fate === 'dead' ? Math.max(bh.pts, e.hp) : bh.pts; // (points of a person: what the morale and the shock go by)
+    if (bh.fate === 'dead') e.hp = 0; else this.bodySync(e);
+    if (CombatLab.on) CombatLab.hit(this, e, d, from, m.sh != null ? m.sh : null, !!m.bo, bh.fate === 'dead');
     if (!m.bo) { e.lastHit = from; e.lastHitN = from ? null : m.byn || null; e.lastHitAt = this.clock || 0; e.lastH = !!m.h; e.lastAp = !!m.ap; e.hitState = e.state; e.hitUnaware = !e.alert || (e.surprisedT || 0) > 0; e.hitYield = this.wouldYield(e);
       if (Array.isArray(m.tb) && m.tb.length === 2 && m.tb.every(Number.isFinite)) { const t = e.tb || (e.tb = { burn: 0, blast: 0, n: 0 }); t.burn += G_U.clamp(m.tb[0], 0, 2); t.blast += G_U.clamp(m.tb[1], 0, 2); t.n++; } // (a thermobaric's burns and blast: injuries of their own, injuryTick; and for F9, js/hud.ts)
       e.lastGr = Number.isFinite(m.gr) ? m.gr : 0; e.lastFb = e.flashT! > 0 ? e.flashId || 0 : 0; } // bleeding out is judged by what they were doing when shot (and for the highlights: a frag grenade's, gr its seed; blind from a flashbang, which)
@@ -1775,7 +1792,7 @@ export const Server = {
     // about to take, and starts your aim over from the body. It fades over a couple of seconds.
     if (!m.bo) {
       if (e.doc) e.heat = (e.heat || 0) + 0.7;
-      e.shock = Math.min(1.5, (e.shock || 0) + 0.5 + 0.7 * Math.min(1, d / person));
+      e.shock = Math.min(1.5, (e.shock || 0) + 0.5 + 0.7 * Math.min(1, d / 100));
       e.sup = Math.min(1, (e.sup || 0) + 0.3);
       e.engAt = this.clock; e.headDelay = 0.3 + Math.random() * 0.2;
       e.cool = Math.max(e.cool || 0, 0.25 + Math.random() * 0.35);
@@ -1999,7 +2016,7 @@ export const Server = {
     e.str = this.strength(e);
     // Down (too weak to stand, a spine, a heart that's stopped): down for good. From there it's only bleeding out (or
     // being cuffed: it stops it): no more aiming, shooting, turning, moving or giving up.
-    if ((e.str < this.COLLAPSE || e.spine || e.out) && e.state !== 'cuffed' && !e.down) { e.down = true; this.heatNear(e, 0.6); this.dropEvidence(e); e.armed = false; e.drawn = false; this.downMsg(e); this.incapMsg(e); this.checkClear(); } // (the gun falls from their hand)
+    if ((e.medDown || e.spine || e.out) && e.state !== 'cuffed' && !e.down) { e.down = true; this.heatNear(e, 0.6); this.dropEvidence(e); e.armed = false; e.drawn = false; this.downMsg(e); this.incapMsg(e); this.checkClear(); } // (the gun falls from their hand)
     e.collapsed = !!e.down && e.state !== 'cuffed';
     if (e.collapsed) { e.aiming = false; e.leanOut = 0; e.cover = null; e.crouch = false; e.dp = null; return; }
     if (this.obedient(e) && this.obey(e, dt)) return;
@@ -3827,20 +3844,89 @@ export const Server = {
     const to = Sim.predictEnd(fv, aim.clone().multiplyScalar(v0), wdrag, GRAVITY, map, wind).toArray();
     SvNet.broadcast({ t: 'eshot', e: e.id, ty: e.type, w: def.wpn, f: from.map(r2), to: to.map(r2), tg: p.id, sid });
     if (CombatLab.on) CombatLab.shot(this, e, p.id, from, to, chance, !!blind, d, ks);
-    // At one of another side's (npcFoes), not an officer: nobody's screen flies that round into them (a suspect's round goes by
-    // suspects and civilians there), so it's settled here. Each pellet lands with the chance worked out above, if the way from the
-    // muzzle to their chest is clear; a hit is a share of a person's life: a rifle's or a submachine gun's round near half, a
-    // pistol's a third, a pellet a seventh.
+    // At one of another side's (npcFoes): the round's a round like any other. The host's screen flies it ('eround', above: js/player.ts
+    // stepRound) into whoever's in its way, as it flies yours, and tells us what it did ('hit', with the shooter: sh). With no screen
+    // (a simulation run headless: flyHere) it's flown here instead, the same way (flyRound).
     const npc = (p as any).npc as Enemy | undefined;
     if (npc) {
       this.suppressBy(e, from, to, wdef, am); // (rounds past the other side's people: they feel them, as they feel an officer's)
-      const c = (1 - Math.pow(1 - G_U.clamp(chance, 0.01, 0.97), 1 / (ks * ks))) * (pellets > 1 ? 0.6 : 1); let n = 0; /* (the same aim as a round flown: its spread ks of chance's) */ for (let i = 0; i < pellets; i++) if (Math.random() < c) n++;
-      const cy = (npc.y || 0) + (npc.crouch ? 0.7 : 1.1), cdx = npc.x - from[0], cdy = cy - from[1], cdz = npc.z - from[2], cd = Math.hypot(cdx, cdy, cdz) || 1;
-      // (clear to their chest: glass a round goes through doesn't stop it (a display case's, a window's), bulletproof glass does)
-      const clear = !!n && L.raycast(map, from[0], from[1], from[2], cdx / cd, cdy / cd, cdz / cd, cd, { glass: true }).t >= cd - 0.05;
-      if (CombatLab.on) CombatLab.npcHit(this, e, npc, n, clear);
-      if (clear) this.applyHit({ e: npc.id, f: Math.min(1.2, n * (pellets > 1 ? 0.14 : wdef.cls === 'PST' ? 0.3 : 0.45)), byn: e.wear ? this.titleOf(e) : e.def.name, sh: e.id }, null);
+      if (this.flyHere) for (const dd of ds) this.flyRound(e, from, dd, wdef, am, v0, wdrag);
     }
+  },
+  // ---- A round flown here, with no screen to fly it (flyHere: the node tools set it). As js/player.ts roundSegment flies one: leg by
+  // leg, the nearest of what's in its way first. A wall or a door or a crate from what it's made of (Ballistics.crossSolid: stopped,
+  // through and slowed and turned, or off it); a body by its armour and then its track through them (Ballistics.through, on a
+  // skeleton of theirs posed as they stand: skelOf), its wounds onto their body as any round's are (applyHit). What only a screen
+  // shows (marks, holes, sparks, the path for the replays) isn't kept; nor is a hole it leaves, for the rounds after it.
+  flyHere: false,
+  flyRound(sh: Enemy, f: number[], dd: number[], wdef: any, am: string, v0: number, drag: number) {
+    const L = Level, map = this.map!, B = Ballistics, T = THREE;
+    let o = new T.Vector3(f[0], f[1], f[2]), d = new T.Vector3(dd[0], dd[1], dd[2]).normalize(), v = v0, rest = Math.min(150, (wdef.range || 40) * 4), proj = B.projectile(wdef, am);
+    const hit = new Set<Enemy>();
+    for (let leg = 0; leg < 12 && rest > 1e-3 && v > ROUND_LIFE.v; leg++) {
+      const wall = L.raycast(map, o.x, o.y, o.z, d.x, d.y, d.z, rest, { bars: true }), hitWall = !!wall.solid && wall.t < rest - 1e-4, wallT = Math.min(wall.t, rest);
+      // a body before the wall: the nearest one the line goes into
+      let best: { e: Enemy; r: any; armour: any[] } | null = null;
+      for (const q of this.enemies.values()) {
+        if (q === sh || hit.has(q) || q.state === 'dead') continue;
+        const cx = q.x - o.x, cy = (q.y || 0) + 1 - o.y, cz = q.z - o.z, along = cx * d.x + cy * d.y + cz * d.z;
+        if (along < -1.5 || along > wallT + 1.5 || (cx - d.x * along) ** 2 + (cy - d.y * along) ** 2 + (cz - d.z * along) ** 2 > 2.6) continue;
+        const armour = B.suspectArmour(q as any), r = B.through(this.skelOf(q) as any, o, d, v, proj, armour, hitWall ? wallT : rest + 0.8);
+        if (!r || r.entryT == null || (best && r.entryT >= best.r.entryT)) continue;
+        best = { e: q, r, armour };
+      }
+      if (best && (!hitWall || best.r.entryT < wallT)) {
+        const { e: q, r, armour } = best; hit.add(q);
+        B.wearOut(armour);
+        this.roundWounds(q, r, sh);
+        proj = r.p;
+        if (r.ric) { o.addScaledVector(d, r.ric.t); rest -= r.ric.t; d = B.deflect(d, r.ric, r.ric.n); v = r.ric.v; o.addScaledVector(d, 0.02); continue; }
+        if (!r.exitV) return;
+        o.addScaledVector(d, r.exitT); rest -= r.exitT; v = r.exitV * Math.exp(-drag * r.exitT); d = B.deflect(d, { dev: r.dev, bend: 0 }, null);
+        continue;
+      }
+      if (!hitWall) return; // (on into the air: spent)
+      const r = B.crossSolid(map, proj, v * Math.exp(-drag * wall.t), wall, o, d);
+      if (r.ric) { o.addScaledVector(d, wall.t); rest -= wall.t; o.addScaledVector(new T.Vector3(...wall.n), 0.004); d = B.deflect(d, r, wall.n); v = r.v; continue; }
+      if (!r.v) return;
+      o.addScaledVector(d, r.t); rest -= r.t; d = B.deflect(d, r, wall.n); v = r.v; o.addScaledVector(d, 0.004);
+    }
+  },
+  // what a round's track through someone did (js/player.ts hitEnemy, the same): each part's wound, onto their body
+  roundWounds(q: Enemy, r: any, sh: Enemy) {
+    let f = 0, kill = false, head = false, ap = false; const w: any[] = [];
+    for (const h of r.hits) {
+      const x = Ballistics.effects(h);
+      if (x.dmg < 0.05 && !x.effects.length) continue;
+      f += x.dmg / 100;
+      if (x.effects.includes('dead')) kill = true;
+      if (h.seg === 'cranium' || h.seg === 'jaw' || h.seg === 'neck') head = true;
+      if (h.armour.some((a: any) => a.through)) ap = true;
+      w.push([x.part, x.effects.join(','), x.side || '', x.organs.map(([id, dmg, hp]: any[]) => `${id}:${Math.round(Math.min(1, dmg / hp) * 100)}`).join(','), Math.round(x.dmg * 100) / 100]);
+    }
+    if (!w.length) return;
+    this.applyHit({ e: q.id, f, k: kill ? 1 : 0, h: head, ap: ap ? 1 : undefined, w, sh: sh.id, byn: sh.wear ? this.titleOf(sh) : sh.def.name }, null);
+  },
+  // A skeleton of someone (as js/rig.ts builds a body's joints, nothing drawn) posed as they stand now: up, aiming (the arms out in
+  // front of the chest), crouched (on both knees, the hips low), or down (on their back), turned to where they face. For a round
+  // flown here (flyRound): Ballistics.through hangs the body's segments off these bones, as off a drawn body's.
+  skelOf(e: Enemy) {
+    const T = THREE, J = (p: THREE.Object3D, x: number, y: number, z: number) => { const j = new T.Group(); j.position.set(x, y, z); p.add(j); return j; };
+    let k = (e as any).skel;
+    if (!k) {
+      const root = new T.Group(), body = J(root, 0, 0, 0), hips = J(body, 0, 0.95, 0), spine = J(hips, 0, 0.08, 0), chest = J(spine, 0, 0.19, 0), neck = J(chest, 0, 0.3, 0), head = J(neck, 0, 0.06, 0);
+      const arm = (sd: number) => { const sh = J(chest, sd * 0.2, 0.225, 0), up = J(sh, 0, 0, 0), lo = J(up, 0, -0.29, 0); return { sh, up, lo }; };
+      const leg = (sd: number) => { const th = J(hips, sd * 0.1, -0.03, 0), sh = J(th, 0, -0.44, 0); return { th, sh }; };
+      k = (e as any).skel = { root, body, hips, spine, chest, neck, head, armL: arm(-1), armR: arm(1), legL: leg(-1), legR: leg(1) };
+      body.scale.setScalar(e.def.scale || 1);
+    }
+    const crouch = !!e.crouch && !e.down, aim = !!e.drawn && !e.down;
+    k.root.position.set(e.x, (e.y || 0) + (e.down ? 0.12 : 0), e.z); k.root.rotation.set(0, e.yaw, 0);
+    k.body.rotation.x = e.down ? -Math.PI / 2 : 0;
+    k.hips.position.y = crouch ? 0.58 : 0.95;
+    for (const l of [k.legL, k.legR]) { l.th.rotation.x = crouch ? 1.3 : 0; l.sh.rotation.x = crouch ? -1.3 : 0; }
+    for (const [a, sd] of [[k.armL, -1], [k.armR, 1]] as [any, number][]) { a.up.rotation.set(aim ? 1.25 : 0, 0, aim ? -sd * 0.25 : 0); a.lo.rotation.x = aim ? 0.35 : 0; }
+    return k;
   },
   // ---- Sides (a ship's people: js/spaceserver.ts, who each is dressed as, wear). Pirates fight everyone: a navy's people, a
   // civilian ship's own armed hands, and the unarmed (her passengers and crew, unless tied: hostages are worth more alive). A navy's

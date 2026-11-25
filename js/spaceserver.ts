@@ -784,8 +784,7 @@ export const SpaceSv = (() => {
     for (const e of [...sv.enemies.values()]) {
       if (e.state === 'dead' || e.hp <= 0) continue;
       if (!M.vac.has(ShipGen.roomAt(map, e.x, e.z, Level.floorAt(map, e.x, e.y || 0, e.z)))) continue;
-      e.hp -= e.maxHp * 0.2 * dt;
-      if (e.hp <= 0) { e.hp = 0.01; sv.applyHit({ e: e.id, d: 1, bo: 1, cz: 'vacuum' }, e.lastHit); }
+      const b = sv.bodyOf(e); b.blood = Math.max(0, b.blood - 20 * dt); e.dieOf = 'vacuum'; // (out of air: gone as the body goes, its bleeding tick (js/server.ts injuryTick) the end of it)
     }
   }
 

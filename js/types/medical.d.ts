@@ -3,7 +3,7 @@
 
 interface MedBody { parts: Record<string, MedPart>; blood: number; pk: number; }
 
-// Injuries, for the officers (suspects keep a simpler record of the same wounds: js/server.ts injure).
+// Injuries, for everyone: the officers and every NPC (js/server.ts bodyHit puts theirs on, as js/player.ts applyWounds puts yours).
 //
 // The body is seven parts, each with its own health: head 35, thorax 85, stomach 70, arms 60, legs 65, and the
 // organs inside them (js/ballistics.ts: brain, heart, lungs, liver, spine, the long bones, the big arteries...). A
