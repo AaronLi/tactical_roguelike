@@ -816,6 +816,36 @@ export const ENEMY_GEAR = {
     warden: [['scar'], ['scar', 'fal'], ['scar', 'fal'], ['scar', 'hk416']],
     leader: [['mp5', 'uzi', 'aks74u'], ['ak', 'mp5', 'mpx', 'ak74'], ['ak', 'm4', 'scarl', 'mp5', 'aug9', 'apc9'], ['hk416', 'scar', 'tavor', 'mcx', 'scarl']],
   },
+  // weapon pools by whose they are (wear: js/spacedata.ts wearOf), over the type's, tiers 1-4. Pirates: what they've taken or bought
+  // cheap: old, loud and mixed, eastern-pattern rifles, sawn-offs and machine pistols, the odd prize. A liner's or a transport's
+  // security (civil): compact and 9 mm, PDWs and pump guns, a carbine at most. The navy's: service rifles, belt-fed guns, issue
+  // sidearms. A type with none here rolls the type's own (above).
+  factions: {
+    pirate: {
+      suspect: [['p9', 'derringer', 'tx22', 'ppk'], ['m1911', 'rev', 'b92', 'p9', 'mac10'], ['deagle', 'rev', 'g18', 'm1911', 'hc500'], ['deagle', 'hc500', 'g18', 'auto9']],
+      grunt: [['uzi', 'mac10', 'skorp', 'aks74u', 'ppsh'], ['ak', 'aks74u', 'thompson', 'ppsh', 'mac10', 'galil'], ['ak', 'ak74', 'galil', 'fal', 'p90'], ['an94', 'ak74', 'fal', 'tavor', 'scar']],
+      rusher: [['sawn', 'dbl'], ['sawn', 'dbl', 'pump'], ['saiga', 'vepr', 'sawn', 'pump'], ['saiga', 'vepr', 'aa12']],
+      heavy: [['thompson', 'ppsh'], ['rpk', 'ppsh', 'thompson'], ['pkm', 'rpk'], ['pkm', 'rpk', 'm60']],
+      marksman: [['mosin', 'lever'], ['mosin', 'svd'], ['svd', 'mosin'], ['svd', 'vss']],
+      leader: [['aks74u', 'mac10'], ['ak', 'thompson'], ['ak74', 'fal', 'galil'], ['an94', 'fal', 'tavor']],
+    },
+    civil: {
+      suspect: [['p9', 'g19', 'ppk'], ['g19', 'usp', 'b92', 'p2011'], ['g19', 'usp', 'p2011', 'fiveseven'], ['p2011', 'fiveseven', 'maxim9']],
+      grunt: [['mp5', 'ar9', 'uzi'], ['mp5', 'mpx', 'apc9', 'ar9'], ['mpx', 'apc9', 'aug9', 'mp7', 'p90'], ['mp7', 'p90', 'vector', 'mcx']],
+      rusher: [['pump'], ['pump', 'benelli'], ['benelli', 'ksg'], ['benelli', 'ksg']],
+      heavy: [['mp5'], ['m4', 'mpx'], ['m4', 'g36', 'mcx'], ['mcx', 'hk416']],
+      marksman: [['r700'], ['r700', 'm14'], ['sr25', 'mk14'], ['sr25', 'mk14']],
+      leader: [['mp5', 'mpx'], ['mpx', 'apc9'], ['mpx', 'mcx', 'apc9'], ['mcx', 'vector', 'hk416']],
+    },
+    navy: {
+      suspect: [['m1911', 'b92'], ['g19', 'm1911', 'usp'], ['usp', 'fiveseven', 'm1911'], ['fiveseven', 'usp', 'p2011']],
+      grunt: [['m4', 'g36', 'mp5'], ['m4', 'g36', 'scarl', 'qbz95', 'aug'], ['hk416', 'scarl', 'aug', 'qbz192', 'm27'], ['hk416', 'm27', 'scar', 'qbz192', 'mcx']],
+      rusher: [['pump'], ['pump', 'benelli'], ['benelli', 'ksg', 'aa12'], ['aa12', 'benelli', 'ksg']],
+      heavy: [['m249'], ['m249'], ['m249', 'm60'], ['m60', 'm249']],
+      marksman: [['m14'], ['m14', 'mk14'], ['mk14', 'sr25'], ['sr25', 'mk14']],
+      leader: [['m4'], ['m4', 'scarl'], ['hk416', 'scar', 'scarl'], ['scar', 'hk416', 'm27']],
+    },
+  } as Record<string, Record<string, string[][]>>,
   // What they wear by the level: the chance of each, in the order of ids, at the levels in at, in a line between them, and
   // no further than the last. Armour's weighted by the level and not the tier, so it goes on getting heavier after the
   // guns stop changing. (A suspect a gear tier up or down is dressed as for two levels on or back: js/server.ts equip.)

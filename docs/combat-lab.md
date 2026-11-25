@@ -200,6 +200,29 @@ With `reach`:
 - **Security move up:** tacticals and operators in cover, with the enemy past 1.5× their distance and things quiet (heat under 0.5), bound to cover nearer him.
 - **No wasted rounds:** past 2.2× their distance they hold fire, unless they're on covering fire.
 
+### Faction weapons
+
+Each faction draws its guns from its own pools (`ENEMY_GEAR.factions` in `js/data.ts`), by type and gear tier, over the type's:
+- **Pirates:** old, loud and mixed: AKs, machine pistols, sawn-offs, the odd prize.
+- **Civil** (a liner's or transport's security): 9 mm, PDWs and pump guns.
+- **Navy:** service rifles, belt-fed guns, issue sidearms.
+
+`addEnemy` takes the faction (its `wear`) so the roll happens at spawn. A type with no faction pool, and anyone without a faction (the ground missions), rolls the type's pool as before.
+
+Small pools, where a faction's people of a type will often carry the same gun:
+
+| Faction | Type | Distinct guns | Thin spot |
+|---|---|---|---|
+| navy | heavy | 2 (M249, M60) | tiers 1–2 only the M249: the roster has no other western belt-fed gun |
+| civil | rusher | 3 (pump, Benelli, KSG) | tier 1 only the pump |
+| navy | marksman | 3 (M14, Mk 14, SR-25) | tier 1 only the M14 |
+| navy | rusher | 4 | tier 1 only the pump |
+| civil, pirate | marksman | 4 | tier 1 only the R700 (civil) |
+| navy | leader | 5 | tier 1 only the M4 |
+| civil | heavy | 6 | tier 1 only the MP5 |
+
+The audio cues and callouts the fights should have: [npc-audio-cues.md](npc-audio-cues.md).
+
 ### Fireteams
 
 Teams form by themselves (`teamForm`, every second): everyone who fights, near each other, in teams of up to three under the highest-ranked man. Posted guards are excluded, as are anyone guarding something or at a station. Teams were never checked for side, so pirates and crew near each other could be put in one; now they never are. In the lab, a `hold` side's people are posted but no longer guards, so they form teams like anyone else.

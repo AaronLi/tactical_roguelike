@@ -919,13 +919,14 @@ export const Server = {
   },
   // A suspect's kit for this level: a weapon from its type's pool and armour, at a gear tier around the level's.
   // The def is the type's, with the kit laid over it (weapon, its damage, pellets and rate of fire, armour).
-  equip(type: EnemyKind) {
+  equip(type: EnemyKind, wear?: string | null) {
     const base = (ENEMIES as Tbl)[type], G2 = ENEMY_GEAR;
     if (base.civ || !(G2.weapons as Tbl)[type]) return base;
+    const fp = wear ? G2.factions[wear] && G2.factions[wear][type] : null; // (whose they are: their faction's guns, if it has a pool for the type)
     // their grade: how strong they are within the level's tier (0-1). A low one is a tier down, a high one a tier up, and their armour's
     // as for a level or two back or on, by it (a smooth line, not just the tier's step); it ranks them too (addEnemy, teamForm)
     const g = Math.random(), tier = base.boss ? gearTier(this.level) : G_U.clamp(gearTier(this.level) + (g < 0.2 ? -1 : g > 0.88 ? 1 : 0), 1, 4);
-    const pool = (G2.weapons as Tbl)[type][tier - 1], wpn = pool[Math.floor(Math.random() * pool.length)], w = WEAPONS[wpn];
+    const pool = (fp || (G2.weapons as Tbl)[type])[tier - 1], wpn = pool[Math.floor(Math.random() * pool.length)], w = WEAPONS[wpn];
     const kitL = Math.max(1, this.level + (base.boss ? 0 : (g - 0.54) * 5)); // (the weakest are dressed a couple of levels back, the strongest a couple on)
     const fixed = base.armor && (G2.fixed as Tbl)[base.armor];
     const d = Object.create(base);
@@ -1005,9 +1006,9 @@ export const Server = {
     d.shield = id; d.speed = d.speed * sd.speed; e.point = true;
     if (e.wear === 'navy') d.tac = (d.tac || 0) | 2 | 4; // (a navy's: a green laser on the pistol)
   },
-  addEnemy(type: EnemyKind, x: number, z: number, y = 0) { // (everyone their type's health (js/data.ts ENEMIES hp), however far the run's got or however many the squad: nothing scales it)
+  addEnemy(type: EnemyKind, x: number, z: number, y = 0, wear?: string | null) { // (everyone their type's health (js/data.ts ENEMIES hp), however far the run's got or however many the squad: nothing scales it)
     if (this.map && this.map.terrain) y = Level.groundHeight(this.map, x, z); // (on the ground where it rolls, high or low: the Sandia Crest's)
-    const def = this.equip(type);
+    const def = this.equip(type, wear);
     const e: Enemy = {
       id: this.nextEid++, type, def, x, z, yaw: Math.random() * Math.PI * 2,
       hp: def.hp, maxHp: def.hp, alert: false, spot: 0, tgt: null, tgtD: 99, canSee: false,
@@ -1031,6 +1032,7 @@ export const Server = {
     if (this.map) Level.resolve(this.map, e, 0.38 * def.scale, y, World.STEP); // (spots are cell centres: clear of the walls beside them)
     if (this.map) e.yaw = this.openYaw(e, e.yaw); // (facing into the room, not the wall: a gun at the ready would go through it)
     this.enemies.set(e.id, e);
+    if (wear) e.wear = wear;
     return e;
   },
   // How far someone can go straight ahead facing `yaw` (to the first thing in the way at the knee or the chest),

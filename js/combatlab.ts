@@ -120,7 +120,7 @@ export const CombatLab = (() => {
       // (the other end, for a push: the other side's middle; with one side, the far end of the room from where they start)
       const to = s.sides.length > 1 ? foe : centre(map, ri, [1 - sd.at[1], 1 - sd.at[0]]);
       ps.forEach((p, k) => {
-        const type = sd.types[k % sd.types.length], e = sv.addEnemy(type, p.x, p.z, p.y);
+        const type = sd.types[k % sd.types.length], e = sv.addEnemy(type, p.x, p.z, p.y, sd.wear);
         e.wear = sd.wear; e.side = si;
         { const df = Doctrine.facOf(sd.wear), sk = sd.skill == null ? 1 : sd.skill; if (df && sk >= 0) Doctrine.apply(e, df, sk); else e.doc = null; } // (their way of fighting, at the side's skill: tier 1 unless it says) e.title = sv.titleOf(e); e.drawn = !sd.slung; e.yaw = Math.atan2(-(to.x - e.x), -(to.z - e.z));
         e.ally = si === pv; // (on your side: you're no target of theirs, and they're not a hostile left)
