@@ -32,7 +32,9 @@ export interface Pose {
   burst?: number;           // a stop: the burst when it opens
   vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
 }
-export interface VoiceOpts { timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
+// contour: the pitch over the utterance instead of its usual falling line and stresses, [share of the way through, times the pitch] points
+// (a yell's rise and break, a moan's sag); amp: its loudness the same way; breath: how much air's in the voice (1 as it is)
+export interface VoiceOpts { contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
   const LIP0 = 40; // the lips: the last 4 segments
@@ -284,6 +286,9 @@ export const Voice = (() => {
     return { segs, T: t + tail };
   }
 
+  // a value along [u, v] points (u 0..1, in order), straight between them
+  function lerpPts(p: [number, number][], u: number) { if (u <= p[0][0]) return p[0][1]; for (let i = 1; i < p.length; i++) if (u <= p[i][0]) { const [u0, v0] = p[i - 1], [u1, v1] = p[i]; return v0 + ((v1 - v0) * (u - u0)) / Math.max(1e-6, u1 - u0); } return p[p.length - 1][1]; }
+
   // ---- render: a phoneme string (space-separated: "a s a", or [ph, seconds] pairs) to samples
   function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
     // size: the tract's length against the 16 cm it's built for (1.08: a bigger man's, every resonance 8% lower). The 44 segments
@@ -292,7 +297,7 @@ export const Voice = (() => {
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
     const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.7, acc, o.timing || 'syllable');
     const n = Math.ceil(T * sr), out = new Float32Array(n);
-    const tr = tract(), target = new Float64Array(N);
+    const tr = tract(), target = new Float64Array(N), breath = o.breath ?? 1;
     let lf = lfShape(tense), jit = 1, shim = 1; // (the pulse's shape, and this cycle's jitter and shimmer: set each cycle, below)
     const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.73; // (about a unit normal)
     const HB = [-0.0322, 0, 0.2822, 0.5, 0.2822, 0, -0.0322], hb = new Float64Array(7); // (a half-band low-pass: the tract runs at twice the output's rate, and what's above the output's Nyquist would fold back down as grit)
@@ -351,7 +356,8 @@ export const Voice = (() => {
       // (and on a stressed vowel the pitch accent: up and down again, the accent's size; a Southern one falling on through the vowel)
       let pa = 0; if (sg && inside && sg.st && sg.kind === 'vowel') { const u = (t - sg.g0) / Math.max(1e-3, sg.g1 - sg.g0); pa = acc.pa * Math.sin(Math.PI * Math.min(1, u * 1.4)) + acc.fall * (0.5 - u); }
       paS += (pa - paS) * kSrc;
-      const f = f0 * (1 + 0.12 * (1 - t / T) - 0.06 + paS + 0.006 * Math.sin(2 * Math.PI * 5.2 * t) + vib);
+      const f = o.contour ? f0 * (lerpPts(o.contour, t / T) + 0.006 * Math.sin(2 * Math.PI * 5.2 * t) + vib) : f0 * (1 + 0.12 * (1 - t / T) - 0.06 + paS + 0.006 * Math.sin(2 * Math.PI * 5.2 * t) + vib);
+      const amp = o.amp ? lerpPts(o.amp, t / T) : 1;
       // the voice's onset and the utterance's envelope
       const env = Math.min(1, t / 0.03, (T - t) / 0.05);
       // turbulence: at the narrowest gap ahead of the glottis (wider than shut, narrower than ~0.5 cm)
@@ -371,8 +377,8 @@ export const Voice = (() => {
           lf = lfShape(Math.max(0, Math.min(0.95, tn)));
         }
         const g = lf(phase) * shim, nz = rnd() * 2 - 1;
-        const asp = aspF(nz) * cur.asp * (0.4 + 0.6 * (1 - cur.voice)) * 0.01 + aspF(nz) * 0.004 * cur.voice * Math.max(0, -g); // (breath, and some through each voiced pulse while the folds are open: air in the voice)
-        const glot = (g * 0.12 * cur.voice * vg + asp) * loud * env;
+        const asp = aspF(nz) * cur.asp * (0.4 + 0.6 * (1 - cur.voice)) * 0.01 + aspF(nz) * 0.004 * breath * cur.voice * Math.max(0, -g); // (breath, and some through each voiced pulse while the folds are open: air in the voice)
+        const glot = (g * 0.12 * cur.voice * vg + asp) * loud * env * amp;
         const fn = (fricF(rnd() * 2 - 1) * 0.6 + fricF2(rnd() * 2 - 1) * 0.7) * (0.5 + 0.5 * (cur.voice > 0.3 ? Math.max(0, g + 0.3) : 1));
         let noise = fn * turb * cur.fric * 0.05 * loud * env;
         const bn = burstAmp > 0.001 ? burstF(rnd() * 2 - 1) * burstAmp * 0.05 * env : 0; // (a burst's noise: high, little below 1 kHz)

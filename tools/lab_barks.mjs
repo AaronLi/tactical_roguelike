@@ -39,11 +39,14 @@ function shotSound(seed) {
 }
 // the mix: [left, right], seconds of video long; t2v(sim seconds) -> video seconds
 export function soundtrack(rec, o = {}) {
-  const follow = o.follow != null ? o.follow : pickFollow(rec), t2v = o.t2v || ((t) => t), barks = Barks.fromRec(rec, o.seed || 1);
+  // follow: an id, or who from when ([[fight time, id], ...]: the camera handing over when they go down)
+  const tl = Array.isArray(o.follow) ? o.follow : [[-1, o.follow != null ? o.follow : pickFollow(rec)]], follow = tl[0][1];
+  const fol = (t) => { let id = tl[0][1]; for (const [t0, i] of tl) if (t >= t0) id = i; return id; };
+  const t2v = o.t2v || ((t) => t), barks = Barks.fromRec(rec, o.seed || 1);
   const end = o.dur || t2v(rec.sum.t + 4), N = Math.ceil(end * SR) + SR, L = new Float32Array(N), R = new Float32Array(N), pos = tracker(rec);
   const me = rec.ents[follow], myFac = Barks.facOf(me ? me.wear : 'civil');
   const place = (x, at, src, t, gain, own) => {
-    const l = pos(follow, t); let g = gain, pan = 0, cut = 1;
+    const l = pos(fol(t), t); let g = gain, pan = 0, cut = 1;
     if (!own && l && src) {
       const dx = src.x - l.x, dz = src.z - l.z, d = Math.hypot(dx, dz) + 0.3, rx = Math.cos(l.yaw), rz = -Math.sin(l.yaw), fx = -Math.sin(l.yaw), fz = -Math.cos(l.yaw);
       const side = (dx * rx + dz * rz) / d, front = (dx * fx + dz * fz) / d;
@@ -57,15 +60,15 @@ export function soundtrack(rec, o = {}) {
   let k = 0;
   for (const [t, kind, d] of rec.events) {
     if (kind !== 'fire' || !d) continue;
-    const src = d.f ? { x: d.f[0], z: d.f[2] } : pos(d.e, t); place(shotSound(++k), t2v(t), src, t, 0.32, d.e === follow);
+    const src = d.f ? { x: d.f[0], z: d.f[2] } : pos(d.e, t); place(shotSound(++k), t2v(t), src, t, 0.32, d.e === fol(t));
   }
   // what they say
   const cache = new Map(), subs = [];
-  const say = (b, radio) => { const v = Barks.voiceOf(b.e, b.fac, b.loud), key = b.ph + '|' + b.e + '|' + b.loud + '|' + radio; if (!cache.has(key)) { const r = Voice.render(b.ph, v); cache.set(key, radio ? Voice.radio(r.samples, r.sr, { seed: b.e }) : r.samples); } return cache.get(key); };
+  const say = (b, radio) => { const v = b.vox || Barks.voiceOf(b.e, b.fac, b.loud), key = b.kind + '|' + b.ph + '|' + b.e + '|' + b.loud + '|' + radio; if (!cache.has(key)) { const r = Voice.render(b.ph, v); cache.set(key, radio ? Voice.radio(r.samples, r.sr, { seed: b.e }) : r.samples); } return cache.get(key); };
   for (const b of barks) {
-    const own = b.e === follow, src = pos(b.e, b.t), l = pos(follow, b.t), d = src && l ? Math.hypot(src.x - l.x, src.z - l.z) : 0, at = t2v(b.t);
+    const own = b.e === fol(b.t), src = pos(b.e, b.t), l = pos(fol(b.t), b.t), d = src && l ? Math.hypot(src.x - l.x, src.z - l.z) : 0, at = t2v(b.t);
     const ally = rec.ents[b.e] && me && rec.ents[b.e].side === me.side;
-    const shout = b.loud ? 1 : 0.7; // (the terse ones said, not shouted)
+    const shout = (b.loud ? 1 : 0.7) * (b.vox && b.vox.loud != null ? b.vox.loud : 1); // (the terse ones said, not shouted; a moan's quiet)
     if (b.radio && ally && !own && myFac === 'sec') { place(say(b, true), at, null, b.t, 0.42, true); if (d < 20) place(say(b, false), at + 0.03, src, b.t, 0.8 * shout, false); }
     else place(say(b, false), at, src, b.t, (own ? 0.85 : 0.95) * shout, own);
     const en = rec.ents[b.e], who = `${en ? en.doc.replace(/\s*\d+$/, '') : '?'} ${b.e}${own ? ' (followed)' : ''}`;

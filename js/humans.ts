@@ -1,6 +1,7 @@
 'use strict';
 import { Models } from './glb.js';
 import { HumanData } from './humandata.js';
+import { HumanPick } from './humanpick.js';
 export const Humans = (() => {
   const DIR = 'assets/models/humans/';
   const DATA = HumanData, ids = Object.keys(DATA);
@@ -29,13 +30,12 @@ export const Humans = (() => {
     }
     return p;
   }
-  const mix = (x: number) => (Math.imul(x >>> 0, 2654435761) >>> 0) >>> 7;
   function pick(o: any): string {
     if (o.human && DATA[o.human]) return o.human;
     if (o.mannequin || o.vex) return 'm01';
     let k = (o.seed || 0) >>> 0;
     if (o.animal || o.callName) { k = 7; for (const ch of String(o.callName || '') + '|' + String(o.animal || '')) k = (Math.imul(k, 31) + ch.charCodeAt(0)) >>> 0; }
-    return ids[mix(k) % ids.length];
+    return HumanPick.bySeed(k); // (js/humanpick.ts: the same choice where there's no rig)
   }
   const boot = () => { for (const id of ids) ensure(id); };
   return { ids, pick, def: (id: string): HumanDef | null => DATA[id] || null, ensure, get: (id: string) => loaded.get(id) || null, boot, gear: (name: string) => gearNodes.get(name) || null };

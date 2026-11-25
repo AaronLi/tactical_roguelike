@@ -22,7 +22,7 @@ export default async ({ ev, sleep, log, send, on, out }) => {
   // Following no one: drifting round the fight (the nearest two of opposite sides), as far off as takes them both in, held inside the
   // court; where a wall or the stair's between, round to an angle that isn't (Level.los). Eased, both.
   await ev(`(() => {
-    const T = THREE, D = window.__dir = { c: null, a: 0.9, t0: performance.now(), cam: null, fid: null, look: null, rise: 0 };
+    const T = THREE, D = window.__dir = { c: null, a: 0.9, t0: performance.now(), cam: null, fid: null, look: null, rise: 0, goneAt: null, log: [] };
     const L = G.Level, room = (x, y, z) => [[0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]].every(([u, w]) => L.los(G.Game.map, x, y, z, x + u, y, z + w)); // (open round it: not in a pillar, nor hard by a wall)
     const clear = (x, y, z, c) => room(x, y, z) && L.los(G.Game.map, x, y, z, c.x, c.y + 0.6, c.z) && L.los(G.Game.map, x, y, z, c.x, c.y - 0.3, c.z);
     const step = () => {
@@ -30,6 +30,8 @@ export default async ({ ev, sleep, log, send, on, out }) => {
       const on = window.__lab.on, R = on && on.room; if (!R) return;
       const TS = R.TS, [rx, rz, rw, rh] = R.rm, fy = R.fy || 0, x0 = rx * TS + 1, z0 = rz * TS + 1, x1 = (rx + rw) * TS - 1, z1 = (rz + rh) * TS - 1;
       let fv = null; if (D.fid != null) for (const [k, v] of G.Views.enemies) if (String(k) === String(D.fid)) fv = v;
+      // (down or dead 3 s: over to the nearest of theirs still up, and the sound with them: logged, when on the wall's clock)
+      if (fv && fv.pos && (!fv.alive || fv.down)) { const now = performance.now(); if (D.goneAt == null) D.goneAt = now; else if (now - D.goneAt > 3000) { let nb = null, nd = 1e9; for (const [k, v] of G.Views.enemies) { if (!v.alive || v.down || !v.pos || !v.def || (v.def.wear === 'pirate') !== (fv.def.wear === 'pirate')) continue; const d = v.pos.distanceTo(fv.pos); if (d < nd) { nd = d; nb = k; } } if (nb != null) { D.fid = nb; D.goneAt = null; D.rise = 0; D.log.push([Date.now() / 1000, nb]); } } } else D.goneAt = null;
       if (fv && fv.pos) {
         const yaw = fv.yaw || 0, fx = -Math.sin(yaw), fz = -Math.cos(yaw), rxv = Math.cos(yaw), rzv = -Math.sin(yaw), p = fv.pos, gone = !fv.alive || fv.down;
         D.rise = gone ? Math.min(1, D.rise + 0.004) : Math.max(0, D.rise - 0.02);
@@ -67,7 +69,7 @@ export default async ({ ev, sleep, log, send, on, out }) => {
   await ev(`(window.__prevOn = window.__lab.on, window.__lab.start(), true)`);
   await wait(`!!(window.__lab.on && window.__lab.on !== window.__prevOn && !window.__lab.last)`, 20);
   // who's followed: an id, or the first of a side's (the views are the fight's: the lab's people)
-  const fid = FOLLOW === 'off' ? null : await ev(`(() => { const want = ${JSON.stringify(FOLLOW)}; let pick = null; for (const [k, v] of G.Views.enemies) { if (!v.alive || !v.def) continue; if (/^\\d+$/.test(want) ? String(k) === want : (want === 'pir') === (v.def.wear === 'pirate')) { pick = k; break; } } window.__dir.fid = pick; return pick; })()`);
+  const fid = FOLLOW === 'off' ? null : await ev(`(() => { const want = ${JSON.stringify(FOLLOW)}; let pick = null; for (const [k, v] of G.Views.enemies) { if (!v.alive || !v.def) continue; if (/^\\d+$/.test(want) ? String(k) === want : (want === 'pir') === (v.def.wear === 'pirate')) { pick = k; break; } } window.__dir.fid = pick; window.__dir.log = [[Date.now() / 1000, pick]]; return pick; })()`);
   if (FOLLOW !== 'off') log(fid == null ? `nobody to follow (${FOLLOW}): the fight instead` : `following ${fid}`);
   const frames = [], dir = path.join(out, 'f-' + sc); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   on('Page.screencastFrame', (p) => { const f = path.join(dir, String(frames.length).padStart(5, '0') + '.jpg'); fs.writeFileSync(f, Buffer.from(p.data, 'base64')); frames.push({ f, t: p.metadata.timestamp, rx: Date.now() / 1000 }); send('Page.screencastFrameAck', { sessionId: p.sessionId }); });
@@ -92,7 +94,9 @@ export default async ({ ev, sleep, log, send, on, out }) => {
   const mp4 = path.join(out, sc + '.mp4'), args = ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', path.resolve(list)]; // (every path absolute: ffmpeg runs in the frames' folder)
   let vf = 'fps=30,format=yuv420p';
   if (rec) {
-    const s = soundtrack(rec, { follow: fid != null ? +fid : undefined, t2v: (t) => a + b * t - v0, dur: vEnd });
+    const hand = fid != null ? ((await ev(`window.__dir.log`)) || []).map(([w, id], i) => [i === 0 ? -1 : (w - a) / b, +id]) : null; // (who's followed from when, on the fight's clock)
+    const s = soundtrack(rec, { follow: hand && hand.length ? hand : undefined, t2v: (t) => a + b * t - v0, dur: vEnd });
+    if (hand && hand.length > 1) log('followed: ' + hand.map(([t, id]) => `${id} from ${Math.max(0, t).toFixed(1)} s`).join(', '));
     wavStereo(path.join(dir, 'sound.wav'), s.L, s.R); srt(path.join(dir, 'subs.srt'), s.subs);
     args.push('-i', path.resolve(dir, 'sound.wav'));
     vf += `,subtitles=subs.srt:force_style='FontName=Arial,FontSize=13,Alignment=1,MarginL=18,MarginV=22,Outline=1,Shadow=0'`;

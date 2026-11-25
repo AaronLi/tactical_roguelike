@@ -17,6 +17,14 @@ Most of the targets below already raise a combat-lab event at exactly the right 
 
 Each kind needs its own cooldown (per speaker and per team), so a fight doesn't become a wall of shouting. The counts per fight from the lab give a feel for how often each comes up: callouts happen 20–30 times a fight, so they need the most thinning.
 
+## Voices: by body
+
+Each NPC speaks with their body's voice (`js/barks.ts` BODY): the body the rig draws them with (`js/humanpick.ts`, from their id), ten men's and ten women's. Per body: pitch, size (the tract's length), tenseness and breath. Women's voices are near an octave up, with tracts 8–16% shorter and more breath; older bodies are lower and rougher; big ones deeper. Then a little of each person's own from their id, so two NPCs with the same body don't sound the same, and the faction's (pirates laxer and quicker). Half the NPCs come out women.
+
+## Being hurt
+
+Not barks but the same voice, and never on the radio or thinned by tier: a grunt for a light hit (under 18 points), a cry for a heavy one or for going down, a death cry for a killing hit, and moans while down and alive (from 2.5–4.5 s after going down, then every 6–12 s, at most four). A few of each, picked by who and when, each with its own pitch and loudness contour (docs/npc-voice.md, Contours). The subtitles show them as [grunts], [cries out], [death cry], [moans].
+
 ## Tiers should sound different
 
 Skill should be audible as well as visible:

@@ -53,6 +53,10 @@ The syllables: one to a vowel. A single consonant between two vowels starts the 
 
 Both have sliders in `voice.html` and flags in the tool (`--pitch`, `--size`).
 
+## Contours
+
+Three more options shape a single sound rather than a sentence: `contour` (the pitch over the utterance, as `[share of the way through, times the pitch]` points, in place of the usual falling line and stresses), `amp` (its loudness the same way) and `breath` (how much air is in the voice, 1 as it is). The sounds of being hurt are made with them (js/barks.ts PAIN): a grunt's sharp peak, a yell's rise and break, a death cry's long fall into breath, a moan's sag.
+
 ## Pauses and the walkie-talkie
 
 `_` is a pause of 0.32 s, its own length whatever the pace (`_:0.5` for another). A length after a colon works in the tool's `--say` too.

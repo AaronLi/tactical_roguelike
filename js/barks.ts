@@ -9,10 +9,14 @@
 // Tiers sound different: thugs and guards, raiders and officers shout, and say a lot; the better ones (tactical and operator,
 // veteran and elite) are terse, quieter and say less; an elite's flank is silent. Security are procedural; pirates taunt and swear
 // (mildly). Security pass contacts and positions over the radio; pirates shout.
-export type BarkKind = 'contact' | 'callout' | 'cover' | 'moving' | 'reload' | 'rush' | 'grenade' | 'mandown' | 'pinned' | 'relocate' | 'fallback' | 'moveup' | 'lost' | 'alert' | 'broken';
+import { HumanPick } from './humanpick.js';
+import type { VoiceOpts } from './voice.js';
+export type BarkKind = 'contact' | 'callout' | 'cover' | 'moving' | 'reload' | 'rush' | 'grenade' | 'mandown' | 'pinned' | 'relocate' | 'fallback' | 'moveup' | 'lost' | 'alert' | 'broken' | PainKind;
+// the sounds of being hurt: never on the radio, never thinned by tier (nobody chooses to cry out)
+export type PainKind = 'grunt' | 'yell' | 'death' | 'moan';
 type Line = [string, string]; // [English, phonemes]
 type Lines = Partial<Record<BarkKind, Line[]>>;
-export interface Bark { t: number; e: number; kind: BarkKind; text: string; ph: string; radio: boolean; loud: boolean; fac: 'sec' | 'pir' }
+export interface Bark { t: number; e: number; kind: BarkKind; text: string; ph: string; radio: boolean; loud: boolean; fac: 'sec' | 'pir'; vox?: VoiceOpts }
 export const Barks = (() => {
   // each kind: its priority (1: the player should hear it), the chance it's said when it comes up, and its cooldowns: the same speaker
   // (s), anyone on the same side (side)
@@ -22,6 +26,7 @@ export const Barks = (() => {
     grenade: { pri: 1, p: 1, cd: 3, side: 1 }, mandown: { pri: 2, p: 0.9, cd: 4, side: 2 }, pinned: { pri: 2, p: 0.6, cd: 8, side: 3 },
     relocate: { pri: 2, p: 0.5, cd: 6, side: 3 }, fallback: { pri: 2, p: 0.8, cd: 6, side: 3 }, moveup: { pri: 2, p: 0.5, cd: 6, side: 3 },
     lost: { pri: 2, p: 0.6, cd: 8, side: 4 }, alert: { pri: 3, p: 0.4, cd: 20, side: 5 }, broken: { pri: 2, p: 0.9, cd: 20, side: 2 },
+    grunt: { pri: 1, p: 1, cd: 0.7, side: 0 }, yell: { pri: 1, p: 1, cd: 1.2, side: 0 }, death: { pri: 1, p: 1, cd: 9, side: 0 }, moan: { pri: 2, p: 1, cd: 3.5, side: 0 },
   };
   const TALK = [1, 0.9, 0.65, 0.45]; // how much each tier talks (0: thugs and guards .. 3: elites and operators)
   const L = (s: string): Line[] => s.split('|').map((x) => { const [en, ph] = x.split('=').map((y) => y.trim()); return [en, ph]; });
@@ -94,13 +99,57 @@ export const Barks = (() => {
       },
     },
   };
-  // each speaker's voice, the same every time (from their id): pitch, size, tenseness, pace; a shout higher and tenser. Pirates
-  // rougher (laxer) and a touch faster
+  // ---- each speaker's voice: their body's (the one the rig draws them with, js/humanpick.ts), so a woman sounds like one and a big
+  // man like one. Per body: pitch (Hz), size (the tract's length against a man's 16 cm: shorter is higher in every resonance),
+  // tenseness and breath (air in the voice). Women's voices an octave-ish up, their tracts 8-16% shorter, more breath in them; the
+  // older ones lower and rougher. Then a little of each person's own (from their id: two of a body aren't the same man), and the
+  // faction's: pirates laxer and quicker. A shout higher and tenser.
+  const BODY: Record<string, [number, number, number, number]> = {
+    m01: [102, 1.06, 0.78, 1], m02: [92, 1.12, 0.76, 1.1], m03: [98, 1.13, 0.8, 1], m04: [88, 1.1, 0.82, 0.9], m05: [110, 1.0, 0.8, 1],
+    m06: [115, 1.02, 0.76, 1.1], m07: [86, 1.08, 0.68, 1.7], m08: [120, 1.0, 0.82, 1], m09: [82, 1.16, 0.78, 1.1], m10: [105, 1.08, 0.8, 1],
+    f01: [195, 0.88, 0.72, 1.5], f02: [185, 0.9, 0.76, 1.3], f03: [215, 0.84, 0.7, 1.6], f04: [170, 0.92, 0.78, 1.2], f05: [180, 0.93, 0.74, 1.4],
+    f06: [200, 0.88, 0.7, 1.5], f07: [172, 0.9, 0.66, 1.9], f08: [178, 0.9, 0.8, 1.2], f09: [205, 0.86, 0.74, 1.4], f10: [210, 0.86, 0.72, 1.5],
+  };
   function hash(n: number) { let h = (n * 2654435761) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13; return (h >>> 0) / 4294967296; }
-  function voiceOf(id: number, fac: 'sec' | 'pir', loud: boolean) {
-    const a = hash(id), b = hash(id + 7919), c = hash(id + 104729);
-    const pitch = 78 + a * 34, size = 1.0 + b * 0.14, tense = (fac === 'pir' ? 0.68 : 0.76) + c * 0.1;
-    return { pitch: loud ? pitch * 1.18 : pitch, size, tense: loud ? Math.min(0.92, tense + 0.08) : tense, rate: fac === 'pir' ? 1.85 : 1.75, seed: id };
+  const bodyOf = (id: number) => HumanPick.npc(id);
+  const sexOf = (id: number): 'm' | 'f' => (bodyOf(id).startsWith('f') ? 'f' : 'm');
+  function voiceOf(id: number, fac: 'sec' | 'pir', loud: boolean): VoiceOpts {
+    const [p0, z0, t0, br] = BODY[bodyOf(id)] || BODY.m01, a = hash(id), b = hash(id + 7919), c = hash(id + 104729);
+    const pitch = p0 * (0.95 + a * 0.1), size = z0 * (0.98 + b * 0.04), tense = t0 + (c - 0.5) * 0.06 - (fac === 'pir' ? 0.05 : 0);
+    return { pitch: loud ? pitch * 1.18 : pitch, size, tense: loud ? Math.min(0.92, tense + 0.08) : tense, breath: br, rate: fac === 'pir' ? 1.85 : 1.75, seed: id };
+  }
+  // ---- the sounds of being hurt, a few of each (one picked by who and when), as a voice makes them: a vowel or a hum with its own
+  // pitch and loudness over it (the contour and amp points, js/voice.ts), whoever's voice it is (a woman's cry is hers). The
+  // subtitle says what it is.
+  type Pain = { ph: string; contour: [number, number][]; amp: [number, number][]; tense?: number; breath?: number; loud?: number };
+  const PAIN: Record<PainKind, { sub: string; v: Pain[] }> = {
+    grunt: { sub: '[grunts]', v: [
+      { ph: "h 'V:0.09", contour: [[0, 1.25], [0.4, 1.38], [1, 1.0]], amp: [[0, 1], [0.6, 0.8], [1, 0]], tense: 0.1 },
+      { ph: "'V:0.1", contour: [[0, 1.3], [0.3, 1.4], [1, 0.95]], amp: [[0, 0.9], [0.5, 1], [1, 0]], tense: 0.12 },
+      { ph: "'a:0.08 h:0.05", contour: [[0, 1.35], [0.5, 1.3], [1, 1.0]], amp: [[0, 1], [0.6, 0.7], [1, 0]], tense: 0.1, breath: 2 },
+      { ph: "N:0.11", contour: [[0, 1.15], [0.4, 1.3], [1, 0.95]], amp: [[0, 0.8], [0.4, 1], [1, 0]], tense: 0.08 },
+    ] },
+    yell: { sub: '[cries out]', v: [
+      { ph: "'a:0.34", contour: [[0, 1.3], [0.25, 1.65], [0.6, 1.45], [1, 1.0]], amp: [[0, 0.6], [0.2, 1], [0.8, 0.85], [1, 0]], tense: 0.15, loud: 1.2 },
+      { ph: "'ae:0.3", contour: [[0, 1.4], [0.3, 1.7], [1, 1.1]], amp: [[0, 0.7], [0.2, 1], [0.85, 0.8], [1, 0]], tense: 0.15, loud: 1.2 },
+      { ph: "'a:0.16 _:0.05 'a:0.26", contour: [[0, 1.4], [0.3, 1.55], [0.45, 1.3], [0.7, 1.6], [1, 1.0]], amp: [[0, 1], [0.35, 0.8], [0.5, 0.9], [0.9, 0.7], [1, 0]], tense: 0.15, loud: 1.2 },
+      { ph: "'O:0.3 h:0.08", contour: [[0, 1.35], [0.3, 1.55], [1, 0.95]], amp: [[0, 0.8], [0.25, 1], [0.8, 0.7], [1, 0]], tense: 0.12, breath: 2 },
+    ] },
+    death: { sub: '[death cry]', v: [
+      { ph: "'a:0.45 h:0.15", contour: [[0, 1.4], [0.3, 1.25], [1, 0.7]], amp: [[0, 1], [0.5, 0.7], [1, 0]], tense: 0.05, breath: 2.5 },
+      { ph: "'o:0.4 h:0.12", contour: [[0, 1.3], [0.2, 1.35], [1, 0.65]], amp: [[0, 0.9], [0.4, 0.75], [1, 0]], tense: 0.02, breath: 2.5 },
+      { ph: "'V:0.3 h:0.2", contour: [[0, 1.2], [1, 0.6]], amp: [[0, 1], [0.3, 0.6], [1, 0]], tense: -0.05, breath: 3 },
+    ] },
+    moan: { sub: '[moans]', v: [
+      { ph: "'V:0.55 N:0.3", contour: [[0, 0.95], [0.5, 1.05], [1, 0.8]], amp: [[0, 0], [0.2, 0.6], [0.7, 0.5], [1, 0]], tense: -0.18, breath: 2.5, loud: 0.5 },
+      { ph: "'o:0.6", contour: [[0, 1.0], [0.4, 1.08], [1, 0.82]], amp: [[0, 0], [0.25, 0.55], [0.75, 0.45], [1, 0]], tense: -0.2, breath: 3, loud: 0.5 },
+      { ph: "h 'V:0.45 h:0.1", contour: [[0, 0.9], [0.5, 1.0], [1, 0.78]], amp: [[0, 0], [0.3, 0.55], [1, 0]], tense: -0.2, breath: 3, loud: 0.45 },
+    ] },
+  };
+  function painOf(kind: PainKind, e: number, t: number, fac: 'sec' | 'pir'): Bark {
+    const set = PAIN[kind], P = set.v[Math.floor(hash(e * 31 + Math.round(t * 10)) * set.v.length)], v = voiceOf(e, fac, false);
+    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1 };
+    return { t, e, kind, text: set.sub, ph: P.ph, radio: false, loud: kind === 'yell' || kind === 'death', fac, vox };
   }
   const facOf = (wear: string): 'sec' | 'pir' => (wear === 'pirate' ? 'pir' : 'sec');
   const tierOf = (doc: string) => { const m = /(\d+)\s*$/.exec(doc || ''); return m ? Math.max(0, Math.min(3, +m[1])) : 1; };
@@ -144,6 +193,22 @@ export const Barks = (() => {
         if (me) { let best = null, bd = 15; for (const r of f[1]) { if (r[iId] === d.e || !who(r[iId]) || who(r[iId]).side !== side || !able(r)) continue; const dd = Math.hypot(r[iX] - me[iX], r[iZ] - me[iZ]); if (dd < bd) { bd = dd; best = r[iId]; } } if (best != null) cand.push([t + 0.3, best, 'mandown']); }
       }
     }
+    // hurt: a hit's grunt (a light one) or cry (a heavy one), a death cry, and moans while down and bleeding
+    const pain: [number, number, PainKind][] = [], lastPain = new Map<number, number>();
+    for (const [t, kind, d] of evs) {
+      if (!d || d.e == null) continue;
+      if (kind === 'hit') pain.push([t, d.e, d.k ? 'death' : d.d >= 18 ? 'yell' : 'grunt']);
+      else if (kind === 'out' && d.fate === 'down') pain.push([t + 0.05, d.e, 'yell']);
+    }
+    { const downF = FL.down || 128, since = new Map<number, number>(), next = new Map<number, number>(), nM = new Map<number, number>(); // (at most four each, 6-12 s apart)
+      for (const f of frames) for (const r of f[1]) {
+        const id = r[iId], dn = !!(r[iFl] & downF) && r[C.indexOf('hp')] > 0;
+        if (!dn) { since.delete(id); continue; }
+        if (!since.has(id)) { since.set(id, f[0]); next.set(id, f[0] + 2.5 + hash(id) * 2); }
+        if (f[0] >= (next.get(id) as number) && (nM.get(id) || 0) < 4) { pain.push([f[0], id, 'moan']); nM.set(id, (nM.get(id) || 0) + 1); next.set(id, f[0] + 6 + hash(id + Math.round(f[0])) * 6); }
+      } }
+    pain.sort((a, b) => a[0] - b[0]);
+    for (const [t, e, kind] of pain) { const en = who(e); if (!en) continue; if (t - (lastPain.get(e) ?? -9) < KIND[kind].cd && kind !== 'death') continue; lastPain.set(e, t); out.push(painOf(kind, e, t, facOf(en.wear))); }
     // pinned: going to ground under fire (the frames' pinned flag coming on)
     const pinF = FL.pinned || 65536, was = new Map<number, boolean>();
     for (const f of frames) for (const r of f[1]) { const p = !!(r[iFl] & pinF); if (p && !was.get(r[iId])) cand.push([f[0], r[iId], 'pinned']); was.set(r[iId], p); }
@@ -154,7 +219,7 @@ export const Barks = (() => {
       if (kind !== 'broken') { const f = frameAt(t), r = f[1].find((q: any) => q[iId] === e); if (!r || !able(r)) continue; }
       const b = pick(t, e, en.side, facOf(en.wear), tierOf(en.doc), kind); if (b) out.push(b);
     }
-    return out;
+    return out.sort((a, b) => a.t - b.t);
   }
-  return { KIND, LINES, TALK, voiceOf, picker, fromRec, facOf, tierOf };
+  return { KIND, LINES, TALK, PAIN, BODY, voiceOf, painOf, picker, fromRec, facOf, tierOf, bodyOf, sexOf };
 })();
