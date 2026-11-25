@@ -146,7 +146,7 @@ export const Voice = (() => {
         nK[1] = (nA[0] - nA[1]) / (nA[0] + nA[1]);
       },
       // one step: the glottis's flow in, noise put in at a segment (turbulence: half each way), the lips' and nose's out
-      step(glot: number, at: number, noise: number) {
+      step(glot: number, at: number, noise: number, fwd = 0, fwdAt = -1) {
         jR[0] = L[0] * GLOT + glot; jL[N] = R[N - 1] * LIP;
         for (let i = 1; i < N; i++) {
           if (i === NOSE_AT) {
@@ -158,6 +158,7 @@ export const Voice = (() => {
         }
         for (let i = 0; i < N; i++) { R[i] = jR[i] * FADE; L[i] = jL[i + 1] * FADE; }
         if (noise && at >= 0 && at < N) { R[at] += noise * 0.5; L[at] += noise * 0.5; }
+        if (fwd && fwdAt >= 0 && fwdAt < N) R[fwdAt] += fwd; // (a burst: toward the lips only. Sent back too it rings the throat behind the closure, a low thump no burst has)
         lipOut = R[N - 1];
         // the nose
         njL[NOSE] = nR[NOSE - 1] * NOSE_OUT;
@@ -198,7 +199,7 @@ export const Voice = (() => {
     const { segs, T } = plan(list, o.rate ?? 1.3);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), lf = lfShape(tense), target = new Float64Array(N);
-    const aspF = bandpass(sr * 2, 1800, 0.6), fricF = bandpass(sr * 2, 2500, 0.5), fricF2 = bandpass(sr * 2, 6000, 0.7);
+    const aspF = bandpass(sr * 2, 1800, 0.6), fricF = bandpass(sr * 2, 2500, 0.5), fricF2 = bandpass(sr * 2, 6000, 0.7), burstF = bandpass(sr * 2, 3500, 0.6);
     // Each phoneme's target is held through the middle of its time and lerped to the next one's across the boundary (eased in
     // and out): the whole word one continuous motion of the tongue, lips, velum and voice. How much of a phoneme is held: a
     // vowel its middle half; a stop from a third in to its end (it closes on the way in and opens at once: the burst); a
@@ -260,8 +261,8 @@ export const Voice = (() => {
         const glot = (g * 0.12 * cur.voice * vg + asp) * loud * env;
         const fn = (fricF(rnd() * 2 - 1) * 0.6 + fricF2(rnd() * 2 - 1) * 0.7) * (0.5 + 0.5 * (cur.voice > 0.3 ? Math.max(0, g + 0.3) : 1));
         let noise = fn * turb * cur.fric * 0.05 * loud * env;
-        if (burstAmp > 0.001) noise += (rnd() * 2 - 1) * burstAmp * 0.02 * env;
-        tr.step(glot, noise && burstAmp > 0.001 && burstAt >= 0 ? burstAt : mi + 1, noise);
+        const bn = burstAmp > 0.001 ? burstF(rnd() * 2 - 1) * burstAmp * 0.05 * env : 0; // (a burst's noise: high, little below 1 kHz)
+        tr.step(glot, mi + 1, noise, bn, burstAt + 1);
         wall += (g * cur.voice * vg - wall) * 0.03; // (the voice heard through the throat's and cheeks' walls: low, faint; what's left of a b's voice while the lips are shut)
         o2 = tr.lip + tr.nose + wall * 0.05;
       }
