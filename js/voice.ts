@@ -237,11 +237,14 @@ export const Voice = (() => {
 
   // ---- render: a phoneme string (space-separated: "a s a", or [ph, seconds] pairs) to samples
   function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
-    const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.6, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
+    const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/) : seq;
     const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
-    const tr = tract(), lf = lfShape(tense), target = new Float64Array(N);
+    const tr = tract(), target = new Float64Array(N);
+    let lf = lfShape(tense), jit = 1, shim = 1; // (the pulse's shape, and this cycle's jitter and shimmer: set each cycle, below)
+    const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.73; // (about a unit normal)
+    const HB = [-0.0322, 0, 0.2822, 0.5, 0.2822, 0, -0.0322], hb = new Float64Array(7); // (a half-band low-pass: the tract runs at twice the output's rate, and what's above the output's Nyquist would fold back down as grit)
     const aspF = bandpass(sr * 2, 1800, 0.6), fricF = bandpass(sr * 2, 2500, 0.5), fricF2 = bandpass(sr * 2, 6000, 0.7), burstF = bandpass(sr * 2, 3500, 0.6);
     // Each phoneme's target is held through the middle of its time and lerped to the next one's across the boundary (eased in
     // and out): the whole word one continuous motion of the tongue, lips, velum and voice. How much of a phoneme is held: a
@@ -299,19 +302,29 @@ export const Voice = (() => {
       const turb = md > 0.01 && md < 0.6 ? Math.min(1, (0.6 - md) / 0.35) * Math.min(1, md / 0.05) : 0;
       // (a narrow mouth backs the air up behind it: less pressure across the folds, a weaker voice (z, v, the closure of b))
       const vg = 0.3 + 0.7 * Math.min(1, md / 0.7);
+      const wk = Math.max(0, 1 - md / 0.3); // (the voice bar: only while the mouth's shut or nearly)
       let o2 = 0;
       for (let h = 0; h < 2; h++) {
-        phase += f / (sr * 2); if (phase >= 1) phase -= 1;
-        const g = lf(phase), nz = rnd() * 2 - 1;
-        const asp = aspF(nz) * cur.asp * (0.4 + 0.6 * (1 - cur.voice)) * 0.01 + aspF(nz) * 0.001 * cur.voice * Math.max(0, -g); // (breath, and a little through a voiced pulse)
+        phase += (f * jit) / (sr * 2);
+        if (phase >= 1) {
+          // a new cycle: the folds are never quite regular. Jitter (its length, about 0.7%) and shimmer (its strength, about 5%); the
+          // pulse a little tenser on a stressed vowel, laxer as the phrase dies away
+          phase -= 1; jit = 1 + gauss() * 0.007; shim = Math.max(0.7, 1 + gauss() * 0.05);
+          const tn = tense + (paS > 0.02 ? 0.04 : 0) - 0.15 * Math.max(0, (t / T - 0.7) / 0.3);
+          lf = lfShape(Math.max(0, Math.min(0.95, tn)));
+        }
+        const g = lf(phase) * shim, nz = rnd() * 2 - 1;
+        const asp = aspF(nz) * cur.asp * (0.4 + 0.6 * (1 - cur.voice)) * 0.01 + aspF(nz) * 0.004 * cur.voice * Math.max(0, -g); // (breath, and some through each voiced pulse while the folds are open: air in the voice)
         const glot = (g * 0.12 * cur.voice * vg + asp) * loud * env;
         const fn = (fricF(rnd() * 2 - 1) * 0.6 + fricF2(rnd() * 2 - 1) * 0.7) * (0.5 + 0.5 * (cur.voice > 0.3 ? Math.max(0, g + 0.3) : 1));
         let noise = fn * turb * cur.fric * 0.05 * loud * env;
         const bn = burstAmp > 0.001 ? burstF(rnd() * 2 - 1) * burstAmp * 0.05 * env : 0; // (a burst's noise: high, little below 1 kHz)
         tr.step(glot, mi + 1, noise, bn, burstAt + 1);
         wall += (g * cur.voice * vg - wall) * 0.03; // (the voice heard through the throat's and cheeks' walls: low, faint; what's left of a b's voice while the lips are shut)
-        o2 = tr.lip + tr.nose + wall * 0.05;
+        for (let j = 6; j > 0; j--) hb[j] = hb[j - 1];
+        hb[0] = tr.lip + tr.nose + wall * 0.05 * wk;
       }
+      for (let j = 0; j < 7; j++) o2 += hb[j] * HB[j];
       burstAmp *= Math.exp(-1 / (0.008 * sr));
       // radiation from the lips (a first difference: louder up the spectrum), a DC blocker
       const y = o2 - hpx; hpx = o2; hp = 0.995 * hp + y; out[s] = hp;
@@ -334,10 +347,12 @@ export const Voice = (() => {
       for (let s = 0; s < M; s++) { re += ir[s] * cr; im += ir[s] * ci; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } // (e^-iws by rotation: no trig in the loop)
       mags.push(Math.hypot(re, im)); fs.push(f);
     }
-    const pk: number[] = [];
+    const pk: number[] & { bw?: number[] } = [], bw: number[] = [];
     for (let i = 1; i < mags.length - 1; i++) if (mags[i] > mags[i - 1] && mags[i] >= mags[i + 1]) {
       const a = mags[i - 1], b = mags[i], c = mags[i + 1], dx = (0.5 * (a - c)) / (a - 2 * b + c || 1); pk.push(fs[i] + dx * 10);
+      let l = i, r = i; while (l > 0 && mags[l] > b / Math.SQRT2) l--; while (r < mags.length - 1 && mags[r] > b / Math.SQRT2) r++; bw.push((r - l) * 10); // (its bandwidth: the width 3 dB down)
     }
+    pk.bw = bw;
     return pk;
   }
   return { render, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
