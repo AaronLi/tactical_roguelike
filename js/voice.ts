@@ -32,7 +32,7 @@ export interface Pose {
   burst?: number;           // a stop: the burst when it opens
   vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
 }
-export interface VoiceOpts { sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
+export interface VoiceOpts { timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: each phoneme its table length; default 1.3)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
   const LIP0 = 40; // the lips: the last 4 segments
@@ -85,6 +85,7 @@ export const Voice = (() => {
   };
   // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
   PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
+  const SYLLABLE = 0.25, STRESS_K = 1.2; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.3: 0.19 s, about five a second), and a marked stress's share more
   const PAUSE = 0.32; // _ : a pause between words or phrases, seconds (or _:0.5)
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
 
@@ -223,20 +224,50 @@ export const Voice = (() => {
   // ---- what's to be said, as a timeline of targets: a list of phonemes (with their durations) becomes the pose to
   // head for at each moment; the consonants filled in from the vowels next to them
   interface Seg { ph: string; t0: number; t1: number; st: boolean; g: number; g0: number; g1: number; pose: Required<Omit<Pose, 'burst' | 'vot' | 'c'>> & { c: [Place, number] | null; burst: number; vot: number }; kind: string; }
-  function plan(seq: (string | [string, number])[], rate = 1, acc: Accent = ACCENTS.general, lead = 0.06, tail = 0.12) {
+  function plan(seq: (string | [string, number])[], rate = 1, acc: Accent = ACCENTS.general, timing: 'syllable' | 'phoneme' = 'syllable', lead = 0.06, tail = 0.12) {
     // the stresses, the accent's lengths, its glides
     const marked = seq.some((s) => (Array.isArray(s) ? s[0] : s).startsWith("'"));
     type It = { ph: string; dur: number; over?: Partial<Pose>; st?: boolean; g?: number };
     const items: It[] = []; let g = 0;
-    for (const s of seq) {
+    // the phonemes, their stresses
+    type Tok = { ph: string; given: number | null; vowel: boolean; stressed: boolean; dur: number };
+    const toks: Tok[] = seq.map((s) => {
       let ph = Array.isArray(s) ? s[0] : s; const given = Array.isArray(s) ? s[1] : null, st = ph.startsWith("'"); if (st) ph = ph.slice(1);
       if (!PH[ph] && ph !== '_') throw new Error('voice: no phoneme ' + ph);
-      const vowel = PH[ph] && PH[ph].kind === 'vowel', stressed = vowel && (marked ? st : ph !== '@');
-      const dur = ph === '_' ? (given ?? PAUSE) : (given ?? PH[ph].dur * (vowel ? (stressed ? acc.len : marked ? 0.8 : 1) : 1)) / (rate * acc.rate); // (a pause is its own length, whatever the pace)
-      const rw = vowel && acc.rw[ph] && (stressed || acc.always.includes(ph)) ? acc.rw[ph] : null;
+      const vowel = !!PH[ph] && PH[ph].kind === 'vowel';
+      return { ph, given, vowel, stressed: vowel && (marked ? st : ph !== '@'), dur: 0 };
+    });
+    const pace = rate * acc.rate;
+    // each one's own length: the table's, a stressed vowel the accent's longer, an unstressed one shorter (phoneme timing, and what
+    // syllable timing shares a syllable's time by)
+    for (const k of toks) if (k.ph !== '_') k.dur = PH[k.ph].dur * (k.vowel ? (k.stressed ? acc.len : marked ? 0.8 : 1) : 1) / pace;
+    if (timing === 'syllable') {
+      // Syllable timing: every syllable the same time (a stressed one longer, an unstressed one shorter), shared among its sounds by
+      // their own lengths, each kept to a floor (a crowded syllable stretches rather than crush a stop into a click). The syllables:
+      // one to a vowel; the consonants between two vowels split, a lone one starting the next syllable and in a cluster the first
+      // ending the one before (cat-tle, con-tact); those before a word's first vowel and after its last are its own. A pause ends a word.
+      const SYL = SYLLABLE / pace, FLOOR: Record<string, number> = { vowel: 0.05, stop: 0.035, nasal: 0.035, fric: 0.045, approx: 0.03 };
+      let w0 = 0;
+      for (let k = 0; k <= toks.length; k++) {
+        if (k < toks.length && toks[k].ph !== '_') continue;
+        const W = toks.slice(w0, k), vi = W.map((x, i) => (x.vowel ? i : -1)).filter((i) => i >= 0);
+        if (vi.length) {
+          const cut = [0]; for (let j = 1; j < vi.length; j++) { const gap = vi[j] - vi[j - 1] - 1; cut.push(vi[j - 1] + 1 + (gap <= 1 ? 0 : 1)); } cut.push(W.length);
+          for (let j = 0; j < vi.length; j++) {
+            const sy = W.slice(cut[j], cut[j + 1]).filter((x) => x.given == null), v = W[vi[j]];
+            const T = SYL * (marked ? (v.stressed ? STRESS_K : 0.8) : v.stressed ? 1 : 0.8) * (v.stressed ? acc.len / ACCENTS.general.len : 1), tot = sy.reduce((a, x) => a + x.dur, 0);
+            for (const x of sy) x.dur = Math.max(FLOOR[PH[x.ph].kind] / Math.sqrt(pace), (x.dur / tot) * T);
+          }
+        }
+        w0 = k + 1;
+      }
+    }
+    for (const k of toks) {
+      const ph = k.ph, dur = ph === '_' ? (k.given ?? PAUSE) : (k.given ?? k.dur); // (a pause is its own length, whatever the pace)
+      const rw = k.vowel && acc.rw[ph] && (k.stressed || acc.always.includes(ph)) ? acc.rw[ph] : null;
       g++;
-      if (rw) for (const [p, k, over] of rw) items.push({ ph: p, dur: dur * k, over, st: stressed, g });
-      else items.push({ ph, dur, st: stressed, g });
+      if (rw) for (const [p, q, over] of rw) items.push({ ph: p, dur: dur * q, over, st: k.stressed, g });
+      else items.push({ ph, dur, st: k.stressed, g });
     }
     const vow = (k: number, dir: number) => { for (let j = k; j >= 0 && j < items.length; j += dir) if (PH[items[j].ph] && PH[items[j].ph].kind === 'vowel') return PH[items[j].ph]; return null; };
     const segs: Seg[] = []; let t = lead;
@@ -259,7 +290,7 @@ export const Voice = (() => {
     // stay; the tract is run that much slower and what it makes resampled to the output's rate, so the time and the pitch keep.
     const srOut = o.sr || 48000, size = o.size ?? 1.05, sr = srOut / size, f0 = o.pitch || 90, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
-    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc);
+    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.3, acc, o.timing || 'syllable');
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), target = new Float64Array(N);
     let lf = lfShape(tense), jit = 1, shim = 1; // (the pulse's shape, and this cycle's jitter and shimmer: set each cycle, below)

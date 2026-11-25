@@ -3,6 +3,7 @@
 //                                                                          a s a, ...): <out>/<name>.wav, all of them one after another in
 //                                                                          <out>/all.wav, and a spectrogram of each (<name>.png, by ffmpeg)
 //   node tools/voice_render.mjs --say "h E l o"                            one utterance (space-separated phonemes, ' before a stressed vowel): <out>/say.wav
+//   --timing phoneme                                                       each sound its table length (the default, syllable: every syllable the same time)
 //   --radio                                                                over a walkie-talkie (Voice.radio)
 //   --accent southern                                                      in an accent (js/voice.ts ACCENTS: general, southern)
 //   node tools/voice_render.mjs --formants                                 each vowel's resonances against the men's measured means
@@ -11,7 +12,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
 import { Voice } from '../dist/js/voice.js';
 const argv = process.argv.slice(2), arg = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
-const out = arg('--out', 'scratch/voice'), opts = { pitch: +arg('--pitch', 90), size: +arg('--size', 1.05), tense: +arg('--tense', 0.8), rate: +arg('--rate', 1.3), accent: arg('--accent', 'general') };
+const out = arg('--out', 'scratch/voice'), opts = { pitch: +arg('--pitch', 90), size: +arg('--size', 1.05), tense: +arg('--tense', 0.8), rate: +arg('--rate', 1.3), accent: arg('--accent', 'general'), timing: arg('--timing', 'syllable') };
 // Hillenbrand, Getty, Clark & Wheeler (1995), the men's means: F1, F2, F3 (Hz); the schwa a usual middle
 const HILL = { i: [342, 2322, 3000], I: [427, 2034, 2684], e: [476, 2089, 2691], E: [580, 1799, 2605], ae: [588, 1952, 2601], a: [768, 1333, 2522], O: [652, 997, 2538], o: [497, 910, 2459], U: [469, 1122, 2434], u: [378, 997, 2343], V: [623, 1200, 2550], 3: [474, 1379, 1710], '@': [500, 1500, 2500] };
 const LIPS = { u: [0.3, 0.7], U: [0.5, 0.9], o: [0.4, 0.8], O: [0.6, 1.0], 3: [0.6, 1.0] };

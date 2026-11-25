@@ -38,6 +38,14 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `Voice.render(seq, { pitch, tense })` returns samples. It's plain arithmetic with no Web Audio, so the same code runs in the page and in node. A one-second utterance takes about 100 ms to render.
 
+## Timing: by the syllable
+
+`timing: 'syllable'` (the default) paces speech by syllables, not phonemes. Every syllable gets the same time: 0.25 s at rate 1, so 0.19 s at the default 1.3, about five a second. A marked stress gets 1.2 times that, an unstressed syllable 0.8, and the accent's drawl stretches a stressed one further. The time is shared among the syllable's sounds by their table lengths, each kept above a floor (stops and nasals 35 ms, fricatives 45, vowels 50), so a crowded syllable stretches rather than crushing a stop into a click.
+
+The syllables: one to a vowel. A single consonant between two vowels starts the next syllable; in a cluster, the first consonant ends the syllable before (cat-tle, con-tact). Consonants before a word's first vowel and after its last belong to it. A pause ends a word.
+
+`timing: 'phoneme'` is the old way: each sound its own table length, so a word's length was the sum of its sounds, and "contact" (7 sounds) took 585 ms against 462 for "right here" by syllables.
+
 ## How low
 
 - **`pitch`** is the voice's fundamental, 90 Hz by default (a low man's; it was 105).
