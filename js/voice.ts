@@ -1,0 +1,281 @@
+'use strict';
+// A voice for the NPCs, synthesized from a model of the throat and mouth, the way Pink Trombone does it (a physical
+// model, no recordings). Built a step at a time: one voice, and its phonemes first (docs/npc-voice.md); words and the
+// barks (docs/npc-audio-cues.md) come after.
+//
+// The model:
+//   the glottis   a train of glottal pulses (the Liljencrants-Fant model: the shape of one pulse of air through the vocal folds,
+//                 its slope set by how tense the voice is), at the voice's pitch with a little wobble, plus breath
+//                 noise (aspiration) for an h or a breathy voice
+//   the tract     a tube from the glottis to the lips, 44 segments each with its own diameter, waves running both
+//                 ways and scattering where the diameter changes (Kelly-Lochbaum). The shape: the tongue's body
+//                 (where along the tract it's highest, and how close to the roof of the mouth), the lips, and a
+//                 constriction where a consonant closes or narrows it (the lips, the teeth, the ridge behind them,
+//                 the palate, the velum)
+//   the nose      a second tube off the tract at the velum, open (m, n, ng) or shut
+//   turbulence    noise where the air's forced through a narrow gap (s, sh, f), and a burst where a closure opens
+//                 (p, t, k)
+// The tract runs two steps per output sample (a 48 kHz output: 96,000 steps a second; 44 segments make a tract
+// about 16 cm long, a man's). It's plain arithmetic, no Web Audio: render() fills a Float32Array, so the same
+// code runs in the page (voice.html plays it) and in node (tools/voice_render.mjs writes WAVs, and measures it).
+export type Place = 'lips' | 'labiodental' | 'dental' | 'alveolar' | 'postalveolar' | 'palatal' | 'velar';
+// A target shape and sound source for a phoneme. A consonant leaves out the tongue's body (ti, td), and takes it from
+// the vowel next to it: its neighbours colour it, as they do in speech (coarticulation).
+export interface Pose {
+  ti?: number; td?: number; // the tongue's body: its highest point (segment, 12 back .. 30 front) and the gap to the roof of the mouth there (diameter, cm)
+  lip?: number;             // the lips' opening (diameter, cm: 0 closed, about 1.5 spread)
+  vel?: number;             // the velum: 0 shut, 1 open (the nose)
+  c?: [Place, number] | null; // a constriction: where, and the gap left (0: shut)
+  voice?: number;           // voicing, 0..1
+  asp?: number;             // breath noise at the glottis, 0..1
+  fric?: number;            // how much a narrow gap hisses, 0..1 (scales the turbulence)
+  burst?: number;           // a stop: the burst when it opens
+  vot?: number;             // a voiceless stop: seconds of breath before the voice comes in after the release
+}
+export interface VoiceOpts { sr?: number; pitch?: number; tense?: number; loud?: number; seed?: number; }
+export const Voice = (() => {
+  const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
+  const LIP0 = 40; // the lips: the last 4 segments
+  const PLACE: Record<Place, [number, number]> = { // where along the tract, and how wide the constriction is (segments)
+    lips: [42, 1.6], labiodental: [42, 1.2], dental: [39, 1.1], alveolar: [37, 1.3], postalveolar: [35, 1.8], palatal: [30, 2.6], velar: [24, 2.6],
+  };
+  // ---- the phonemes (an IPA-ish key: ascii for the awkward ones)
+  //   vowels   i (heed) I (hid) e (hayed) E (head) ae (had) a (hod) O (hawed) o (hoed) U (hood) u (who'd) V (hud) @ (the schwa) 3 (heard)
+  //   stops    p b t d k g     nasals  m n N (ng)     fricatives  f v T (thin) D (this) s z S (sh) Z (measure) h
+  //   approximants  w j (yes) l r
+  // The vowels' tongue and lips are fitted to a man's measured formants (tools/voice_render.mjs --fit: Hillenbrand et
+  // al. 1995, the men's means), so they sound like the vowels they're named for.
+  const V = (ti: number, td: number, lip: number): Pose => ({ ti, td, lip, vel: 0, c: null, voice: 1, asp: 0, fric: 0 });
+  const PH: Record<string, Pose & { dur: number; kind: 'vowel' | 'stop' | 'nasal' | 'fric' | 'approx' }> = {
+    i: { ...V(29.5, 0.575, 1.25), dur: 0.16, kind: 'vowel' },
+    I: { ...V(30, 0.9, 1), dur: 0.12, kind: 'vowel' },
+    e: { ...V(29.75, 1, 1.15), dur: 0.15, kind: 'vowel' },
+    E: { ...V(27.5, 1.375, 1.15), dur: 0.13, kind: 'vowel' },
+    ae: { ...V(27.5, 1.25, 1.4), dur: 0.17, kind: 'vowel' },
+    a: { ...V(12.25, 0.7, 1.6), dur: 0.17, kind: 'vowel' },
+    O: { ...V(14, 0.55, 1), dur: 0.17, kind: 'vowel' },
+    o: { ...V(15.75, 0.55, 0.8), dur: 0.15, kind: 'vowel' },
+    U: { ...V(11, 0.35, 0.9), dur: 0.12, kind: 'vowel' },
+    u: { ...V(15.75, 0.65, 0.6), dur: 0.15, kind: 'vowel' },
+    V: { ...V(11, 0.375, 1.35), dur: 0.12, kind: 'vowel' },
+    '@': { ...V(11, 0.8, 1), dur: 0.08, kind: 'vowel' },
+    '3': { ...V(11, 0.425, 0.95), c: ['postalveolar', 0.45], dur: 0.15, kind: 'vowel' },
+    p: { lip: 0, voice: 0, asp: 0, fric: 0.4, burst: 0.9, vot: 0.05, dur: 0.08, kind: 'stop' },
+    b: { lip: 0, voice: 0.6, asp: 0, fric: 0.3, burst: 0.5, dur: 0.07, kind: 'stop' },
+    t: { c: ['alveolar', 0], voice: 0, fric: 0.6, burst: 1, vot: 0.06, dur: 0.07, kind: 'stop' },
+    d: { c: ['alveolar', 0], voice: 0.6, fric: 0.4, burst: 0.6, dur: 0.06, kind: 'stop' },
+    k: { ti: 24, td: 0.9, c: ['velar', 0], voice: 0, fric: 0.6, burst: 1, vot: 0.07, dur: 0.08, kind: 'stop' },
+    g: { ti: 24, td: 0.9, c: ['velar', 0], voice: 0.6, fric: 0.4, burst: 0.6, dur: 0.07, kind: 'stop' },
+    m: { lip: 0, vel: 1, voice: 1, dur: 0.08, kind: 'nasal' },
+    n: { c: ['alveolar', 0], vel: 1, voice: 1, dur: 0.07, kind: 'nasal' },
+    N: { ti: 24, td: 0.9, c: ['velar', 0], vel: 1, voice: 1, dur: 0.08, kind: 'nasal' },
+    f: { lip: 0.22, c: ['labiodental', 0.22], voice: 0, fric: 0.35, dur: 0.11, kind: 'fric' },
+    v: { lip: 0.25, c: ['labiodental', 0.25], voice: 1, fric: 0.25, dur: 0.07, kind: 'fric' },
+    T: { c: ['dental', 0.22], voice: 0, fric: 0.2, dur: 0.11, kind: 'fric' },
+    D: { c: ['dental', 0.3], voice: 1, fric: 0.35, dur: 0.06, kind: 'fric' },
+    s: { c: ['alveolar', 0.2], voice: 0, fric: 0.55, dur: 0.13, kind: 'fric' },
+    z: { c: ['alveolar', 0.22], voice: 1, fric: 0.2, dur: 0.09, kind: 'fric' },
+    S: { ti: 28, td: 0.9, lip: 0.9, c: ['postalveolar', 0.28], voice: 0, fric: 1.6, dur: 0.13, kind: 'fric' },
+    Z: { ti: 28, td: 0.9, lip: 0.9, c: ['postalveolar', 0.3], voice: 1, fric: 0.7, dur: 0.09, kind: 'fric' },
+    h: { voice: 0, asp: 1, fric: 0, dur: 0.08, kind: 'fric' },
+    w: { ti: 20, td: 0.7, lip: 0.3, voice: 1, dur: 0.07, kind: 'approx' },
+    j: { ti: 29, td: 0.4, lip: 1.3, voice: 1, dur: 0.06, kind: 'approx' },
+    l: { c: ['alveolar', 0.55], ti: 18, td: 1.3, voice: 1, dur: 0.07, kind: 'approx' },
+    r: { ti: 25, td: 0.9, lip: 0.8, c: ['postalveolar', 0.6], voice: 1, dur: 0.08, kind: 'approx' },
+  };
+  const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
+
+  // ---- the tract's shape: the rest (the glottis narrow, the pharynx, the mouth), the tongue's body on it, the lips, a constriction
+  const REST = new Float64Array(N);
+  for (let i = 0; i < N; i++) REST[i] = i < 6 ? 0.6 + i * 0.08 : i < 11 ? 1.1 + (i - 6) * 0.08 : 1.5;
+  const TONGUE0 = 10, TONGUE1 = 39, SPAN = 13; // the tongue's body spans these segments; it's highest at ti, lowest SPAN segments away
+  function shape(out: Float64Array, ti: number, td: number, lip: number, c: [Place, number] | null) {
+    for (let i = 0; i < N; i++) {
+      let d = REST[i];
+      if (i >= TONGUE0 && i < TONGUE1) { // the tongue's body: a long hump, the gap td at its top and the tract wider by as much a span either side (pushed back into the pharynx, or down from the palate)
+        const w = Math.min(1, (i - TONGUE0) / 3, (TONGUE1 - i) / 3), cc = Math.cos(Math.PI * Math.max(-1, Math.min(1, (i - ti) / SPAN)));
+        d = d + (td - 1.5) * cc * w;
+      }
+      if (i >= LIP0) d = lip;
+      if (c) { const [at, wd] = PLACE[c[0]], g = c[1] + ((i - at) / wd) ** 2 * 1.2; if (g < d) d = g; }
+      out[i] = Math.max(0, Math.min(3.2, d));
+    }
+    return out;
+  }
+
+  // ---- the glottal pulse (the Liljencrants-Fant model's derivative: what the voice's flow does to the pressure), its shape from Rd
+  function lfShape(tense: number) {
+    const Rd = Math.max(0.5, Math.min(2.7, 3 * (1 - tense)));
+    const Ra = -0.01 + 0.048 * Rd, Rk = 0.224 + 0.118 * Rd, Rg = (Rk / 4) * (0.5 + 1.2 * Rk) / (0.11 * Rd - Ra * (0.5 + 1.2 * Rk));
+    const Ta = Ra, Tp = 1 / (2 * Rg), Te = Tp + Tp * Rk;
+    const eps = 1 / Ta, shift = Math.exp(-eps * (1 - Te)), delta = 1 - shift;
+    let rhs = (1 / eps) * (shift - 1) + (1 - Te) * shift; rhs /= delta;
+    const lower = -(Te - Tp) / 2 + rhs, upper = -lower, om = Math.PI / Tp, s = Math.sin(om * Te);
+    const y = (-Math.PI * s * upper) / (Tp * 2), alpha = Math.log(y) / (Tp / 2 - Te), E0 = -1 / (s * Math.exp(alpha * Te));
+    return (t: number) => (t > Te ? (-Math.exp(-eps * (t - Te)) + shift) / delta : E0 * Math.exp(alpha * t) * Math.sin(om * t));
+  }
+
+  // ---- a little DSP: noise, a bandpass (RBJ biquad)
+  function rng(seed: number) { let a = seed | 0 || 1; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function bandpass(sr: number, f: number, q: number) {
+    const w = (2 * Math.PI * f) / sr, al = Math.sin(w) / (2 * q), a0 = 1 + al;
+    const b0 = al / a0, b2 = -al / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - al) / a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    return (x: number) => { const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
+  }
+
+  // ---- the tract itself: waves both ways, scattering at each junction, the nose at the velum
+  function tract() {
+    const R = new Float64Array(N), L = new Float64Array(N), jR = new Float64Array(N + 1), jL = new Float64Array(N + 1);
+    const A = new Float64Array(N), K = new Float64Array(N + 1), d = new Float64Array(N);
+    const nR = new Float64Array(NOSE), nL = new Float64Array(NOSE), njR = new Float64Array(NOSE + 1), njL = new Float64Array(NOSE + 1);
+    const nA = new Float64Array(NOSE), nK = new Float64Array(NOSE + 1), nd = new Float64Array(NOSE);
+    for (let i = 0; i < NOSE; i++) { const x = (2 * i) / NOSE, v = x < 1 ? 0.4 + 1.6 * x : 0.5 + 1.5 * (2 - x); nd[i] = Math.min(1.9, v); nA[i] = nd[i] ** 2; }
+    for (let i = 1; i < NOSE; i++) nK[i] = (nA[i - 1] - nA[i]) / (nA[i - 1] + nA[i]);
+    const GLOT = 0.75, LIP = -0.85, NOSE_OUT = -0.85, FADE = 0.999, NFADE = 0.985; // (the nose: damped, its walls soft and its passages narrow and long)
+    let kl = 0, kr = 0, kn = 0, lipOut = 0, noseOut = 0;
+    const st = {
+      d, nd, get lip() { return lipOut; }, get nose() { return noseOut; }, R, L,
+      // after the diameters (d, and the velum's nd[0]) change: the junctions' coefficients
+      areas() {
+        for (let i = 0; i < N; i++) A[i] = d[i] * d[i];
+        for (let i = 1; i < N; i++) K[i] = (A[i - 1] - A[i]) / (A[i - 1] + A[i] + 1e-9);
+        nA[0] = nd[0] * nd[0];
+        const sum = A[NOSE_AT - 1] + A[NOSE_AT] + nA[0] + 1e-9;
+        kl = (2 * A[NOSE_AT - 1] - sum) / sum; kr = (2 * A[NOSE_AT] - sum) / sum; kn = (2 * nA[0] - sum) / sum;
+        nK[1] = (nA[0] - nA[1]) / (nA[0] + nA[1]);
+      },
+      // one step: the glottis's flow in, noise put in at a segment (turbulence: half each way), the lips' and nose's out
+      step(glot: number, at: number, noise: number) {
+        jR[0] = L[0] * GLOT + glot; jL[N] = R[N - 1] * LIP;
+        for (let i = 1; i < N; i++) {
+          if (i === NOSE_AT) {
+            const r0 = R[i - 1], l0 = L[i], n0 = nL[0];
+            jL[i] = kl * r0 + (1 + kl) * (n0 + l0); jR[i] = kr * l0 + (1 + kr) * (r0 + n0); njR[0] = kn * n0 + (1 + kn) * (l0 + r0);
+            continue;
+          }
+          const r = K[i] * (R[i - 1] + L[i]); jR[i] = R[i - 1] - r; jL[i] = L[i] + r;
+        }
+        for (let i = 0; i < N; i++) { R[i] = jR[i] * FADE; L[i] = jL[i + 1] * FADE; }
+        if (noise && at >= 0 && at < N) { R[at] += noise * 0.5; L[at] += noise * 0.5; }
+        lipOut = R[N - 1];
+        // the nose
+        njL[NOSE] = nR[NOSE - 1] * NOSE_OUT;
+        for (let i = 1; i < NOSE; i++) { const r = nK[i] * (nR[i - 1] + nL[i]); njR[i] = nR[i - 1] - r; njL[i] = nL[i] + r; }
+        for (let i = 0; i < NOSE; i++) { nR[i] = njR[i] * NFADE; nL[i] = njL[i + 1] * NFADE; }
+        noseOut = nR[NOSE - 1];
+        // (the tract's side of the velum gets what came back from the nose next step: jL/jR above)
+      },
+      reset() { R.fill(0); L.fill(0); nR.fill(0); nL.fill(0); },
+    };
+    return st;
+  }
+
+  // ---- what's to be said, as a timeline of targets: a list of phonemes (with their durations) becomes the pose to
+  // head for at each moment; the consonants filled in from the vowels next to them
+  interface Seg { ph: string; t0: number; t1: number; pose: Required<Omit<Pose, 'burst' | 'vot' | 'c'>> & { c: [Place, number] | null; burst: number; vot: number }; kind: string; }
+  function plan(seq: (string | [string, number])[], lead = 0.12, tail = 0.15) {
+    const items = seq.map((s) => (Array.isArray(s) ? { ph: s[0], dur: s[1] } : { ph: s, dur: PH[s] ? PH[s].dur : 0.1 }));
+    for (const it of items) if (!PH[it.ph] && it.ph !== '_') throw new Error('voice: no phoneme ' + it.ph);
+    const vow = (k: number, dir: number) => { for (let j = k; j >= 0 && j < items.length; j += dir) if (PH[items[j].ph] && PH[items[j].ph].kind === 'vowel') return PH[items[j].ph]; return null; };
+    const segs: Seg[] = []; let t = lead;
+    items.forEach((it, k) => {
+      if (it.ph === '_') { t += it.dur; return; } // a pause
+      const P = PH[it.ph], nb = vow(k + 1, 1) || vow(k - 1, -1) || PH['@'];
+      const pose = {
+        ti: P.ti ?? nb.ti!, td: P.td ?? nb.td!, lip: P.lip ?? (P.kind === 'vowel' ? P.lip! : nb.lip!), vel: P.vel ?? 0, c: P.c ?? null,
+        voice: P.voice ?? 1, asp: P.asp ?? 0, fric: P.fric ?? 0, burst: P.burst ?? 0, vot: P.vot ?? 0,
+      };
+      segs.push({ ph: it.ph, t0: t, t1: t + it.dur, pose, kind: P.kind }); t += it.dur;
+    });
+    return { segs, T: t + tail };
+  }
+
+  // ---- render: a phoneme string (space-separated: "a s a", or [ph, seconds] pairs) to samples
+  function render(seq: string | (string | [string, number])[], o: VoiceOpts = {}) {
+    const sr = o.sr || 48000, f0 = o.pitch || 105, tense = o.tense ?? 0.6, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
+    const list = typeof seq === 'string' ? seq.trim().split(/\s+/) : seq;
+    const { segs, T } = plan(list);
+    const n = Math.ceil(T * sr), out = new Float32Array(n);
+    const tr = tract(), lf = lfShape(tense), target = new Float64Array(N);
+    const aspF = bandpass(sr * 2, 1800, 0.6), fricF = bandpass(sr * 2, 2500, 0.5), fricF2 = bandpass(sr * 2, 6000, 0.7);
+    // the moving parts, eased toward their targets (the tongue slower than the lips and the tip; closures snap)
+    const cur = { voice: 0, asp: 0, fric: 0, vel: 0 }; const dd = new Float64Array(N); shape(dd, 20, 1.5, 1.2, null);
+    let phase = 0, burstAmp = 0, burstAt = -1, vib = 0, prevC: [Place, number] | null = null, prevLip = 1;
+    let si = 0, hp = 0, hpx = 0, wall = 0;
+    const kT = 1 - Math.exp(-1 / (0.035 * sr)), kFast = 1 - Math.exp(-1 / (0.012 * sr)), kSrc = 1 - Math.exp(-1 / (0.012 * sr));
+    for (let s = 0; s < n; s++) {
+      const t = s / sr;
+      while (si < segs.length - 1 && t >= segs[si].t1) si++;
+      const sg = segs.length ? segs[Math.min(si, segs.length - 1)] : null, inside = sg && t >= sg.t0 && t < sg.t1;
+      const P = sg ? sg.pose : null;
+      // the targets now: inside a segment its pose; before the first and after the last, the rest (silent)
+      let voiceT = 0, aspT = 0, fricT = 0, velT = 0, c: [Place, number] | null = null;
+      if (P && inside) {
+        shape(target, P.ti, P.td, P.lip, P.c); voiceT = P.voice; aspT = P.asp; fricT = P.fric; velT = P.vel; c = P.c;
+        // a voiceless stop's release: breath, then the voice (the vowel after it, unvoiced for vot seconds)
+      } else if (P) shape(target, P.ti, P.td, Math.max(P.lip, 0.8), null);
+      const prev = segs[si - 1];
+      if (P && inside && prev && prev.pose.vot && t - prev.t1 < prev.pose.vot) { voiceT = 0; aspT = Math.max(aspT, 0.9); }
+      // the release of a closure: a burst where it was
+      const closedNow = !!(c && c[1] === 0) || (P && inside && P.lip === 0);
+      if (!closedNow && (prevC || prevLip === 0) && prev && prev.pose.burst) { burstAmp = prev.pose.burst; burstAt = prevC ? Math.round(PLACE[prevC[0]][0]) : N - 2; }
+      prevC = c && c[1] === 0 ? c : null; prevLip = P && inside ? P.lip : 1;
+      for (let i = 0; i < N; i++) { const g = target[i], k = g < dd[i] ? kFast : i >= LIP0 || g < 0.5 || dd[i] < 0.5 ? kFast : kT; dd[i] = Math.max(0, dd[i] + ((g <= 0.001 ? -0.25 : g) - dd[i]) * k); } // (a closure pressed past touching, so it shuts in ~20 ms, not easing in forever)
+      for (let i = 0; i < N; i++) tr.d[i] = dd[i];
+      cur.voice += (voiceT - cur.voice) * kSrc; cur.asp += (aspT - cur.asp) * kSrc; cur.fric += (fricT - cur.fric) * kFast; cur.vel += (velT - cur.vel) * kFast;
+      tr.nd[0] = 0.01 + cur.vel * 0.45;
+      tr.areas();
+      // the glottis: the pitch (a falling line over the utterance, a slow wobble, a little jitter)
+      vib += (rnd() - 0.5) * 0.002; vib *= 0.999;
+      const f = f0 * (1 + 0.12 * (1 - t / T) - 0.06 + 0.006 * Math.sin(2 * Math.PI * 5.2 * t) + vib);
+      // the voice's onset and the utterance's envelope
+      const env = Math.min(1, t / 0.03, (T - t) / 0.05);
+      // turbulence: at the narrowest gap ahead of the glottis (wider than shut, narrower than ~0.5 cm)
+      let mi = -1, md = 9; for (let i = 12; i < N; i++) if (dd[i] < md) { md = dd[i]; mi = i; }
+      const turb = md > 0.01 && md < 0.6 ? Math.min(1, (0.6 - md) / 0.35) * Math.min(1, md / 0.05) : 0;
+      // (a narrow mouth backs the air up behind it: less pressure across the folds, a weaker voice (z, v, the closure of b))
+      const vg = 0.3 + 0.7 * Math.min(1, md / 0.7);
+      let o2 = 0;
+      for (let h = 0; h < 2; h++) {
+        phase += f / (sr * 2); if (phase >= 1) phase -= 1;
+        const g = lf(phase), nz = rnd() * 2 - 1;
+        const asp = aspF(nz) * cur.asp * (0.4 + 0.6 * (1 - cur.voice)) * 0.01 + aspF(nz) * 0.001 * cur.voice * Math.max(0, -g); // (breath, and a little through a voiced pulse)
+        const glot = (g * 0.12 * cur.voice * vg + asp) * loud * env;
+        const fn = (fricF(rnd() * 2 - 1) * 0.6 + fricF2(rnd() * 2 - 1) * 0.7) * (0.5 + 0.5 * (cur.voice > 0.3 ? Math.max(0, g + 0.3) : 1));
+        let noise = fn * turb * cur.fric * 0.05 * loud * env;
+        if (burstAmp > 0.001) noise += (rnd() * 2 - 1) * burstAmp * 0.02 * env;
+        tr.step(glot, noise && burstAmp > 0.001 && burstAt >= 0 ? burstAt : mi + 1, noise);
+        wall += (g * cur.voice * vg - wall) * 0.03; // (the voice heard through the throat's and cheeks' walls: low, faint; what's left of a b's voice while the lips are shut)
+        o2 = tr.lip + tr.nose + wall * 0.05;
+      }
+      burstAmp *= Math.exp(-1 / (0.008 * sr));
+      // radiation from the lips (a first difference: louder up the spectrum), a DC blocker
+      const y = o2 - hpx; hpx = o2; hp = 0.995 * hp + y; out[s] = hp;
+    }
+    // normalised to a peak of 0.9
+    let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(out[i]));
+    if (pk > 0) for (let i = 0; i < n; i++) out[i] *= 0.9 / pk;
+    return { samples: out, sr, segs: segs.map((s) => ({ ph: s.ph, t0: s.t0, t1: s.t1 })) };
+  }
+
+  // ---- for the fitting (tools/voice_render.mjs --fit): a static shape's resonances, from the tract's impulse response
+  function formants(ti: number, td: number, lip: number, sr = 48000, M = 4096, vel = 0, c: [Place, number] | null = null) {
+    const tr = tract(); shape(tr.d, ti, td, lip, c); tr.nd[0] = 0.01 + vel * 0.45; tr.areas();
+    const ir = new Float64Array(M);
+    for (let s = 0; s < M; s++) { let o2 = 0; for (let h = 0; h < 2; h++) { tr.step(s === 0 && h === 0 ? 1 : 0, -1, 0); o2 += tr.lip + tr.nose; } ir[s] = o2; }
+    // the magnitude spectrum to 5 kHz, by a plain DFT at 10 Hz steps (no FFT needed for this), its peaks
+    const mags: number[] = [], fs: number[] = [];
+    for (let f = 100; f <= 4000; f += 10) {
+      let re = 0, im = 0, cr = 1, ci = 0; const w = (2 * Math.PI * f) / sr, wr = Math.cos(w), wi = -Math.sin(w);
+      for (let s = 0; s < M; s++) { re += ir[s] * cr; im += ir[s] * ci; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } // (e^-iws by rotation: no trig in the loop)
+      mags.push(Math.hypot(re, im)); fs.push(f);
+    }
+    const pk: number[] = [];
+    for (let i = 1; i < mags.length - 1; i++) if (mags[i] > mags[i - 1] && mags[i] >= mags[i + 1]) {
+      const a = mags[i - 1], b = mags[i], c = mags[i + 1], dx = (0.5 * (a - c)) / (a - 2 * b + c || 1); pk.push(fs[i] + dx * 10);
+    }
+    return pk;
+  }
+  return { render, formants, shape, PH, VOWELS, PLACE, N, lfShape };
+})();

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Audition</title>
+<!-- The NPC voice (js/voice.ts, docs/npc-voice.md), to listen to phoneme by phoneme: each vowel held, each consonant
+     between two a's, or any string of phonemes typed in. Served by the dev server: npm run dev, then /voice.html -->
+<style>
+  :root { --bg: #111417; --panel: #1b2025; --line: #2c333a; --text: #d8dde2; --dim: #8a949e; --hot: #f0a63a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: 0.04em; }
+  p.sub { color: var(--dim); margin: 0 0 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; min-width: 44px; }
+  button:hover { border-color: var(--dim); }
+  button.on { border-color: var(--hot); color: var(--hot); }
+  button small { color: var(--dim); margin-left: 4px; font-size: 11px; }
+  label { color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  input[type=range] { width: 160px; accent-color: var(--hot); }
+  input[type=text] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: 15px ui-monospace, Consolas, monospace; flex: 1; min-width: 200px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 14px 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 0 0 8px; }
+  canvas { width: 100%; display: block; background: #0b0d0f; border-radius: 6px; }
+  #info { color: var(--dim); font: 12px ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Voice audition</h1>
+  <p class="sub">One NPC voice, synthesized from a model of the throat, mouth and nose (js/voice.ts). Vowels are held; consonants are said between two a's. Click a sound to hear it and see the tract's shape.</p>
+  <div class="row">
+    <label>Pitch <input type="range" id="pitch" min="70" max="180" step="1" value="105"> <span id="pv">105</span> Hz</label>
+    <label>Tenseness <input type="range" id="tense" min="0" max="1" step="0.01" value="0.6"> <span id="tv">0.60</span></label>
+    <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.6"></label>
+  </div>
+  <section><h2>Vowels</h2><div class="row" id="vowels"></div></section>
+  <section><h2>Consonants (between a's)</h2><div class="row" id="cons"></div></section>
+  <section><h2>Say</h2>
+    <div class="row"><input type="text" id="say" value="h E l o _ k O n t ae k t" spellcheck="false"><button id="go">Say</button></div>
+    <div id="info">Phonemes separated by spaces; _ is a pause; a length in seconds after a colon (a:0.4).
+vowels  i I e E ae a O o U u V @ 3      stops  p b t d k g      nasals  m n N
+fricatives  f v T D s z S Z h      approximants  w j l r</div>
+  </section>
+  <section><h2>Tract</h2><canvas id="tract" height="180"></canvas></section>
+  <section><h2>Waveform</h2><canvas id="wave" height="110"></canvas><div id="dur" style="color:var(--dim);margin-top:6px"></div></section>
+</main>
+<script type="module">
+  import { Voice } from './dist/js/voice.js';
+  const $ = (id) => document.getElementById(id);
+  const HINT = { i: 'heed', I: 'hid', e: 'hayed', E: 'head', ae: 'had', a: 'hod', O: 'hawed', o: 'hoed', U: 'hood', u: "who'd", V: 'hud', '@': 'sofa', '3': 'heard',
+    p: '', b: '', t: '', d: '', k: '', g: '', m: '', n: '', N: 'sing', f: '', v: '', T: 'thin', D: 'this', s: '', z: '', S: 'shoe', Z: 'measure', h: '', w: '', j: 'yes', l: '', r: '' };
+  let ctx = null, src = null;
+  const opts = () => ({ pitch: +$('pitch').value, tense: +$('tense').value });
+  function play(seq, pose) {
+    const t0 = performance.now(), r = Voice.render(seq, opts()), ms = performance.now() - t0;
+    if (!ctx) ctx = new AudioContext();
+    const buf = ctx.createBuffer(1, r.samples.length, r.sr); buf.copyToChannel(r.samples, 0);
+    if (src) try { src.stop(); } catch (e) { /* (done already) */ }
+    src = ctx.createBufferSource(); src.buffer = buf; const g = ctx.createGain(); g.gain.value = +$('vol').value; src.connect(g).connect(ctx.destination); src.start();
+    drawWave(r); $('dur').textContent = `${(r.samples.length / r.sr).toFixed(2)} s of sound, rendered in ${ms.toFixed(0)} ms`;
+    if (pose) drawTract(pose);
+  }
+  function seqOf(text) { return text.trim().split(/\s+/).filter(Boolean).map((w) => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }); }
+  const mark = (b) => { for (const x of document.querySelectorAll('button.on')) x.classList.remove('on'); b.classList.add('on'); };
+  for (const v of Voice.VOWELS) { const b = document.createElement('button'); b.innerHTML = `${v}<small>${HINT[v]}</small>`; b.onclick = () => { mark(b); play([[v, 0.6]], v); }; $('vowels').append(b); }
+  for (const [c, P] of Object.entries(Voice.PH)) if (P.kind !== 'vowel') { const b = document.createElement('button'); b.innerHTML = `a${c}a${HINT[c] ? `<small>${HINT[c]}</small>` : ''}`; b.onclick = () => { mark(b); play([['a', 0.28], c, ['a', 0.32]], c); }; $('cons').append(b); }
+  $('go').onclick = () => { try { play(seqOf($('say').value)); } catch (e) { $('dur').textContent = String(e.message || e); } };
+  $('say').onkeydown = (e) => { if (e.key === 'Enter') $('go').click(); };
+  for (const [k, o] of [['pitch', 'pv'], ['tense', 'tv']]) $(k).oninput = () => { $(o).textContent = k === 'tense' ? (+$(k).value).toFixed(2) : $(k).value; };
+  // the tract's shape for a phoneme: its diameter, glottis on the left, lips on the right; the nose above when it's open
+  function drawTract(ph) {
+    const cv = $('tract'), W = cv.width = (cv.clientWidth || 900) * devicePixelRatio, H = cv.height = 180 * devicePixelRatio, g = cv.getContext('2d');
+    g.clearRect(0, 0, W, H);
+    const P = Voice.PH[ph], nb = P.kind === 'vowel' ? P : Voice.PH.a;
+    const d = Voice.shape(new Float64Array(Voice.N), P.ti ?? nb.ti, P.td ?? nb.td, P.lip ?? nb.lip, P.c ?? null);
+    const x = (i) => 30 * devicePixelRatio + (i / Voice.N) * (W - 60 * devicePixelRatio), mid = H * 0.62, s = H * 0.11;
+    g.fillStyle = '#3a2a2e'; g.beginPath(); g.moveTo(x(0), mid - d[0] * s / 2);
+    for (let i = 0; i < Voice.N; i++) g.lineTo(x(i + 1), mid - (d[i] * s) / 2);
+    for (let i = Voice.N - 1; i >= 0; i--) g.lineTo(x(i + (i === Voice.N - 1 ? 1 : 1)), mid + (d[i] * s) / 2);
+    g.closePath(); g.fill();
+    g.strokeStyle = '#f0a63a'; g.lineWidth = 2 * devicePixelRatio; g.beginPath();
+    for (let i = 0; i < Voice.N; i++) { g.moveTo(x(i), mid - (d[i] * s) / 2); g.lineTo(x(i + 1), mid - (d[i] * s) / 2); } g.stroke();
+    g.beginPath(); for (let i = 0; i < Voice.N; i++) { g.moveTo(x(i), mid + (d[i] * s) / 2); g.lineTo(x(i + 1), mid + (d[i] * s) / 2); } g.stroke();
+    if (P.vel) { g.strokeStyle = '#7fb0d0'; g.beginPath(); g.moveTo(x(17), mid - 1.6 * s); g.lineTo(x(17), mid - 3 * s); g.lineTo(x(Voice.N), mid - 3 * s); g.stroke(); }
+    g.fillStyle = '#8a949e'; g.font = `${11 * devicePixelRatio}px system-ui`; g.fillText('glottis', x(0), H - 8 * devicePixelRatio); g.fillText('lips', x(Voice.N) - 22 * devicePixelRatio, H - 8 * devicePixelRatio);
+    g.fillText(`${ph}${HINT[ph] ? ' (' + HINT[ph] + ')' : ''}${P.vel ? ', nose open' : ''}`, x(0), 16 * devicePixelRatio);
+  }
+  function drawWave(r) {
+    const cv = $('wave'), W = cv.width = (cv.clientWidth || 900) * devicePixelRatio, H = cv.height = 110 * devicePixelRatio, g = cv.getContext('2d'), x = r.samples;
+    g.clearRect(0, 0, W, H); g.fillStyle = '#f0a63a';
+    const per = x.length / W;
+    for (let px = 0; px < W; px++) { let lo = 0, hi = 0; for (let i = Math.floor(px * per); i < Math.min(x.length, (px + 1) * per); i++) { lo = Math.min(lo, x[i]); hi = Math.max(hi, x[i]); } g.fillRect(px, H / 2 - hi * H / 2, 1, Math.max(1, (hi - lo) * H / 2)); }
+    g.fillStyle = '#8a949e'; g.font = `${11 * devicePixelRatio}px system-ui`;
+    const T = x.length / r.sr; for (const s of r.segs) g.fillText(s.ph, (s.t0 / T) * W + 2, 12 * devicePixelRatio);
+  }
+  drawTract('a');
+</script>
+</body>
+</html>

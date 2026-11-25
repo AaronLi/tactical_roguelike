@@ -1,0 +1,91 @@
+# The NPC voice
+
+A synthesized voice for the NPCs' barks (docs/npc-audio-cues.md). It comes from a physical model of the throat, mouth and nose, the way Pink Trombone does it, not from recordings. Built in steps:
+1. One voice, and its phonemes on their own. **Done.**
+2. Phonemes chained into words.
+3. The barks themselves.
+4. More voices: faction, tier, size.
+
+## The model (`js/voice.ts`)
+
+- **The glottis.** Glottal pulses (the Liljencrants-Fant pulse shape) at the voice's pitch, with a slow wobble and a little jitter, and the pitch falling over the utterance. Tenseness sets the pulse's shape: lax is breathy, tense is pressed. Breath noise is added for an h, and for the breath after a p, t or k.
+- **The tract.** A tube of 44 segments from the glottis to the lips, about 16 cm long (a man's). Waves run both ways and scatter where the diameter changes (Kelly-Lochbaum). It runs at two steps per sample of a 48 kHz output.
+- **The shape.** It's set by:
+  - the tongue's body: where it's highest (`ti`, segment 11 at the back to 31 at the front), and the gap to the roof of the mouth there (`td`). The tract widens by as much a span either side;
+  - the lips (`lip`);
+  - a consonant's constriction: lips, labiodental, dental, alveolar, postalveolar, palatal or velar, and the gap it leaves.
+- **The nose.** A damped second tube off the tract at the velum, opened for m, n and ng.
+- **Turbulence.** Noise is put in just past the narrowest gap when it's narrow but open (s, sh, f, th, and a stop as it opens), plus a short burst where a closure opens.
+- **What a narrow mouth does to the voice.** The air backs up behind the constriction, so the voice is weaker in z and v, and down to a faint voice bar while b, d or g is shut. That bar is heard through the walls of the throat and cheeks.
+
+The articulators ease toward each phoneme's target: the tongue's body in about 35 ms, the lips and closures in about 12 ms, and a closure is pressed past touching so it shuts at once. So the transitions come out of the motion itself.
+
+A consonant leaves out the tongue's body and takes it from the next vowel. That's coarticulation: the k in "key" and in "coo" are made in different places.
+
+`Voice.render(seq, { pitch, tense })` returns samples. It's plain arithmetic with no Web Audio, so the same code runs in the page and in node. A one-second utterance takes about 100 ms to render.
+
+## Phonemes
+
+| Kind | Symbols |
+|---|---|
+| Vowels | i (heed), I (hid), e (hayed), E (head), ae (had), a (hod), O (hawed), o (hoed), U (hood), u (who'd), V (hud), @ (sofa), 3 (heard) |
+| Stops | p b t d k g |
+| Nasals | m n N (sing) |
+| Fricatives | f v T (thin) D (this) s z S (shoe) Z (measure) h |
+| Approximants | w j (yes) l r |
+
+## The vowels: fitted to measured formants
+
+The tongue and lips for each vowel came from a search (`tools/voice_render.mjs --fit`). The search compares the tract's resonances, taken from its impulse response, with Hillenbrand et al. (1995), the men's means. It was held to shapes a mouth makes: the hump really a hump, rounded vowels' lips rounded, the rest spread.
+
+| Vowel | F1 | F2 | F3 | Wanted |
+|---|---|---|---|---|
+| i | 341 | 2305 | 2724 | 342 2322 3000 |
+| I | 428 | 2041 | 2680 | 427 2034 2684 |
+| e | 474 | 2082 | 2724 | 476 2089 2691 |
+| E | 570 | 1801 | 2827 | 580 1799 2605 |
+| ae | 577 | 1944 | 2843 | 588 1952 2601 |
+| a | 701 | 1346 | 2889 | 768 1333 2522 |
+| O | 567 | 1011 | 2937 | 652 997 2538 |
+| o | 502 | 919 | 2185 | 497 910 2459 |
+| U | 467 | 1142 | 2621 | 469 1122 2434 |
+| u | 388 | 993 | 2152 | 378 997 2343 |
+| V | 616 | 1194 | 2713 | 623 1200 2550 |
+| @ | 548 | 1461 | 2686 | 500 1500 2500 |
+| 3 | 373 | 1237 | 1957 | 474 1379 1710 |
+
+F1 and F2 are close for all but 3 (heard). F3 runs 200–300 Hz high on most; it matters less. The r-colouring of 3 needs the tongue tip curled behind the ridge. A plain hump can't make it, so 3 has a postalveolar constriction, and it's still the roughest vowel.
+
+## The consonants' levels
+
+Measured against the vowel next to them (10 ms frames, `a_a`):
+
+| Sound | Level |
+|---|---|
+| m, n, ng | about −5 dB |
+| s, sh | about −7 dB |
+| v, w | about −6 to −10 dB at the narrowest |
+| f, th | about −17 dB |
+| h | about −15 dB |
+| Breath after p, t, k | about −18 dB, for 50–70 ms |
+| b, d, g closure (the voice bar) | about −24 dB |
+| p, t, k closure | silent |
+| Bursts | about level with the vowel, for 10 ms |
+
+## Listening and measuring
+
+- **`/voice.html`** (`npm run dev`, or any running `node serve.js`):
+  - every vowel held, and every consonant between two a's;
+  - a box for any phoneme string, with `_` for a pause and `a:0.4` for a length;
+  - pitch and tenseness;
+  - the tract's shape, and the waveform.
+- **`node tools/voice_render.mjs`** writes the same set as WAVs, with a spectrogram of each, into `scratch/voice/`, and all of them in a row in `all.wav`. Other flags:
+  - `--say "k O n t ae k t"`: one utterance;
+  - `--formants`: the vowels against the measured means;
+  - `--fit`: the vowel search again.
+
+## Next
+
+- **Words.** Durations by stress and position. A word's pitch (a rise on the stressed syllable, the fall at the end of a phrase, a rise on a question). Consonant clusters (the "kt" in "contact").
+- **The barks.** A word list for each line in docs/npc-audio-cues.md, rendered ahead of time and cached (the barks are short and fixed). Played at the speaker through the game's spatial audio, and through `Audio.radio`'s band on the radio.
+- **More voices.** Tract length (a bigger man's is longer), pitch and tenseness by faction and tier: pirates rougher and laxer, security clipped.
