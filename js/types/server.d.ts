@@ -36,6 +36,7 @@ interface Enemy {
   shieldBy?: number; // (another team's shield man they've got in behind, with no cover of their own to go to: shieldNear)
   grade?: number; rank?: number; team?: number | null; stay?: boolean; ally?: boolean; fromPir?: boolean; named?: string; lastHitN?: string | null; wear?: string | null; title?: string; // (wear: whose ship they're aboard, civil, pirate or navy: what they're called, titleOf) // (grade: how strong they are within the level's gear tier, 0-1, their kit by it: equip; rank: grade, a Leader a whole rank up; team: their fireteam's leader's id, their own if they lead it; stay: at a station, in no team: teamForm)
   coverFlow?: ReturnType<typeof import('../level.js').Level.flow> | null; coverCheckT?: number; emboldened?: boolean; raid?: boolean; fl?: number;
+  doc?: import('../doctrine.js').Doc | null; heat?: number; pinned?: boolean; pinAt?: number; guessAt?: number; sawCov?: boolean; movedAt?: number; weaveT?: number; weaveS?: number; pf?: { x: number; z: number; t: number; flow: any }; // (doctrine: js/doctrine.ts)
   lowRun?: boolean; side?: number; // (side: a combat lab's, js/combatlab.ts: who they fight)
   artGuard?: boolean; // (posted with the artifact, aboard a ship carrying one: js/spaceserver.ts crew, shelter)
   trv?: { g: object; best: number; at: number; side: number; sx: number; sz: number }; // (travel: how they're getting on toward where they're going, and a step aside when they aren't)

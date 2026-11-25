@@ -20,6 +20,7 @@ import { SpaceSv } from './spaceserver.js';
 import { SpaceNet } from './spacenet.js';
 import { SnapDelta } from './snapdelta.js';
 import { CombatLab } from './combatlab.js';
+import { Doctrine } from './doctrine.js';
 // Host-authoritative simulation: lobby/phase flow, suspect + civilian AI, doors, compliance and arrests,
 // damage resolution, objectives and the vote to leave.
 // Only runs on the hosting peer, in a thread of its own (js/serverworker.ts; or on the page's, js/serverhost.ts: docs/threads.md).
@@ -1092,7 +1093,7 @@ export const Server = {
     else { e.lurk = false; this.draw(e); }
     if (!e.alert) {
       e.alert = true;
-      e.cool = Math.max(e.cool, 0.8 + Math.random() * 0.9); // hesitate before the first shot
+      e.cool = Math.max(e.cool, (0.8 + Math.random() * 0.9) * (e.doc ? e.doc.tempo : 1)); // hesitate before the first shot (quicker the better they are: doctrine)
     }
     if (spread) {
       const field = this.soundField(e.x, e.z, e.y);
@@ -1200,6 +1201,7 @@ export const Server = {
     const F = this.FLINCH;
     e.sup = Math.min(1, (e.sup || 0) + 0.12 + 0.3 * (1 - miss / 2.2));
     e.suppressT = Math.max(e.suppressT, 1.2 + 2 * e.sup);
+    if (e.doc) e.heat = (e.heat || 0) + 0.12 + 0.25 * (1 - miss / 2.2); // (it's getting hot: doctrine)
     // a burst is frightening, but not once per round: at most one morale hit every 0.35 s
     if (this.clock - (e.supAt || -9) > 0.35) { e.morale -= 0.06 * (e.def.steady || 1); e.supAt = this.clock; }
     this.alertEnemy(e, false);
@@ -1734,7 +1736,7 @@ export const Server = {
   startReload(e: Enemy) {
     const w = WEAPONS[e.def.wpn];
     if (!w || e.reloadT > 0) return;
-    e.reloadT = w.shell ? w.reload : w.reload * (1 + Math.random() * 0.3);
+    e.reloadT = (w.shell ? w.reload : w.reload * (1 + Math.random() * 0.3)) * (e.doc ? e.doc.reload : 1);
     SvNet.broadcast({ t: 'ereload', e: e.id, n: w.shell ? Math.min(8, e.magMax - e.mag) : 0, dur: Math.round(e.reloadT * 100) / 100 });
   },
   reloadTick(e: Enemy, dt: number) {
@@ -1769,6 +1771,7 @@ export const Server = {
     // Shock: being hit wrecks your aim for a moment (most of it, for a hard hit), throws off the shot you were
     // about to take, and starts your aim over from the body. It fades over a couple of seconds.
     if (!m.bo) {
+      if (e.doc) e.heat = (e.heat || 0) + 0.7;
       e.shock = Math.min(1.5, (e.shock || 0) + 0.5 + 0.7 * Math.min(1, d / person));
       e.sup = Math.min(1, (e.sup || 0) + 0.3);
       e.engAt = this.clock; e.headDelay = 0.3 + Math.random() * 0.2;
@@ -1940,7 +1943,7 @@ export const Server = {
     }
 
     // squad wipe
-    if (all.length && alive.length === 0) {
+    if (all.length && alive.length === 0 && !CombatLab.holds(this)) { // (not in a combat lab's level: you're stood up again for the next fight, js/labui.ts)
       this.wipeT += dt;
       if (this.wipeT > 5) { this.gameOver(); return; }
     } else this.wipeT = 0;
@@ -1973,18 +1976,26 @@ export const Server = {
   },
 
   think(e: Enemy, dt: number, alive: LivePlayer[]) {
+    if (e.doc === undefined) { const df = Doctrine.facOf(e.wear); if (df && !e.def.civ) Doctrine.apply(e, df, Doctrine.tierOf(this.level)); else e.doc = null; } // (a ship's people's or pirates' way of fighting, at the run's level: js/doctrine.ts; once)
     const def = e.def, map = this.map!, L = Level, U = G_U, s = def.scale;
     if (e.flashT! > 0) { e.flashT! -= dt; if (e.flashT! <= 0) { e.flashT = 0; this.flashEnd(e); } } else if (e.flashRec! > 0) e.flashRec! -= dt;
     e.complyCd = Math.max(0, e.complyCd - dt);
     e.suppressT = Math.max(0, e.suppressT - dt);
     e.flinchT = Math.max(0, (e.flinchT || 0) - dt);
     e.sup = Math.max(0, (e.sup || 0) - dt * 0.3); e.shock = Math.max(0, (e.shock || 0) - dt * 0.35); // (rattled, and getting over it)
+    if (e.doc) {
+      e.heat = Math.max(0, (e.heat || 0) * Math.exp(-dt * 0.35) - dt * 0.03); // (how hot it is round them, cooling: doctrine)
+      const D0 = e.doc; // (a pusher gone to ground: up again once it's cooled, or after a while whatever it's like)
+      if (D0.push && e.pinned && ((e.heat || 0) < D0.heatGo || this.clock - (e.pinAt || 0) > D0.pinMax)) { e.pinned = false; e.heat = Math.min(e.heat || 0, D0.heatGo); }
+      // a pusher who's had nobody in sight a good while: after the nearest of the other side's, as near as they'd guess it by ear (doctrine)
+      if (D0.push && e.alert && !e.canSee && (e.lostT || 0) > 10 && this.clock > (e.guessAt || 0)) { e.guessAt = this.clock + 6; const g = this.nearFoe(e); if (g) { e.lastSeen = { x: g.x + (Math.random() - 0.5) * 8, y: g.y, z: g.z + (Math.random() - 0.5) * 8 }; e.lostT = 2; e.blind = false; } }
+    }
     if (e.kick) e.kick *= Math.exp(-this.kickBack(e) * dt); // bringing the gun back down
     if (this.injuryTick(e, dt)) return; // bled out
     e.str = this.strength(e);
     // Down (too weak to stand, a spine, a heart that's stopped): down for good. From there it's only bleeding out (or
     // being cuffed: it stops it): no more aiming, shooting, turning, moving or giving up.
-    if ((e.str < this.COLLAPSE || e.spine || e.out) && e.state !== 'cuffed' && !e.down) { e.down = true; this.dropEvidence(e); e.armed = false; e.drawn = false; this.downMsg(e); this.incapMsg(e); this.checkClear(); } // (the gun falls from their hand)
+    if ((e.str < this.COLLAPSE || e.spine || e.out) && e.state !== 'cuffed' && !e.down) { e.down = true; this.heatNear(e, 0.6); this.dropEvidence(e); e.armed = false; e.drawn = false; this.downMsg(e); this.incapMsg(e); this.checkClear(); } // (the gun falls from their hand)
     e.collapsed = !!e.down && e.state !== 'cuffed';
     if (e.collapsed) { e.aiming = false; e.leanOut = 0; e.cover = null; e.crouch = false; e.dp = null; return; }
     if (this.obedient(e) && this.obey(e, dt)) return;
@@ -2063,7 +2074,7 @@ export const Server = {
         const inFov = Math.abs(U.angDiff(e.yaw, toYaw)) < 1.2 || e.tgtD < 5 || bm > 0.5;
         if (inFov && e.tgtD < def.range * 1.4) {
           // slower through glass, in the dark, and the less of you shows (seeVis: lightK times bodySeen); quicker looking for you
-          const rate = (1.7 - e.tgtD / (def.range * 1.4)) * (st.pr ? 0.5 : st.cr ? 0.7 : 1) * 1.3 * (e.suspicious ? 1.8 : 1) * (e.dp ? 2.5 : 1) * (e.seeVis == null ? 1 : e.seeVis) * (1 + bm);
+          const rate = (e.doc ? e.doc.spot : 1) * (1.7 - e.tgtD / (def.range * 1.4)) * (st.pr ? 0.5 : st.cr ? 0.7 : 1) * 1.3 * (e.suspicious ? 1.8 : 1) * (e.dp ? 2.5 : 1) * (e.seeVis == null ? 1 : e.seeVis) * (1 + bm);
           e.spot += dt * rate;
           if (e.spot >= 1) {
             // caught off guard: police appear close by while they weren't expecting anyone
@@ -2121,6 +2132,7 @@ export const Server = {
     };
     e.coverT -= dt;
     e.nadeT -= dt;
+    const D = e.doc && !e.order ? e.doc : null; // (a ship's people's or pirates' way of fighting: js/doctrine.ts; not under a leader's order)
     const usesCover = !def.boss && e.type !== 'rusher';
     // (a fireteam that's just made contact: one of them, the first to see them, puts fire on them at once; the rest hold where they are till
     // he has, and only then make for cover, he after his burst: contactOf)
@@ -2166,10 +2178,22 @@ export const Server = {
       if (lent && Math.hypot(lent.x - e.x, lent.z - e.z) < 10) bs = this.behind(e, lent, st.p[0], st.p[2], this.lentIdx(e, lent));
       else if (!bs || bo || po) e.shieldBy = undefined;
       if (bs) { e.cover = null; e.inCover = false; e.peek = false; e.leanOut = 0; }
+      // A pirate's push (doctrine): while they see him, on at him till they're `close`, unless it's got too hot (heat), when they go to
+      // ground in cover till it's cooled; reloading, to cover too. Security: cover at once (no wait), and they look again soon if there was none.
+      let pushNow = false;
+      if (D && D.push && !bo && !po && !bs && !held) {
+        if (e.pinned) { /* (up again: above, at the top) */ }
+        else if ((e.heat || 0) > D.heatPin) { e.pinned = true; e.pinAt = this.clock; e.cover = null; e.inCover = false; e.coverT = 0; }
+        pushNow = !e.pinned && d > D.close && e.reloadT <= 0;
+        if (pushNow && e.cover) { e.cover = null; e.inCover = false; e.peek = false; e.leanOut = 0; }
+      }
+      if (D && D.fac === 'sec' && !e.cover) e.coverT = Math.min(e.coverT, e.sawCov ? 1.5 : D.cover);
+      e.sawCov = true;
+      const coverOk = usesCover && !pushNow && (!D || !D.push || e.pinned || e.reloadT > 0);
       // Cover: move to a spot with a crate between us and the target, crouch, pop up to shoot. (Behind a borrowed shield, still
       // looking now and then: cover of their own found, they leave him for it.) None to be had: in behind a shield man near, if any
-      if (!bo && !po && (!bs || e.shieldBy != null) && usesCover && !e.cover && e.coverT <= 0 && !held) {
-        e.coverT = 3 + Math.random() * 3;
+      if (!bo && !po && (!bs || e.shieldBy != null) && coverOk && !e.cover && e.coverT <= 0 && !held) {
+        e.coverT = e.pinned ? 1 : 3 + Math.random() * 3; // (gone to ground: they look again soon)
         e.cover = this.findCover(e, st);
         e.coverStuck = 0;
         if (e.cover) { e.shieldBy = undefined; bs = null; }
@@ -2185,6 +2209,10 @@ export const Server = {
         const os = this.orderStep(e, dt); e.lowRun = false; // (weapon up while they can see them)
         if (os) { mx = os.mx; mz = os.mz; sp = Math.min(os.sp, 0.7); } else { mx = 0; mz = 0; }
         e.cover = null; e.inCover = false; e.peek = false;
+      } else if (D && D.firstShot && !e.inCover && d < def.range && this.clock - (e.firedAt ?? -9) > 2 && e.drawT <= 0 && e.reloadT <= 0 && !e.flinchT) {
+        mx = 0; mz = 0; // (security who know their business: seen in the open, they stop and put a burst on them first, then go for cover)
+      } else if (pushNow) {
+        const pm2 = this.pushMove(e, st.p[0], st.p[1], st.p[2], d, dt, D!); mx = pm2[0]; mz = pm2[1]; sp = D!.pushSp;
       } else if (bs) {
         const bd = Math.hypot(bs.x - e.x, bs.z - e.z);
         if (bd > 0.25) { towards(bs.x, bs.z); sp = bd > 1.5 ? 0.8 : 0.45; } else { mx = 0; mz = 0; }
@@ -2207,6 +2235,7 @@ export const Server = {
       } else if (d > def.pref * 1.25 && this.brave(e) && !(e.guard && Math.hypot(e.x - map.extract.x, e.z - map.extract.z) > 6)) { huntStep(); sp = 0.8; }
       else if (d > def.pref * 1.25) { mx = 0; mz = 0; } // hold the position and shoot from where they are
       else if (d < def.pref * 0.6 && e.type !== 'rusher') { mx = -dx / d; mz = -dz / d; sp = 0.6; }
+      else if (D && D.fac === 'sec') { mx = 0; mz = 0; } // (security: still, and down on a knee, not dancing about in the open)
       else {
         e.strafeT -= dt;
         if (e.strafeT <= 0) { e.strafeT = 0.7 + Math.random() * 1.6; e.strafe = [-1, 0, 1][Math.floor(Math.random() * 3)]; }
@@ -2251,12 +2280,12 @@ export const Server = {
       // they were, blind. Rounds rarely land, and only if you're still there and in the open.
       if (e.lostT === 0) {
         e.pushing = false; e.pushWait = 0; // (lost sight again: a new push, if they make one)
-        e.blind = !def.aimTime && (Math.random() < 0.5 || sup); // (the one suppressing them keeps it up on where they were)
+        e.blind = !def.aimTime && (Math.random() < 0.5 || sup || !!(D && D.supMove)); // (the one suppressing them keeps it up on where they were; a pirate who's any good, as he pushes)
         if (e.order && this.inBreach(e.order)) { if ((e.sawAt ?? -99) > (e.order.resAt ?? e.order.at)) this.resumeBreach(e); } // (on a breach: fought whoever it was, and back to it)
         else if (e.order && !e.order.cordon && e.lastSeen && (e.sawAt || -99) > e.order.at && this.clock - e.order.rt > 4) this.retarget(e, e.lastSeen); // (one holding a cordon stays on it) // (the search starts again from where they were seen)
       }
       e.lostT += dt;
-      if (e.blind && !e.flinchT && st && e.drawn && e.lastSeen && e.lostT < 1.1 && e.tgtD < def.range && !this.screenedBy(e, e.lastSeen.x, e.lastSeen.z, e.lastSeen.y || 0)) {
+      if (e.blind && !e.flinchT && st && e.drawn && e.lastSeen && e.lostT < Math.max(1.1, D ? D.supMove : 0) && e.tgtD < def.range && !this.screenedBy(e, e.lastSeen.x, e.lastSeen.z, e.lastSeen.y || 0)) {
         e.cool -= dt;
         if (e.cool <= 0) { this.fire(e, p as LivePlayer, true); e.cool = U.rf(0.15, 0.4); }
       } else e.cool = Math.max(e.cool, 0.6);
@@ -2267,6 +2296,26 @@ export const Server = {
         e.lowRun = false; // (orderStep says if they're running)
         const os = this.orderStep(e, dt);
         if (os) { mx = os.mx; mz = os.mz; sp = os.sp; e.holding = false; if (os.yaw != null) faceTo = os.yaw; } else e.holding = true;
+      } else if (D && D.push && !e.pinned && e.lastSeen && e.lostT < 10 && e.reloadT <= 0 && Math.hypot(e.lastSeen.x - e.x, e.lastSeen.z - e.z) > 1.5) {
+        // a pirate who's lost him: on to where he went (putting fire there as they go, the better ones: supMove, above)
+        const pm2 = this.pushMove(e, e.lastSeen.x, e.lastSeen.y, e.lastSeen.z, Math.hypot(e.lastSeen.x - e.x, e.lastSeen.z - e.z), dt, D); mx = pm2[0]; mz = pm2[1]; sp = D.pushSp * 0.9;
+        e.cover = null; e.inCover = false; e.holding = false; if (e.lostT < D.supMove && e.lastSeen) faceTo = Math.atan2(-(e.lastSeen.x - e.x), -(e.lastSeen.z - e.z));
+      } else if (D && D.advance && e.lastSeen && e.lostT > D.advance && e.lostT < 45 && Math.hypot(e.lastSeen.x - e.x, e.lastSeen.z - e.z) > 3) {
+        // operators: quiet a while, they move up on where the enemy was, at a walk, gun up, each from where they are
+        const pm2 = this.pushMove(e, e.lastSeen.x, e.lastSeen.y, e.lastSeen.z, 9, dt, Object.assign({}, D, { weave: 0 })); mx = pm2[0]; mz = pm2[1]; sp = 0.55;
+        e.cover = null; e.inCover = false; e.holding = false; faceTo = Math.atan2(-(e.lastSeen.x - e.x), -(e.lastSeen.z - e.z));
+      } else if (D && e.lastSeen && e.lostT < 60 && (D.fac === 'sec' ? !(e.post && Math.hypot(e.post.x - e.x, e.post.z - e.z) > 12) : e.pinned)) {
+        // security who've lost sight of them, and pirates gone to ground: into cover against where they were (or kept in what they have), and wait there, gun on it
+        const ls = e.lastSeen, lst = { p: [ls.x, ls.y || 0, ls.z] } as PState;
+        if (e.cover && (e.coverCheckT = (e.coverCheckT || 0) - dt) <= 0) { e.coverCheckT = 0.5; if (!this.coverProtects(e.cover, lst) && !e.cover.lean) { e.cover = null; e.inCover = false; e.coverT = 0; } }
+        if (!e.cover && e.coverT <= 0) { e.coverT = 1.5; e.cover = this.findCover(e, lst); if (e.cover) e.coverFlow = L.flow(map, [L.src(map, e.cover.x, e.cover.y, e.cover.z)]); }
+        if (e.cover) {
+          const cd = Math.hypot(e.cover.x - e.x, e.cover.z - e.z);
+          if (cd > 0.25) { const step = cd > 1.6 && e.coverFlow ? L.flowStep(map, e.coverFlow, e.x, e.z, e.y) : null; if (step) towards(step.x, step.z); else towards(e.cover.x, e.cover.z); sp = 0.8; e.inCover = false; e.coverStuck += dt; if (e.coverStuck > 6) { e.cover = null; e.coverT = 2; } }
+          else e.inCover = true;
+        }
+        e.holding = !mx && !mz; faceTo = Math.atan2(-(ls.x - e.x), -(ls.z - e.z));
+        if (!mx && !mz) e.yaw += U.angDiff(e.yaw, faceTo) * Math.min(1, dt * 3);
       } else if (e.post && !e.canSee && (!e.lastSeen || e.lostT > (e.raid ? 1.5 : 5)) && Math.hypot(e.post.x - e.x, e.post.z - e.z) > 0.6) { // (a raider: on again almost at once, not dug in where they lost them)
         // posted (a ship's response) and lost them: back to the doorway they were put on
         const L2 = Level, map2 = this.map!, g = e.post; if (!g.flow) g.flow = L2.flow(map2, [L2.src(map2, g.x, g.y, g.z)]);
@@ -2294,7 +2343,7 @@ export const Server = {
     if (e.peek) { e.peekOut! -= dt; if (e.peekDone && e.peekOut! <= 0) e.peek = false; }
     const corner = e.cover && e.cover.lean;
     if (st && e.canSee) e.holding = false;
-    e.crouch = e.flinchT > 0 || (e.inCover && !e.peek && !corner) || (e.holding && !mx && !mz && !e.inCover) || (e.reloadT > 0 && e.inCover && !corner)
+    e.crouch = e.flinchT > 0 || (!!e.doc && e.doc.kneel && !!st && e.canSee && !mx && !mz && !e.inCover && !e.order) || (!!e.doc && !!e.pinned && !mx && !mz && !(e.inCover && corner)) || (e.inCover && !e.peek && !corner) || (e.holding && !mx && !mz && !e.inCover) || (e.reloadT > 0 && e.inCover && !corner)
       || (!!e.def.shield && this.engaged(e)); // (behind a shield in a fight: down behind it, the legs covered, the rest of the team shooting over it)
     e.leanOut = e.inCover && e.peek && corner ? e.cover!.lean : 0;
 
@@ -3206,7 +3255,7 @@ export const Server = {
     if (d && !d.open) { if (!SpaceSv.crewMayOpen(d, e)) return; this.setDoor(d.id, true); e.doorWait = 0.5; return; } // (a locked or sealed door: they hold where they are)
     if (e.collapsed) return; // legs gone: they're on the floor
     speed *= this.injSpeed(e) * (e.str == null || e.str >= 0.6 ? 1 : 0.3 + 0.7 * e.str / 0.6); // a broken leg limps; blood loss slows
-    e.x += mx * speed * dt; e.z += mz * speed * dt;
+    e.x += mx * speed * dt; e.z += mz * speed * dt; e.movedAt = this.clock; // (on the move: their aim's the worse for it, doctrine's moveFire)
     this.settle(e, 0.3 * e.def.scale); // (their body to the level: a column this wide, js/world.ts resolve; was 0.38)
   },
   // someone who's moved: out of what they walked into (stepping up onto anything low), and onto the floor or step
@@ -3380,7 +3429,7 @@ export const Server = {
       if (d > 16 || !here(c)) continue;
       const dt = Math.hypot(c.x - st.p[0], c.z - st.p[2]);
       if (dt < 4 || dt > def.range * 0.9 || (ground && dt < now - 1)) continue; // (on the ground: none nearer the police than where they are)
-      const score = d + Math.abs(dt - def.pref) * 0.4;
+      const score = d * (e.doc && e.doc.fac === 'sec' ? 1.6 : 1) + Math.abs(dt - def.pref) * 0.4; // (security: the nearest that'll do, not a run for a better one)
       if (score >= bs || !this.coverProtects(c as EnemyCover, st)) continue;
       let claimed = false;
       for (const o of this.enemies.values()) if (o !== e && !o.down && o.hp > 0 && ((o.cover && Math.hypot(o.cover.x - c.x, o.cover.z - c.z) < 1.2) || Math.hypot(o.x - c.x, o.z - c.z) < 0.9)) { claimed = true; break; } // (someone's going there, or standing on it)
@@ -3708,7 +3757,8 @@ export const Server = {
     // a bit worse up close, much worse at range: at their weapon's range they hit about a sixth as often
     const distF = 0.9 * G_U.clamp(0.95 - 0.8 * Math.pow(d / def.range, 1.2), 0.12, 0.95);
     const moveF = st.mv > 3 ? 0.72 : st.mv > 0.5 ? 0.88 : 1;
-    const chance = (blind ? 0.15 : 1) * (1 - 0.2 * up) * this.injAim(e) * def.acc * distF * moveF * this.accMult * (1 - 0.6 * (e.sup || 0)) * (1 - 0.5 * Math.min(1, e.shock || 0)) * (e.collapsed ? 0.4 : 1) * (e.str != null && e.str < this.TWO_HAND ? 0.7 : 1) * (1 - Math.min(0.5, kickNow / 16)) * (e.broken ? (e.fleeT > 0 ? 0.4 : 0.8) : 1) * this.dazzle(e, st) * (e.flashRec! > 0 ? this.FLASH.AIM : 1) * (this.night ? this.NIGHT.AIM + (1 - this.NIGHT.AIM) * Math.sqrt(vk) : 1);
+    const selfMv = e.doc && this.clock - (e.movedAt ?? -9) < 0.15 ? e.doc.moveFire : 1; // (shooting on the move, someone with a doctrine: js/doctrine.ts)
+    const chance = selfMv * (blind ? 0.15 : 1) * (1 - 0.2 * up) * this.injAim(e) * def.acc * distF * moveF * this.accMult * (1 - 0.6 * (e.sup || 0)) * (1 - 0.5 * Math.min(1, e.shock || 0)) * (e.collapsed ? 0.4 : 1) * (e.str != null && e.str < this.TWO_HAND ? 0.7 : 1) * (1 - Math.min(0.5, kickNow / 16)) * (e.broken ? (e.fleeT > 0 ? 0.4 : 0.8) : 1) * this.dazzle(e, st) * (e.flashRec! > 0 ? this.FLASH.AIM : 1) * (this.night ? this.NIGHT.AIM + (1 - this.NIGHT.AIM) * Math.sqrt(vk) : 1);
     // Their round is a round, flown as yours are (js/player.ts enemyRound) to whatever it meets: on the host's own screen, where
     // everyone's body stands as it's drawn (sent there: 'eround', every pellet's way). All that's rolled is
     // how well it's aimed: chance is the share that would land on a body a BODY_R across at that distance, so the aim's
@@ -3742,6 +3792,7 @@ export const Server = {
     // pistol's a third, a pellet a seventh.
     const npc = (p as any).npc as Enemy | undefined;
     if (npc) {
+      this.suppressBy(e, from, to, wdef, am); // (rounds past the other side's people: they feel them, as they feel an officer's)
       const c = (1 - Math.pow(1 - G_U.clamp(chance, 0.01, 0.97), 1 / (ks * ks))) * (pellets > 1 ? 0.6 : 1); let n = 0; /* (the same aim as a round flown: its spread ks of chance's) */ for (let i = 0; i < pellets; i++) if (Math.random() < c) n++;
       const cy = (npc.y || 0) + (npc.crouch ? 0.7 : 1.1), cdx = npc.x - from[0], cdy = cy - from[1], cdz = npc.z - from[2], cd = Math.hypot(cdx, cdy, cdz) || 1;
       // (clear to their chest: glass a round goes through doesn't stop it (a display case's, a window's), bulletproof glass does)
@@ -3801,6 +3852,33 @@ export const Server = {
   // their aim's spread, times what chance alone gives (fire): AIM_SPREAD up close (within AIM_NEAR metres), as it was (1) from AIM_FAR out,
   // between the two as far as they are (a gunman's first shot at 5 m about 2.6 degrees off, at 20 m as ever)
   AIM_SPREAD: 0.75, AIM_NEAR: 8, AIM_FAR: 20,
+  // the other side's, to e: by side (a combat lab's), else a pirate's against anyone of a ship's and the other way round
+  foe(a: Enemy, b: Enemy) { if (a.side != null && b.side != null) return a.side !== b.side; const fa = this.facOf(a), fb = this.facOf(b); return !!fa && !!fb && fa !== 'civ' && fb !== 'civ' && (fa === 'pirate') !== (fb === 'pirate'); },
+  // a round of e's at one of another side's (fire): everyone of that side near its line feels it go by (suppress's near misses, theirs only)
+  suppressBy(e: Enemy, f: number[], to: number[], def: any, am?: string) {
+    const was = this.enemies; const only = new Map<number, Enemy>(); for (const o of was.values()) if (o !== e && this.foe(e, o)) only.set(o.id, o);
+    this.enemies = only; try { this.suppress(f, to, def, am); } finally { this.enemies = was; }
+  },
+  // someone of a side's gone down: it's hot round them (doctrine's heat) for their own within 15 m
+  // the nearest of the other side's (or an officer, to a pirate) within 40 m on their deck, where they stand: a pusher's guess (doctrine)
+  nearFoe(e: Enemy): { x: number; y: number; z: number } | null {
+    let best: { x: number; y: number; z: number } | null = null, bd = 40;
+    for (const o of this.enemies.values()) if (o !== e && !o.down && o.hp > 0 && !o.def.civ && this.foe(e, o) && Math.abs((o.y || 0) - (e.y || 0)) < 2) { const d = Math.hypot(o.x - e.x, o.z - e.z); if (d < bd) { bd = d; best = { x: o.x, y: o.y || 0, z: o.z }; } }
+    const lab = CombatLab.run; if (!(lab && e.side != null && (e.ally || lab.pv < 0))) for (const p of this.players.values()) { const st = p.st; if (!st || !st.p || st.dd || st.se || Math.abs(st.p[1] - (e.y || 0)) > 2) continue; const d = Math.hypot(st.p[0] - e.x, st.p[2] - e.z); if (d < bd) { bd = d; best = { x: st.p[0], y: st.p[1], z: st.p[2] }; } }
+    return best;
+  },
+  heatNear(e: Enemy, k: number) { for (const o of this.enemies.values()) if (o !== e && o.doc && !this.foe(e, o) && this.facOf(o) === this.facOf(e) && Math.hypot(o.x - e.x, o.z - e.z) < 15) o.heat = (o.heat || 0) + k; },
+  // the way on at (tx, tz) for a push (doctrine): by a flow field to it (kept a second or so, made again when it's moved on), with a weave
+  // across it (each their own way, changing every second or two); near, straight at it
+  pushMove(e: Enemy, tx: number, ty: number, tz: number, d: number, dt: number, D: { weave: number }): [number, number] {
+    const L = Level, map = this.map!;
+    let f = e.pf; if (!f || this.clock - f.t > 1.2 || Math.hypot(f.x - tx, f.z - tz) > 2) f = e.pf = { x: tx, z: tz, t: this.clock, flow: L.flow(map, [L.src(map, tx, ty, tz)]) };
+    const step = d > 2.5 ? L.flowStep(map, f.flow, e.x, e.z, e.y) : null, sx = step ? step.x : tx, sz = step ? step.z : tz;
+    let mx = sx - e.x, mz = sz - e.z; const m = Math.hypot(mx, mz) || 1; mx /= m; mz /= m;
+    e.weaveT = (e.weaveT || 0) - dt; if (e.weaveT <= 0) { e.weaveT = 0.8 + Math.random() * 1.2; e.weaveS = Math.random() < 0.5 ? -1 : 1; }
+    if (D.weave && d > 4) { const w = D.weave * (e.weaveS || 1), nx = mx - mz * w, nz = mz + mx * w, n = Math.hypot(nx, nz) || 1; if (this.roomAhead(e, Math.atan2(-nx, -nz), 1.2) > 1) { mx = nx / n; mz = nz / n; } }
+    return [mx, mz];
+  },
   aimSpread(d: number) { return G_U.lerp(this.AIM_SPREAD, 1, G_U.clamp((d - this.AIM_NEAR) / (this.AIM_FAR - this.AIM_NEAR), 0, 1)); },
 };
 // (what it gets as it runs: the dead, until secured)

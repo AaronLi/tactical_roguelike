@@ -43,7 +43,8 @@ Sides `a`, `b` and `c` are the scenario's sides in order.
 | `a=6` `b=2` | How many are on each side (16 at most). |
 | `ta=grunt,rusher` | A side's types, dealt in turn: `suspect`, `grunt`, `rusher`, `marksman`, `heavy`, `leader`, `rating`. |
 | `ra=push` | A side's role. `hold`: posted where they start. `push`: a raid's walk on the other side's end, on whatever they hear. `patrol`: idle and ambling. |
-| `wa=navy` | Whose people a side is (`pirate`, `civil`, `navy`): their uniform and what they're called. Sides fight by side, not by uniform. |
+| `wa=navy` | Whose people a side is (`pirate`, `civil`, `navy`): their uniform, what they're called, and which doctrine they fight by. Sides fight by side, not by uniform. |
+| `ka=3` / `k=2` | A side's skill tier, 0–3 (see Doctrine below); `k` sets every side. 1 unless the scenario says otherwise; `-1` is no doctrine, the AI as it was. |
 | `pv=0` / `pv=-1` | Which side you're on; `-1` is none, so nobody targets you. |
 | `alert` | Everyone starts alert. |
 | `civ=1` | Keeps her passengers in the room. |
@@ -63,6 +64,10 @@ Sides `a`, `b` and `c` are the scenario's sides in order.
 | `swarm` | 8 pirates against 4 security | Numbers against position. |
 | `shotguns` | 4 shotgunners rush 4 gunmen | Close-range rushers in a big room. |
 | `crowd` | `skirmish` with her passengers in the court | Fire discipline and the civilians' flight. |
+| `elite` | 4 elite pirates push on 4 operators | The two factions at their best. |
+| `mismatch` | 4 elite pirates push on 4 guards | The top tier against the bottom. |
+| `heroes` (you) | 4 elite pirates push on you | Being rushed by the best of them. |
+| `operators` (you) | 4 operators hold the far end | Assaulting the best security. |
 | `squad` (you) | A pirate fireteam on patrol | Their contact drill against you. |
 | `hold` (you) | 4 guards holding the far end | Assaulting a held position. |
 | `rush` (you) | 4 pirates push on you | Being pushed. |
@@ -124,9 +129,78 @@ The numbers in `sum`, per side and per person:
 | fate | `up`, `down`, `dead`, `surrendered`, `cuffed` or `fled`. |
 | endAt, by | When they went out, and who put them out. |
 
-## What it showed first (20 fights each, seed 9, level 3)
+The table from `tools/combat_lab.mjs` adds four columns:
 
-- **Two holding sides never close.** `far`, `standoff`, and a `duel` of holders end in draws almost every time. Guards on posts don't hunt, and alert patrollers with nobody seen don't either.
-- **Shotgunners rushing across the court lose every time.** `shotguns`: about one round fired per fight in total. They only fire within 9 m and get cut down on the way in.
-- **Pushing sides barely use cover.** `meet`: 2–4% of their time, against 17–36% for those holding.
-- **Security holding beats an equal push about 4 to 1.** In `skirmish` the defenders also take cover twice as often.
+| Column | Meaning |
+|---|---|
+| pinned | The share of their time a pirate spent gone to ground. |
+| mvfire | The share of their rounds fired on the move. |
+| closed | How far the gap to the nearest of the other side shrank. |
+| nearest | The closest anyone of the side got to the other side. |
+
+A frame's row also carries `heat`, and its flags include `moving` and `pinned`.
+
+## Doctrine
+
+`js/doctrine.ts` gives a ship's people (uniform `civil` or `navy`) the security doctrine and pirates the pirate doctrine, each at a skill tier from 0 to 3. In missions the tier follows the run's level: 0 up to level 3, 1 from level 4, 2 from 7, 3 from 10. It is applied the first time they think (`js/server.ts`). In the lab it comes from the side's skill.
+
+The numbers go onto their own def: aim, the trigger's tempo (hesitation, pauses, aim time), pace, reload time, how fast they spot someone, nerve, range and burst length. The behaviour is in `think`.
+
+**Security: calm, cover first.**
+- They go for cover at once when they see a foe, and choose the nearest cover that will do rather than run for a better spot.
+- Out of sight, they take cover against where the foe was last seen and wait there. They no longer walk back to a post across open floor.
+- With no cover, they kneel where they are instead of strafing.
+- From tier 2, if they see a foe in the open within range, they stop and fire a burst first, then move to cover.
+- Operators (tier 3): after 6 s of quiet they move up on where the enemy was, at a walk with their gun up.
+
+| Tier | Name | Aim | Tempo | Pace | Reload | Nerve (morale loss) | Range |
+|---|---|---|---|---|---|---|---|
+| 0 | Guard | 0.85 | 1.2 | 0.95 | 1.15 | 1.0 | 1 |
+| 1 | Officer | 1.0 | 1.0 | 1.0 | 1.0 | 0.8 | 1 |
+| 2 | Tactical | 1.15 | 0.85 | 1.05 | 0.85 | 0.55 | 1.1 |
+| 3 | Operator | 1.35 | 0.6 | 1.15 | 0.65 | 0.3 | 1.25 |
+
+**Pirates: aggressive pushers.**
+- While they can see their target, they push at him (by a flow field, weaving), firing as they go, until they're within `close`.
+- When they lose sight, they keep coming toward where he was. From tier 1 they put blind fire there as they advance (`supMove` seconds).
+- **Heat** builds from rounds going past them, hits, and friends going down within 15 m, and cools over a few seconds. At `heatPin` they go to ground: into cover (searched for every second, held out of sight too), or down on a knee. They push again below `heatGo`, or after `pinMax` seconds whatever it's like.
+- If they have had nobody in sight for 10 s, they head for where they'd guess by ear the nearest foe is: within 40 m, about 4 m off, renewed every 6 s.
+
+| Tier | Name | Aim | Tempo | Pace | Aim on the move | Close to | Go to ground at | Longest pin | Blind fire after losing him |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | Thug | 0.8 | 1.15 | 1.0 | 0.5 | 9 m | 0.9 | 9 s | none |
+| 1 | Raider | 0.95 | 1.0 | 1.05 | 0.6 | 8 m | 1.1 | 7 s | 1.5 s |
+| 2 | Veteran | 1.05 | 0.85 | 1.15 | 0.75 | 6 m | 1.4 | 5 s | 2.5 s |
+| 3 | Elite | 1.2 | 0.7 | 1.3 | 0.9 | 4 m | 1.8 | 3.5 s | 3.5 s |
+
+Three changes apply to everyone:
+- A round fired at someone of the other side now suppresses the other side's people near its line, as an officer's round does (`suppressBy`). Before, NPC-on-NPC fire was never felt.
+- Anyone with a doctrine shoots worse on the move (`moveFire`).
+- In the lab, being downed in a fight against you doesn't end the run: F6 stands you up again, whole, for the next fight.
+
+## Results after the doctrine revisions (30 fights each, seed 9, level 3, tier 1 unless named)
+
+| Scenario | Pirate wins | Security wins | Draws | Pirates: mvfire / pinned / cover | Security: cover / accuracy |
+|---|---|---|---|---|---|
+| `skirmish` | 8 | 19 | 3 | 78% / 11% / 4% | 33% / 13% (pirates 6%) |
+| `meet` | 3 | 22 | 5 | 75% / 18% / 5% | 17% / 8% |
+| `swarm` (8 v 4) | 26 | 2 | 2 | 83% / 7% / 2% | 35% / 13% |
+| `crowd` | 4 | 25 | 1 | 81% / 10% / 3% | 41% / 14% |
+| `elite` (tiers 3 v 3) | 15 | 14 | 1 | 84% / 2% / 1% | 25% / 20% |
+| `mismatch` (tiers 3 v 0) | 25 | 4 | 1 | 93% / 2% / 1% | 22% / 11% |
+
+In `skirmish`, by tier (40 fights each):
+
+| Pirates | Security | Pirate wins | Security wins |
+|---|---|---|---|
+| raiders (1) | guards (0) | 16 | 22 |
+| raiders (1) | operators (3) | 5 | 33 |
+
+Before the revisions, security spent 44% of their alert time kneeling in the open with no cover, and walked back to their posts across open floor. Now:
+- They spend 51–55% of it in cover.
+- Pirates went from 4–7% of their time in cover to 75–93% of their rounds fired on the move.
+- Draws, mostly stalemates of pirates dug in at their objective, fell from 8 in 30 to 1–3.
+
+**Still open**
+- **Shotgunners can't cross the court.** In `shotguns`, rushers (any tier) cross 25 m of open floor and lose 0–28, firing about 3 rounds a fight. They need cover-to-cover bounding.
+- **Pirates ignore a `hold` role.** The pirate doctrine pushes them regardless, so `standoff` is now a pirate push.

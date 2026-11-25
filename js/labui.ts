@@ -1,6 +1,8 @@
 'use strict';
 import { CombatLab } from './combatlab.js';
+import { Med } from './medical.js';
 import { Net } from './net.js';
+import { R } from './render.js';
 import { Me as G_Me } from './player.js';
 // The combat lab's side on your screen (js/combatlab.ts, docs/combat-lab.md): the scenario asked for once the debug start is in (?lab=<name>),
 // you put where your side starts (or, on no side, a free camera over the court), a panel of how it's going, the result when it's over,
@@ -44,7 +46,8 @@ export const LabUI = (() => {
     if (m.t === 'labOn') {
       on = m; last = null; t0 = performance.now();
       if (m.err) { draw(); return; }
-      if (m.pl) { const me = G_Me as any; me.pos.set(m.pl.x, m.pl.y, m.pl.z); me.yaw = m.pl.yaw; me.pitch = 0; me.vel && me.vel.set(0, 0, 0); }
+      if (m.pl) { const me = G_Me as any; if (me.down || me.dead || me.out || me.hp < me.maxHp()) { me.body = Med.newBody(); me.hp = me.maxHp(); me.down = false; me.out = false; me.dead = false; me.bleed = null; me.spectating = null; me.action = null; R.setViewmodel(me.cur().def); } // (up again, whole, for the next fight)
+        me.pos.set(m.pl.x, m.pl.y, m.pl.z); me.yaw = m.pl.yaw; me.pitch = 0; me.vel && me.vel.set(0, 0, 0); }
       else if (camTo && m.room) { const R = m.room, TS = R.TS, [rx, rz, rw, rh] = R.rm, lx = rw >= rh; camTo((rx + (lx ? 1 : rw * 0.5)) * TS, (R.fy || 0) + 2.5, (rz + (lx ? rh * 0.5 : 1)) * TS, lx ? -Math.PI / 2 : Math.PI, -0.22); } // (at one end of the court, under its ceiling, looking down it)
       draw();
     } else if (m.t === 'labEnd') { last = m; draw(); }
