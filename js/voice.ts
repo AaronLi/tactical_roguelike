@@ -87,7 +87,7 @@ export const Voice = (() => {
   };
   // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
   PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
-  const SYLLABLE = 0.25, STRESS_K = 1.2, VOICED_CODA = 1.3, FINAL_V = 1.2, FINAL_C: Record<string, number> = { nasal: 2.2, approx: 1.8, fric: 1.5, stop: 1.5 }; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
+  const SYLLABLE = 0.25, STRESS_K = 1.2, VOICED_CODA = 1.3, CODA_NASAL = 1.8, FINAL_V = 1.2, FINAL_C: Record<string, number> = { nasal: 2.2, approx: 1.8, fric: 1.5, stop: 1.5 }; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
   const PAUSE = 0.32; // _ : a pause between words or phrases, seconds (or _:0.5)
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
 
@@ -265,6 +265,7 @@ export const Voice = (() => {
             const coda = W.slice(vi[j] + 1, cut[j + 1]).filter((x) => x.given == null), last = j === vi.length - 1;
             if (coda.some((x) => PH[x.ph].voice! > 0 && PH[x.ph].kind !== 'approx')) v.dur *= VOICED_CODA;
             if (last) { if (v.given == null) v.dur *= FINAL_V; for (const x of coda) x.dur *= FINAL_C[PH[x.ph].kind] || 1; }
+            else for (const x of coda) if (PH[x.ph].kind === 'nasal') x.dur *= CODA_NASAL; // (a nasal closing a syllable before another's consonant: the m in "I'm pinned" ran straight into the p's closure, its murmur 40 ms and unheard)
           }
         }
         w0 = k + 1;

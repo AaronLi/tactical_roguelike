@@ -44,6 +44,7 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 Two more lengths on top, as speech has them:
 - a vowel is 1.3 times as long before a voiced consonant (pinned against pint: at the end of a word, the vowel's length is most of what tells d from t);
+- a nasal closing a syllable before the next one's consonant is ×1.8 (the m in "I'm pinned" ran into the p's closure, 38 ms and unheard; now 69);
 - the last syllable before a pause or the end is drawn out: its vowel ×1.2, the sounds after it more (a nasal ×2.2, l or r ×1.8, a stop or fricative ×1.5).
 
 Without them "I'm pinned" had an n of 34 ms and a d of 30 and was heard as "I pit"; now they're 76 and 44.
