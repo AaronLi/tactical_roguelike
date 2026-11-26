@@ -339,12 +339,14 @@ export const R = {
   // weapon light's, off the patch it lights: the patch's share of the light it reflects (half) that reaches a point a
   // metre off, its size at a metre (the beam's width) over a metre squared; so as the inverse square of how far off it is)
   EYE_FULL: 0.15, EYE_BOUNCE: 0.25, SPOT_BOUNCE: 0.045,
+  eyeOwn: null as (() => boolean) | null, // (you're somewhere the light grid doesn't cover but that's lit: aboard the squad's own ship, js/space.ts sets it)
   _eye: new THREE.Color(), _eyeC: new THREE.Color(), _eyeT: new THREE.Color(), _eyeV: new THREE.Vector3(), _eyeD: new THREE.Vector3(), _vmSky: new THREE.Color(0xdde6f0), _vmGround: new THREE.Color(0x2a2622),
   eyeLight(): number {
     const map = ReplayEnv.Game && ReplayEnv.Game.map, cam = this.camera, E = this._eye, C = this._eyeC, p = cam.position, L = Level;
     for (const l of this.vmPts) l.intensity = 0;
     for (const s of this.vmSpots) s.intensity = 0;
     if (!this.vmDark || !map) return 1;
+    if (this.eyeOwn && this.eyeOwn()) { const [h0] = this.vmLights[0] as [THREE.HemisphereLight, number]; h0.color.copy(this._vmSky); h0.groundColor.copy(this._vmGround); return 1; } // (aboard the squad's own ship: lit, and no part of the level's grid)
     LightGrid.at(p.x, p.y, p.z, E, 0.7);
     const hk = this.hemi.intensity / Math.PI; // (the lights' figures in r149's units, as the light grid's are: js/util.ts)
     E.r += this.hemi.color.r * hk; E.g += this.hemi.color.g * hk; E.b += this.hemi.color.b * hk;

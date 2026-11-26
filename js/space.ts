@@ -85,6 +85,7 @@ export const Space = (() => {
   const aboard = () => S.on && !!me().pos && aboardAt(me().pos.x, me().pos.y, me().pos.z);
   // sealed in: aboard a ship that isn't against anything (nobody outside can see or shoot you: js/player.ts state's se)
   const sealed = () => S.on && !S.docked && aboard();
+  G_R.eyeOwn = aboard; // (the gun in your hands lit as her cabin's lamps light it, not by the level's light grid, which isn't her: js/render.ts eyeLight)
   const store = () => U.store;
 
   // ------------------------------------------------------------------ radar (js/radar.ts): her set and the mission ship's, and who's seen whom
