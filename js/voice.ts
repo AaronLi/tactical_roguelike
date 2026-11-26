@@ -47,8 +47,10 @@ export type Rule = { when: string; x?: number; min?: number; to?: string; pose?:
 // contour: the pitch over the utterance instead of its usual line and stresses, [share of the way through, times the pitch] points
 // (a yell's rise and break); amp: its loudness the same way; breath: air in the voice (1 as it is); tune: a statement's fall, a
 // question's rise, or a phrase going on (a small rise); effort: 0 said .. 1 shouted (the lungs harder, the jaw wider, the voice
-// pressed); creak: the voice going creaky as the phrase dies (0..1; the accent's if not given)
-export interface VoiceOpts { rules?: Rule[]; baseRules?: Rule[]; loss?: [number, number][]; contour?: [number, number][]; amp?: [number, number][]; breath?: number; tune?: 'statement' | 'question' | 'continue'; effort?: number; creak?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
+// pressed); creak: the voice going creaky as the phrase dies (0..1; the accent's if not given); push: the lungs' pressure against
+// speaking's (a cry of pain 2-3: the belly squeezed hard); attack: how fast they get there (s; 0.05 speaking, a grunt's 0.01);
+// rough: a harsh, strained voice (0..1: the folds irregular, cycles alternating, as they go under strain)
+export interface VoiceOpts { push?: number; attack?: number; rough?: number; rules?: Rule[]; baseRules?: Rule[]; loss?: [number, number][]; contour?: [number, number][]; amp?: [number, number][]; breath?: number; tune?: 'statement' | 'question' | 'continue'; effort?: number; creak?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17, NOSE_GAIN = 0.8, WALL_GAIN = 0.1; // tract segments, nose segments, where the nose branches off; the nostrils' sound against the lips' (at 1 an m or n was 13-15 dB under the vowel and lost in "I'm pinned"; 2.5: about 9)
   const LIP0 = 40; // the lips: the last 4 segments (6 pushed out)
@@ -556,7 +558,7 @@ export const Voice = (() => {
     const srOut = o.sr || 48000, size = o.size ?? 1.05, sr = srOut / size, f0 = o.pitch || 90, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
     const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.7, acc, o.timing || 'syllable', 0.06, 0.12, o);
-    const effort = Math.max(0, Math.min(1, o.effort ?? 0)), breath = o.breath ?? 1, creak = o.creak ?? acc.creak, tune = o.tune || 'statement';
+    const push = Math.max(0.2, o.push ?? 1), attack = Math.max(0.003, o.attack ?? 0.05), rough = Math.max(0, Math.min(1, o.rough ?? 0)), effort = Math.max(0, Math.min(1, o.effort ?? 0)), breath = o.breath ?? 1, creak = o.creak ?? acc.creak, tune = o.tune || 'statement';
     const n = Math.ceil(T * sr), out = new Float32Array(n), dt = 1 / sr;
     const DBG: number[][] | undefined = (globalThis as any).__vdbg; // (a probe for the tuning tools: the source's state every 24 samples)
     const tr = tract(), dd = tr.d;
@@ -564,7 +566,8 @@ export const Voice = (() => {
     const HB = [-0.0322, 0, 0.2822, 0.5, 0.2822, 0, -0.0322], hb = new Float64Array(7); // (a half-band low-pass: the tract runs at twice the output's rate, and what's above the output's Nyquist would fold back down as grit)
     const nzF = [biquad(sr * 2, 'hp', 400, 0.7), biquad(sr * 2, 'lp', 9000, 0.7)], aspF = bandpass(sr * 2, 2200, 0.5);
     const outLp = biquad(sr, 'lp', Math.min(9000, sr * 0.45), 0.6);
-    const OEQ = [...OUT_EQ.map(([f, q, db]) => biquad(sr, 'peak', f, q, db)), ...(o.loss ?? []).map(([f, q]) => biquad(sr, 'lp', f, q))]; // (loss: low-passes on the output, [[Hz, Q], ...])
+    // (and a shout brighter: the folds slam harder, and a shouted voice's 2-5 kHz comes up 8-10 dB on a said one's)
+    const OEQ = [...OUT_EQ.map(([f, q, db]) => biquad(sr, 'peak', f, q, db + effort * 6)), biquad(sr, 'peak', 4200, 0.8, effort * 5 + rough * 3), ...(o.loss ?? []).map(([f, q]) => biquad(sr, 'lp', f, q))]; // (loss: low-passes on the output, [[Hz, Q], ...])
     // ---- the articulators' targets: each phoneme's held through the middle of its time (a vowel its middle half; a stop from a
     // third in to its end, so it closes on the way in and opens at once; a glide hardly at all, it's mostly movement), eased to the
     // next across the boundary; an articulator a phoneme leaves alone goes on from the last target to the next through it
@@ -640,8 +643,8 @@ export const Voice = (() => {
       // ---- the air: the mouth's pressure behind its narrowest gap (built while it's shut, let go at the release)
       let mi = -1, md = 9; for (let i = 12; i < N; i++) if (dd[i] < md) { md = dd[i]; mi = i; }
       const Ac = (Math.PI / 4) * md * md, An = (Math.PI / 4) * (0.01 + Math.max(0, X.vel) * 0.45) ** 2, Aout = Ac + An + 0.0015;
-      const ampC = o.amp ? lerpPts(o.amp, t / T) : 1, lungs = Math.min(1, (t + 0.02) / 0.05, Math.max(0, (T - t) / 0.06));
-      const Ps = PS0 * (1 + effort * 0.9) * (0.75 + 0.25 * loud) * ampC * lungs;
+      const ampC = o.amp ? lerpPts(o.amp, t / T) : 1, lungs = Math.min(1, (t + 0.02) / attack, Math.max(0, (T - t) / 0.06));
+      const Ps = PS0 * push * (1 + effort * 0.9) * (0.75 + 0.25 * loud) * ampC * lungs;
       const voicing = Math.max(0, Math.min(1, X.voice)) * Math.max(0, 1 - Math.max(0, X.abd) * 1.6); // (folds held wide apart can't vibrate)
       const Amean = Math.max(0, X.abd) * 0.5 + 0.006 * breath * voicing, Aosc = 0.17 * voicing;
       const AgDC = Amean + Aosc * oq * 0.45;
@@ -669,7 +672,7 @@ export const Voice = (() => {
           // long and short, strong and weak, the folds shut longer)
           phase -= 1; cyc++;
           const alt = cyc % 2 ? 1 : -1;
-          jit = 1 + gauss() * 0.007 + alt * 0.18 * end; shim = Math.max(0.5, 1 + gauss() * 0.05 + alt * 0.35 * end);
+          jit = 1 + gauss() * (0.007 + 0.035 * rough) + alt * (0.18 * end + 0.1 * rough); shim = Math.max(0.4, 1 + gauss() * (0.05 + 0.2 * rough) + alt * (0.35 * end + 0.3 * rough)); // (strain: the folds irregular, cycles alternating long and short, strong and weak)
           const tn = Math.max(0, Math.min(0.95, tense + (paS > 0.02 ? 0.04 : 0) + effort * 0.08 - 0.15 * Math.max(0, (uT - 0.7) / 0.3) + 0.3 * end));
           oq = oqOf(tn) * (1 - 0.35 * end); sq = sqOf(tn);
         }

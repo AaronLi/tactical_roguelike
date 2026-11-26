@@ -133,7 +133,16 @@ The pitch over a phrase:
 - **Each vowel's own pitch:** the high ones (i, u) about 4% higher, the low ones (a) 3% lower.
 - **The consonants' pull:** down about 5% through a voiced stop or fricative (b, d, z), up about 7% at the start of a vowel after a voiceless one (p, t, s), fading in 60 ms.
 - **The creak** as a phrase dies (`creak`; the accent's: general 0.3, security 0.15, pirates 0.55, a moan or a death cry 0.7).
-- **`effort`** (0 said .. 1 shouted): the lungs harder, the jaw dropped and the mouth wider (F1 up), the voice pressed. The barks shout at 0.6 and say at 0.1.
+- **`effort`** (0 said .. 1 shouted): the lungs harder, the jaw dropped and the mouth wider (F1 up), the voice pressed and brighter (2–5 kHz up to 10 dB, on the output). The barks shout at 0.6 and say at 0.1.
+
+## Being hurt: strain
+
+A cry of pain is made the way a body makes one (js/barks.ts STRAIN), with three more options:
+- **`push`:** the lungs' pressure against speaking's. A grunt 2.4, a cry 3.2, a death cry 2.6, a moan 1.4. They were 1.3–1.9, which is a raised voice, not a hurt one.
+- **`attack`:** how fast the lungs get there. A grunt 8 ms (the belly squeezed all at once), a cry 15, a moan 80; speaking is 50.
+- **`rough`:** a harsh, strained voice. The folds go irregular under strain: their cycles vary 4% in length and 25% in strength, and alternate long and short, strong and weak. A grunt 0.45, a cry 0.5, a death cry 0.6, a moan 0.3.
+
+A grunt or a cry starts with a glottal stop: the folds are shut tight while the pressure builds, then burst open. A grunt now reaches half its peak in about 30 ms. A cry's 1–4 kHz is about 10 dB up on what it was.
 
 ## Pauses and the walkie-talkie
 

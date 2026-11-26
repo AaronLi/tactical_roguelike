@@ -125,13 +125,13 @@ export const Barks = (() => {
   const PAIN: Record<PainKind, { sub: string; v: Pain[] }> = {
     grunt: { sub: '[grunts]', v: [
       { ph: "h 'V:0.09", contour: [[0, 1.25], [0.4, 1.38], [1, 1.0]], amp: [[0, 1], [0.6, 0.8], [1, 0]], tense: 0.1 },
-      { ph: "'V:0.1", contour: [[0, 1.3], [0.3, 1.4], [1, 0.95]], amp: [[0, 0.9], [0.5, 1], [1, 0]], tense: 0.12 },
-      { ph: "'a:0.08 h:0.05", contour: [[0, 1.35], [0.5, 1.3], [1, 1.0]], amp: [[0, 1], [0.6, 0.7], [1, 0]], tense: 0.1, breath: 2 },
+      { ph: "?:0.03 'V:0.1", contour: [[0, 1.3], [0.3, 1.4], [1, 0.95]], amp: [[0, 0.9], [0.5, 1], [1, 0]], tense: 0.12 },
+      { ph: "?:0.03 'a:0.08 h:0.05", contour: [[0, 1.35], [0.5, 1.3], [1, 1.0]], amp: [[0, 1], [0.6, 0.7], [1, 0]], tense: 0.1, breath: 2 },
       { ph: "N:0.11", contour: [[0, 1.15], [0.4, 1.3], [1, 0.95]], amp: [[0, 0.8], [0.4, 1], [1, 0]], tense: 0.08 },
     ] },
     yell: { sub: '[cries out]', v: [
-      { ph: "'a:0.34", contour: [[0, 1.3], [0.25, 1.65], [0.6, 1.45], [1, 1.0]], amp: [[0, 0.6], [0.2, 1], [0.8, 0.85], [1, 0]], tense: 0.15, loud: 1.2 },
-      { ph: "'ae:0.3", contour: [[0, 1.4], [0.3, 1.7], [1, 1.1]], amp: [[0, 0.7], [0.2, 1], [0.85, 0.8], [1, 0]], tense: 0.15, loud: 1.2 },
+      { ph: "?:0.02 'a:0.34", contour: [[0, 1.3], [0.25, 1.65], [0.6, 1.45], [1, 1.0]], amp: [[0, 0.6], [0.2, 1], [0.8, 0.85], [1, 0]], tense: 0.15, loud: 1.2 },
+      { ph: "?:0.02 'ae:0.3", contour: [[0, 1.4], [0.3, 1.7], [1, 1.1]], amp: [[0, 0.7], [0.2, 1], [0.85, 0.8], [1, 0]], tense: 0.15, loud: 1.2 },
       { ph: "'a:0.16 _:0.05 'a:0.26", contour: [[0, 1.4], [0.3, 1.55], [0.45, 1.3], [0.7, 1.6], [1, 1.0]], amp: [[0, 1], [0.35, 0.8], [0.5, 0.9], [0.9, 0.7], [1, 0]], tense: 0.15, loud: 1.2 },
       { ph: "'O:0.3 h:0.08", contour: [[0, 1.35], [0.3, 1.55], [1, 0.95]], amp: [[0, 0.8], [0.25, 1], [0.8, 0.7], [1, 0]], tense: 0.12, breath: 2 },
     ] },
@@ -146,9 +146,18 @@ export const Barks = (() => {
       { ph: "h 'V:0.45 h:0.1", contour: [[0, 0.9], [0.5, 1.0], [1, 0.78]], amp: [[0, 0], [0.3, 0.55], [1, 0]], tense: -0.2, breath: 3, loud: 0.45 },
     ] },
   };
+  // how a body makes them: the lungs squeezed hard and fast (a grunt's push is the belly's, sudden), the voice pressed and strained
+  // (rough), the folds shut tight first and bursting open (the glottal stop at the start of a grunt or a cry)
+  const STRAIN: Record<PainKind, { push: number; attack: number; rough: number; effort: number }> = {
+    grunt: { push: 2.4, attack: 0.008, rough: 0.45, effort: 0.8 },
+    yell: { push: 3.2, attack: 0.015, rough: 0.5, effort: 1 },
+    death: { push: 2.6, attack: 0.02, rough: 0.6, effort: 0.9 },
+    moan: { push: 1.4, attack: 0.08, rough: 0.3, effort: 0.2 },
+  };
   function painOf(kind: PainKind, e: number, t: number, fac: 'sec' | 'pir'): Bark {
     const set = PAIN[kind], P = set.v[Math.floor(hash(e * 31 + Math.round(t * 10)) * set.v.length)], v = voiceOf(e, fac, false);
-    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1, accent: 'general', effort: (P.loud ?? 1) > 1 ? 0.9 : 0.3, creak: kind === 'moan' || kind === 'death' ? 0.7 : 0 }; // (a cry has no accent: its h kept)
+    const K = STRAIN[kind];
+    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1, accent: 'general', effort: K.effort, push: K.push, attack: K.attack, rough: K.rough, creak: kind === 'moan' || kind === 'death' ? 0.7 : 0 }; // (a cry has no accent: its h kept)
     return { t, e, kind, text: set.sub, ph: P.ph, radio: false, loud: kind === 'yell' || kind === 'death', fac, vox };
   }
   const facOf = (wear: string): 'sec' | 'pir' => (wear === 'pirate' ? 'pir' : 'sec');
