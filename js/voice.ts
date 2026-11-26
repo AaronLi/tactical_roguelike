@@ -34,7 +34,9 @@ export interface Pose {
 }
 // contour: the pitch over the utterance instead of its usual falling line and stresses, [share of the way through, times the pitch] points
 // (a yell's rise and break, a moan's sag); amp: its loudness the same way; breath: how much air's in the voice (1 as it is)
-export interface VoiceOpts { loss?: [number, number][]; contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
+// a timing rule (Voice.RULES, in voice.ts's plan): which sound, picked out by a pattern, and what's done to its length
+export type Rule = { when: string; x?: number; min?: number; why?: string };
+export interface VoiceOpts { rules?: Rule[]; baseRules?: Rule[]; loss?: [number, number][]; contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17, NOSE_GAIN = 2.5; // tract segments, nose segments, where the nose branches off; the nostrils' sound against the lips' (at 1 an m or n was 13-15 dB under the vowel and lost in "I'm pinned"; 2.5: about 9)
   // the voice softened above about 5 kHz before it enters the tract (a lowpass on the glottis only, so an s keeps its hiss): the tract's
@@ -91,7 +93,7 @@ export const Voice = (() => {
   };
   // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
   PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
-  const SYLLABLE = 0.25, STRESS_K = 1.2, VOICED_CODA = 1.3, CODA_NASAL = 1.8, FINAL_V = 1.2, FINAL_C: Record<string, number> = { nasal: 2.2, approx: 1.8, fric: 1.5, stop: 1.5 }; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
+  const SYLLABLE = 0.25, STRESS_K = 1.2; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
   const PAUSE = 0.32; // _ : a pause between words or phrases, seconds (or _:0.5)
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
 
@@ -108,7 +110,7 @@ export const Voice = (() => {
   // "ah" (no glide), "aw" with an upglide (dawg as dah-oog), a nasal twang, and the pitch swinging wider and falling through
   // each long vowel.
   type Rw = [string, number, Partial<Pose>?][];
-  interface Accent { len: number; rate: number; twang: number; pa: number; fall: number; rw: Record<string, Rw>; always: string[] }
+  interface Accent { rules?: Rule[]; len: number; rate: number; twang: number; pa: number; fall: number; rw: Record<string, Rw>; always: string[] }
   const UF: Partial<Pose> = { ti: 29, td: 0.75, lip: 0.65 }, UUF: Partial<Pose> = { ti: 25.5, td: 0.85, lip: 0.9 }; // (u and U fronted: F2 about 1450 and 1390, fitted)
   const ACCENTS: Record<string, Accent> = {
     general: { len: 1.15, rate: 1, twang: 0, pa: 0.06, fall: 0, always: ['aI', 'aU', 'OI'], rw: { aI: [['a', 0.55], ['I', 0.45]], aU: [['a', 0.55], ['U', 0.45]], OI: [['O', 0.5], ['I', 0.5]] } },
@@ -227,26 +229,117 @@ export const Voice = (() => {
     return st;
   }
 
+  // ---- timing rules: a filter over the phonemes. Each is a pattern and what it does to the length of the sound it picks out; every
+  // rule that matches a sound applies (their factors multiply). After the syllables' timing, before the accent's glides. A pattern
+  // is items in a row, one of them in [brackets] (the sound changed), the rest the sounds before and after it:
+  //   an item     alternatives split by |, each features joined by + (all must hold), a feature negated by a leading !
+  //   features    a phoneme (n, I, aI); V or C; vowel stop nasal fric approx; voiced unvoiced; onset nucleus coda (its place in its
+  //               syllable); stressed unstressed (its syllable's vowel); final (in the phrase's last syllable, before a pause or the
+  //               end); first (its first); * anything
+  //   #           the edge of the phrase (its start or end, or a pause)
+  // x multiplies the length; min (seconds) is a floor after. A length given in the string ("n:0.4") is left alone.
+  //   { when: '[n+coda+final]', x: 3 }       a phrase's last n held three times as long ("I'm pinnnned")
+  //   { when: '[V] nasal', x: 1.2 }          a vowel before a nasal a little longer
+  //   { when: 'aI [m]', min: 0.08 }          the m after "I" at least 80 ms
+  const RULES: Rule[] = [
+    { when: '[V] nasal+coda|stop+voiced+coda|fric+voiced+coda', x: 1.3, why: 'a vowel before a voiced consonant ending its syllable is longer: at the end of a word the length is most of what tells pinned from pint' },
+    { when: '[V+final]', x: 1.2, why: "the phrase's last syllable is drawn out" },
+    { when: '[nasal+coda+final]', x: 2.2, why: 'and its closing sounds most: a final nasal most of all ("I\'m pinned": its n 34 ms, heard as "I pit")' },
+    { when: '[approx+coda+final]', x: 1.8 },
+    { when: '[stop+coda+final|fric+coda+final]', x: 1.5 },
+    { when: '[nasal+coda+!final]', x: 1.8, why: 'a nasal ending a syllable mid-phrase: the m in "I\'m pinned" ran into the p\'s closure, its murmur 40 ms and unheard' },
+  ];
+  type RTok = { ph: string; given: number | null; vowel: boolean; stressed: boolean; dur: number; pos: 'onset' | 'nucleus' | 'coda'; final: boolean; first: boolean; sylSt: boolean };
+  // each sound's place in its syllable (one to a vowel; between two vowels a lone consonant starts the next, in a cluster the first ends
+  // the one before; those before a phrase's first vowel and after its last are its own), and whether that's the phrase's last or first
+  function syllabify(toks: RTok[]) {
+    let w0 = 0;
+    for (let k = 0; k <= toks.length; k++) {
+      if (k < toks.length && toks[k].ph !== '_') continue;
+      const W = toks.slice(w0, k), vi = W.map((x, i) => (x.vowel ? i : -1)).filter((i) => i >= 0);
+      if (vi.length) {
+        const cut = [0]; for (let j = 1; j < vi.length; j++) { const gap = vi[j] - vi[j - 1] - 1; cut.push(vi[j - 1] + 1 + (gap <= 1 ? 0 : 1)); } cut.push(W.length);
+        for (let j = 0; j < vi.length; j++) for (let i = cut[j]; i < cut[j + 1]; i++) {
+          const x = W[i]; x.pos = i < vi[j] ? 'onset' : i === vi[j] ? 'nucleus' : 'coda'; x.final = j === vi.length - 1; x.first = j === 0; x.sylSt = W[vi[j]].stressed;
+        }
+      }
+      w0 = k + 1;
+    }
+  }
+  const ruleCache = new Map<string, { items: string[][][]; at: number }>();
+  function parseRule(when: string) {
+    let r = ruleCache.get(when); if (r) return r;
+    for (const f of when.replace(/[[\]|+!]/g, ' ').split(/\s+/)) if (f && !FEATS.has(f) && !PH[f]) throw new Error(`voice: no rule feature ${f} (in "${when}")`);
+    const parts = when.trim().split(/\s+/); let at = parts.findIndex((p) => p.startsWith('['));
+    if (at < 0) at = 0;
+    const items = parts.map((p) => p.replace(/^\[|\]$/g, '').split('|').map((alt) => alt.split('+')));
+    r = { items, at }; ruleCache.set(when, r); return r;
+  }
+  const FEATS = new Set(['*', '#', 'V', 'C', 'voiced', 'unvoiced', 'onset', 'nucleus', 'coda', 'stressed', 'unstressed', 'final', 'first', 'vowel', 'stop', 'nasal', 'fric', 'approx']);
+  function feat(t: RTok | null, f: string): boolean {
+    if (f.startsWith('!')) return !feat(t, f.slice(1));
+    if (f === '#') return !t;
+    if (!t) return false;
+    const P = PH[t.ph];
+    switch (f) {
+      case '*': return true; case 'V': return t.vowel; case 'C': return !t.vowel;
+      case 'voiced': return P.voice! > 0 && !t.vowel; case 'unvoiced': return !t.vowel && !(P.voice! > 0);
+      case 'onset': case 'nucleus': case 'coda': return t.pos === f;
+      case 'stressed': return t.sylSt; case 'unstressed': return !t.sylSt;
+      case 'final': return t.final; case 'first': return t.first;
+      case 'vowel': case 'stop': case 'nasal': case 'fric': case 'approx': return P.kind === f;
+      default: return t.ph === f;
+    }
+  }
+  // rules as text, one to a line: the pattern, then x<factor> and/or min<seconds> ("[n+coda+final] x3", "aI [m] min0.09"); // a comment
+  function rulesFrom(text: string): Rule[] {
+    const out: Rule[] = [];
+    for (const raw of text.split('\n')) {
+      const line = raw.replace(/\/\/.*$/, '').trim(); if (!line) continue;
+      const r: Rule = { when: '' }, pat: string[] = [];
+      for (const w of line.split(/\s+/)) { const mx = /^[x×*](\d*\.?\d+)$/.exec(w), mn = /^min(\d*\.?\d+)$/.exec(w); if (mx) r.x = +mx[1]; else if (mn) r.min = +mn[1]; else pat.push(w); }
+      r.when = pat.join(' '); parseRule(r.when); // (an unknown feature throws here)
+      out.push(r);
+    }
+    return out;
+  }
+  function applyRules(toks: RTok[], rules: Rule[]) {
+    const at = (k: number) => (k >= 0 && k < toks.length && toks[k].ph !== '_' ? toks[k] : null); // (a pause or the ends: the phrase's edge, #)
+    const m = (t: RTok | null, item: string[][]) => item.some((alt) => alt.every((f) => feat(t, f)));
+    const mult = toks.map(() => 1), floor = toks.map(() => 0);
+    for (const ru of rules) {
+      const { items, at: ti } = parseRule(ru.when);
+      for (let k = 0; k < toks.length; k++) {
+        if (toks[k].ph === '_' || toks[k].given != null) continue;
+        let ok = true;
+        for (let j = 0; j < items.length && ok; j++) { ok = m(at(k + j - ti), items[j]); }
+        if (ok) { mult[k] *= ru.x ?? 1; floor[k] = Math.max(floor[k], ru.min ?? 0); }
+      }
+    }
+    toks.forEach((t, k) => { if (t.ph !== '_') t.dur = Math.max(floor[k], t.dur * mult[k]); });
+  }
+
   // ---- what's to be said, as a timeline of targets: a list of phonemes (with their durations) becomes the pose to
   // head for at each moment; the consonants filled in from the vowels next to them
   interface Seg { ph: string; t0: number; t1: number; st: boolean; g: number; g0: number; g1: number; pose: Required<Omit<Pose, 'burst' | 'vot' | 'c'>> & { c: [Place, number] | null; burst: number; vot: number }; kind: string; }
-  function plan(seq: (string | [string, number])[], rate = 1, acc: Accent = ACCENTS.general, timing: 'syllable' | 'phoneme' = 'syllable', lead = 0.06, tail = 0.12) {
+  function plan(seq: (string | [string, number])[], rate = 1, acc: Accent = ACCENTS.general, timing: 'syllable' | 'phoneme' = 'syllable', lead = 0.06, tail = 0.12, o: { rules?: Rule[]; baseRules?: Rule[] } = {}) {
     // the stresses, the accent's lengths, its glides
     const marked = seq.some((s) => (Array.isArray(s) ? s[0] : s).startsWith("'"));
     type It = { ph: string; dur: number; over?: Partial<Pose>; st?: boolean; g?: number };
     const items: It[] = []; let g = 0;
     // the phonemes, their stresses
-    type Tok = { ph: string; given: number | null; vowel: boolean; stressed: boolean; dur: number };
+    type Tok = RTok;
     const toks: Tok[] = seq.map((s) => {
       let ph = Array.isArray(s) ? s[0] : s; const given = Array.isArray(s) ? s[1] : null, st = ph.startsWith("'"); if (st) ph = ph.slice(1);
       if (!PH[ph] && ph !== '_') throw new Error('voice: no phoneme ' + ph);
       const vowel = !!PH[ph] && PH[ph].kind === 'vowel';
-      return { ph, given, vowel, stressed: vowel && (marked ? st : ph !== '@'), dur: 0 };
+      return { ph, given, vowel, stressed: vowel && (marked ? st : ph !== '@'), dur: 0, pos: 'onset', final: false, first: false, sylSt: false };
     });
     const pace = rate * acc.rate;
     // each one's own length: the table's, a stressed vowel the accent's longer, an unstressed one shorter (phoneme timing, and what
     // syllable timing shares a syllable's time by)
     for (const k of toks) if (k.ph !== '_') k.dur = PH[k.ph].dur * (k.vowel ? (k.stressed ? acc.len : marked ? 0.8 : 1) : 1) / pace;
+    syllabify(toks);
     if (timing === 'syllable') {
       // Syllable timing: every syllable the same time (a stressed one longer, an unstressed one shorter), shared among its sounds by
       // their own lengths, each kept to a floor (a crowded syllable stretches rather than crush a stop into a click). The syllables:
@@ -263,18 +356,13 @@ export const Voice = (() => {
             const sy = W.slice(cut[j], cut[j + 1]).filter((x) => x.given == null), v = W[vi[j]];
             const T = SYL * (marked ? (v.stressed ? STRESS_K : 0.8) : v.stressed ? 1 : 0.8) * (v.stressed ? acc.len / ACCENTS.general.len : 1), tot = sy.reduce((a, x) => a + x.dur, 0);
             for (const x of sy) x.dur = Math.max(FLOOR[PH[x.ph].kind] / Math.sqrt(pace), (x.dur / tot) * T);
-            // what ends the syllable: a vowel's longer before a voiced one (pinned against pint: the length is most of what tells d from
-            // t at the end of a word), and the last syllable before a pause is drawn out, its closing sounds most (in "I'm pinned" the n
-            // and d were 34 and 30 ms, heard as "I pit"; said, the n's nearer 100)
-            const coda = W.slice(vi[j] + 1, cut[j + 1]).filter((x) => x.given == null), last = j === vi.length - 1;
-            if (coda.some((x) => PH[x.ph].voice! > 0 && PH[x.ph].kind !== 'approx')) v.dur *= VOICED_CODA;
-            if (last) { if (v.given == null) v.dur *= FINAL_V; for (const x of coda) x.dur *= FINAL_C[PH[x.ph].kind] || 1; }
-            else for (const x of coda) if (PH[x.ph].kind === 'nasal') x.dur *= CODA_NASAL; // (a nasal closing a syllable before another's consonant: the m in "I'm pinned" ran straight into the p's closure, its murmur 40 ms and unheard)
           }
         }
         w0 = k + 1;
       }
     }
+    // then the timing rules (RULES, the accent's, the caller's): a filter over the phonemes, each stretching what its pattern picks out
+    applyRules(toks, [...(o.baseRules ?? RULES), ...(acc.rules || []), ...(o.rules || [])]);
     for (const k of toks) {
       const ph = k.ph, dur = ph === '_' ? (k.given ?? PAUSE) : (k.given ?? k.dur); // (a pause is its own length, whatever the pace)
       const rw = k.vowel && acc.rw[ph] && (k.stressed || acc.always.includes(ph)) ? acc.rw[ph] : null;
@@ -306,7 +394,7 @@ export const Voice = (() => {
     // stay; the tract is run that much slower and what it makes resampled to the output's rate, so the time and the pitch keep.
     const srOut = o.sr || 48000, size = o.size ?? 1.05, sr = srOut / size, f0 = o.pitch || 90, tense = o.tense ?? 0.8, loud = o.loud ?? 1, rnd = rng(o.seed ?? 7);
     const list = typeof seq === 'string' ? seq.trim().split(/\s+/).map((w): string | [string, number] => { const [p, d] = w.split(':'); return d ? [p, +d] : p; }) : seq; // ("a:0.4": a length given)
-    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.7, acc, o.timing || 'syllable');
+    const acc = ACCENTS[o.accent || 'general'] || ACCENTS.general, { segs, T } = plan(list, o.rate ?? 1.7, acc, o.timing || 'syllable', 0.06, 0.12, o);
     const n = Math.ceil(T * sr), out = new Float32Array(n);
     const tr = tract(), target = new Float64Array(N), breath = o.breath ?? 1;
     let lf = lfShape(tense), jit = 1, shim = 1; // (the pulse's shape, and this cycle's jitter and shimmer: set each cycle, below)
@@ -463,5 +551,5 @@ export const Voice = (() => {
     if (pk > 0) for (let i = 0; i < n; i++) y[i] *= 0.9 / pk;
     return y;
   }
-  return { radio, render, plan, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
+  return { RULES, rulesFrom, radio, render, plan, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
 })();

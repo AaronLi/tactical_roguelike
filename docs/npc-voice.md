@@ -43,14 +43,40 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `timing: 'syllable'` (the default) paces speech by syllables, not phonemes. Every syllable gets the same time: 0.25 s at rate 1, so 0.15 s at the default 1.7, about seven a second. A marked stress gets 1.2 times that, an unstressed syllable 0.8, and the accent's drawl stretches a stressed one further. The time is shared among the syllable's sounds by their table lengths, each kept above a floor (stops and nasals 35 ms, fricatives 45, vowels 50), so a crowded syllable stretches rather than crushing a stop into a click.
 
-Two more lengths on top, as speech has them:
-- a vowel is 1.3 times as long before a voiced consonant (pinned against pint: at the end of a word, the vowel's length is most of what tells d from t);
-- a nasal closing a syllable before the next one's consonant is ×1.8 (the m in "I'm pinned" ran into the p's closure, 38 ms and unheard; now 69);
-- the last syllable before a pause or the end is drawn out: its vowel ×1.2, the sounds after it more (a nasal ×2.2, l or r ×1.8, a stop or fricative ×1.5).
-
-Without them "I'm pinned" had an n of 34 ms and a d of 30 and was heard as "I pit"; now they're 76 and 44.
-
 The syllables: one to a vowel. A single consonant between two vowels starts the next syllable; in a cluster, the first consonant ends the syllable before (cat-tle, con-tact). Consonants before a word's first vowel and after its last belong to it. A pause ends a word.
+
+## Timing rules: a filter over the phonemes
+
+After the syllables are timed, a list of rules runs over the phonemes. Each rule is a pattern and what it does to the length of the sound the pattern picks out. Every rule that matches a sound applies, and their factors multiply. A length given in the string (`n:0.4`) is left alone.
+
+A pattern is items in a row. The one in `[brackets]` is the sound changed; the others are the sounds before and after it. An item is features joined by `+` (all must hold), with `|` between alternatives and `!` for not.
+
+| Feature | Matches |
+|---|---|
+| a phoneme (`n`, `I`, `aI`) | that sound |
+| `V`, `C` | a vowel, a consonant |
+| `vowel` `stop` `nasal` `fric` `approx` | its kind |
+| `voiced`, `unvoiced` | a consonant's voicing |
+| `onset`, `nucleus`, `coda` | its place in its syllable |
+| `stressed`, `unstressed` | its syllable's vowel |
+| `final`, `first` | in the phrase's last (first) syllable: a phrase ends at a pause or the end |
+| `*` | anything |
+| `#` | the edge of the phrase |
+
+Then `x` (a factor) and/or `min` (a floor, seconds). The built-in rules (`Voice.RULES`), as speech has them:
+
+| Rule | Why |
+|---|---|
+| `[V] nasal+coda\|stop+voiced+coda\|fric+voiced+coda` x1.3 | a vowel is longer before a voiced consonant ending its syllable: at the end of a word, that's most of what tells pinned from pint |
+| `[V+final]` x1.2 | the phrase's last syllable is drawn out |
+| `[nasal+coda+final]` x2.2 | and its closing sounds most, a nasal most of all |
+| `[approx+coda+final]` x1.8 | |
+| `[stop+coda+final\|fric+coda+final]` x1.5 | |
+| `[nasal+coda+!final]` x1.8 | a nasal ending a syllable mid-phrase: the m in "I'm pinned" ran into the p's closure, 38 ms and unheard |
+
+Without them, "I'm pinned" had an m of 38 ms, an n of 34 and a d of 30, and was heard as "I pit". Now they're 69, 76 and 44.
+
+More rules come on top: an accent's (`rules` in ACCENTS) and the caller's (`VoiceOpts.rules`; `baseRules` replaces the built-in ones, `[]` for none). As text, one to a line (`Voice.rulesFrom`): `[n+coda+final] x3` holds a phrase's last n three times as long ("I'm pinnnned"); `aI [m] min0.09` keeps the m after "I" at least 90 ms. They go in the box under Say in `voice.html`, and in the tool as `--rules "[n+coda+final] x3; aI [m] min0.09"`.
 
 `timing: 'phoneme'` is the old way: each sound its own table length, so a word's length was the sum of its sounds, and "contact" (7 sounds) took 585 ms against 462 for "right here" by syllables.
 

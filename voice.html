@@ -47,6 +47,8 @@
   <section><h2>Consonants (between a's)</h2><div class="row" id="cons"></div></section>
   <section><h2>Say</h2>
     <div class="row"><input type="text" id="say" value="k 'O n t 'ae k t _ aI s 'i h I m" spellcheck="false"><button id="go">Say</button></div>
+    <div class="row"><textarea id="rules" rows="3" spellcheck="false" placeholder="timing rules, one a line: [n+coda+final] x3   aI [m] min0.09" style="width:100%;font:inherit;background:var(--panel, #111);color:inherit;border:1px solid #333;padding:6px"></textarea></div>
+    <details style="color:var(--dim);margin:6px 0"><summary>Timing rules</summary><pre id="rulehelp" style="white-space:pre-wrap"></pre></details>
     <div id="info">Phonemes separated by spaces; ' before a stressed vowel ('O); _ is a pause; a length in seconds after a colon (a:0.4).
 diphthongs  aI (eye) aU (cow) OI (boy)
 vowels  i I e E ae a O o U u V @ 3      stops  p b t d k g      nasals  m n N
@@ -68,7 +70,10 @@ fricatives  f v T D s z S Z h      approximants  w j l r</div>
     p: '', b: '', t: '', d: '', k: '', g: '', m: '', n: '', N: 'sing', f: '', v: '', T: 'thin', D: 'this', s: '', z: '', S: 'shoe', Z: 'measure', h: '', w: '', j: 'yes', l: '', r: '' };
   let ctx = null, src = null;
   let breath = 1;
-  const opts = () => ({ breath, pitch: +$('pitch').value, size: +$('size').value, tense: +$('tense').value, rate: +$('rate').value, accent: $('accent').value, timing: $('timing').value });
+  const opts = () => ({ breath, pitch: +$('pitch').value, size: +$('size').value, tense: +$('tense').value, rate: +$('rate').value, accent: $('accent').value, timing: $('timing').value, rules: userRules() });
+  const userRules = () => { try { $('rules').style.borderColor = '#333'; return Voice.rulesFrom($('rules').value); } catch (e) { $('rules').style.borderColor = 'var(--hot)'; return []; } };
+  $('rules').onchange = () => $('go').click();
+  $('rulehelp').textContent = "A pattern's items in a row, the one changed in [brackets]. Features: a phoneme, V C, vowel stop nasal fric approx, voiced unvoiced, onset nucleus coda, stressed unstressed, final first, * any, # the edge of the phrase; + all of, | any of, ! not. Then x<factor> and/or min<seconds>.\n\nThe built-in ones:\n" + Voice.RULES.map((r) => `${r.when}${r.x ? ' x' + r.x : ''}${r.min ? ' min' + r.min : ''}${r.why ? '   // ' + r.why : ''}`).join('\n');
   function play(seq, pose) {
     const t0 = performance.now(), r = Voice.render(seq, opts()), ms = performance.now() - t0;
     if (!ctx) ctx = new AudioContext();
