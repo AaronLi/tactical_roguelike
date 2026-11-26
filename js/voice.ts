@@ -36,7 +36,7 @@ export interface Pose {
 // (a yell's rise and break, a moan's sag); amp: its loudness the same way; breath: how much air's in the voice (1 as it is)
 export interface VoiceOpts { contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
-  const N = 44, NOSE = 28, NOSE_AT = 17; // tract segments, nose segments, where the nose branches off
+  const N = 44, NOSE = 28, NOSE_AT = 17, NOSE_GAIN = 2.5; // tract segments, nose segments, where the nose branches off; the nostrils' sound against the lips' (at 1 an m or n was 13-15 dB under the vowel and lost in "I'm pinned"; 2.5: about 9)
   const LIP0 = 40; // the lips: the last 4 segments
   const PLACE: Record<Place, [number, number]> = { // where along the tract, and how wide the constriction is (segments)
     lips: [42, 1.6], labiodental: [42, 1.2], dental: [39, 1.1], alveolar: [37, 1.3], postalveolar: [35, 1.8], palatal: [30, 2.6], velar: [24, 2.6],
@@ -87,7 +87,7 @@ export const Voice = (() => {
   };
   // the diphthongs: glides from one vowel to another (each accent says how: ACCENTS below), I (eye) aU (cow) OI (boy)
   PH.aI = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.aU = { ...PH.a, dur: 0.2, kind: 'vowel' }; PH.OI = { ...PH.O, dur: 0.2, kind: 'vowel' };
-  const SYLLABLE = 0.25, STRESS_K = 1.2; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
+  const SYLLABLE = 0.25, STRESS_K = 1.2, VOICED_CODA = 1.3, FINAL_V = 1.2, FINAL_C: Record<string, number> = { nasal: 2.2, approx: 1.8, fric: 1.5, stop: 1.5 }; // syllable timing: a syllable's time at rate 1, seconds (at the default 1.7: 0.15 s, about seven a second), and a marked stress's share more
   const PAUSE = 0.32; // _ : a pause between words or phrases, seconds (or _:0.5)
   const VOWELS = Object.keys(PH).filter((k) => PH[k].kind === 'vowel');
 
@@ -259,6 +259,12 @@ export const Voice = (() => {
             const sy = W.slice(cut[j], cut[j + 1]).filter((x) => x.given == null), v = W[vi[j]];
             const T = SYL * (marked ? (v.stressed ? STRESS_K : 0.8) : v.stressed ? 1 : 0.8) * (v.stressed ? acc.len / ACCENTS.general.len : 1), tot = sy.reduce((a, x) => a + x.dur, 0);
             for (const x of sy) x.dur = Math.max(FLOOR[PH[x.ph].kind] / Math.sqrt(pace), (x.dur / tot) * T);
+            // what ends the syllable: a vowel's longer before a voiced one (pinned against pint: the length is most of what tells d from
+            // t at the end of a word), and the last syllable before a pause is drawn out, its closing sounds most (in "I'm pinned" the n
+            // and d were 34 and 30 ms, heard as "I pit"; said, the n's nearer 100)
+            const coda = W.slice(vi[j] + 1, cut[j + 1]).filter((x) => x.given == null), last = j === vi.length - 1;
+            if (coda.some((x) => PH[x.ph].voice! > 0 && PH[x.ph].kind !== 'approx')) v.dur *= VOICED_CODA;
+            if (last) { if (v.given == null) v.dur *= FINAL_V; for (const x of coda) x.dur *= FINAL_C[PH[x.ph].kind] || 1; }
           }
         }
         w0 = k + 1;
@@ -385,7 +391,7 @@ export const Voice = (() => {
         tr.step(glot, mi + 1, noise, bn, burstAt + 1);
         wall += (g * cur.voice * vg - wall) * 0.03; // (the voice heard through the throat's and cheeks' walls: low, faint; what's left of a b's voice while the lips are shut)
         for (let j = 6; j > 0; j--) hb[j] = hb[j - 1];
-        hb[0] = tr.lip + tr.nose + wall * 0.05 * wk;
+        hb[0] = tr.lip + tr.nose * NOSE_GAIN + wall * 0.05 * wk;
       }
       for (let j = 0; j < 7; j++) o2 += hb[j] * HB[j];
       burstAmp *= Math.exp(-1 / (0.008 * sr));
@@ -452,5 +458,5 @@ export const Voice = (() => {
     if (pk > 0) for (let i = 0; i < n; i++) y[i] *= 0.9 / pk;
     return y;
   }
-  return { radio, render, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
+  return { radio, render, plan, formants, shape, PH, VOWELS, PLACE, N, lfShape, ACCENTS };
 })();

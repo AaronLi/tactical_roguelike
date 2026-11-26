@@ -42,6 +42,12 @@ A consonant leaves out the tongue's body and takes it from the next vowel. That'
 
 `timing: 'syllable'` (the default) paces speech by syllables, not phonemes. Every syllable gets the same time: 0.25 s at rate 1, so 0.15 s at the default 1.7, about seven a second. A marked stress gets 1.2 times that, an unstressed syllable 0.8, and the accent's drawl stretches a stressed one further. The time is shared among the syllable's sounds by their table lengths, each kept above a floor (stops and nasals 35 ms, fricatives 45, vowels 50), so a crowded syllable stretches rather than crushing a stop into a click.
 
+Two more lengths on top, as speech has them:
+- a vowel is 1.3 times as long before a voiced consonant (pinned against pint: at the end of a word, the vowel's length is most of what tells d from t);
+- the last syllable before a pause or the end is drawn out: its vowel ×1.2, the sounds after it more (a nasal ×2.2, l or r ×1.8, a stop or fricative ×1.5).
+
+Without them "I'm pinned" had an n of 34 ms and a d of 30 and was heard as "I pit"; now they're 76 and 44.
+
 The syllables: one to a vowel. A single consonant between two vowels starts the next syllable; in a cluster, the first consonant ends the syllable before (cat-tle, con-tact). Consonants before a word's first vowel and after its last belong to it. A pause ends a word.
 
 `timing: 'phoneme'` is the old way: each sound its own table length, so a word's length was the sum of its sounds, and "contact" (7 sounds) took 585 ms against 462 for "right here" by syllables.
@@ -124,7 +130,7 @@ Measured against the vowel next to them (10 ms frames, `a_a`):
 
 | Sound | Level |
 |---|---|
-| m, n, ng | about −5 dB |
+| m, n, ng | about −9 dB (the nose's sound raised 2.5 times: it was 13–15 dB under, and lost) |
 | s, sh | about −7 dB |
 | v, w | about −6 to −10 dB at the narrowest |
 | f, th | about −17 dB |
