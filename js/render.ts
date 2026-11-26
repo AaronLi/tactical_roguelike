@@ -2035,6 +2035,7 @@ export const R = {
     return this.fishQuad;
   },
   render() {
+    Viewmodel.nextFrame(); // (a frame: the guns' levels of detail settle once a frame, over every camera that draws in it)
     const r = this.renderer;
     this.trailsUpdate();
     if (this.debris) { const now = performance.now(); this.debris.update(Math.min(0.05, (now - (this.debrisT || now)) / 1000)); this.debrisT = now; }

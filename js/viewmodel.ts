@@ -659,8 +659,14 @@ export const Viewmodel = (() => {
   const WORLD_LOD_FROM = WORLD_LOD_STEPS.map((x) => x[0]), LOD_REF = 1080 / Math.tan((75 * Math.PI) / 360), _lodP = new T.Vector3(), _lodC = new T.Vector3(), _lodV = new T.Vector4();
   /** level: the one drawn (1..3); step: how many of WORLD_LOD_STEPS have been passed. */
   interface LodState { geos: THREE.BufferGeometry[]; cur: number; level: number; frame: number; min: number }
-  function lodBefore(this: THREE.Mesh, renderer: THREE.WebGLRenderer, _scene: THREE.Scene, camera: THREE.Camera) {
-    const u = this.userData.lod as LodState, f = renderer.info.render.frame;
+  // (a frame: the page's, one animation frame, not the renderer's render.frame, which counts every render: the door camera's, a probe's
+  // capture, each a 'frame' of its own, and a gun nearer or farther in them changed level and back between them: it flickered)
+  // (counted by js/render.ts render, once a frame it draws: nextFrame)
+  let tick = 0;
+  const nextFrame = () => { tick++; };
+  function lodBefore(this: THREE.Mesh, renderer: THREE.WebGLRenderer, _scene: THREE.Scene, camera: THREE.Camera, _geo?: THREE.BufferGeometry, mat?: THREE.Material) {
+    if (mat && ((mat as any).isMeshDepthMaterial || (mat as any).isMeshDistanceMaterial)) return; // (a light's shadow pass: not a view of it, and a weapon light close by had it at its finest)
+    const u = this.userData.lod as LodState, f = tick;
     if (u.frame !== f) {
       if (u.frame >= 0 && u.min < Infinity) {
         let want = 0; while (want < WORLD_LOD_FROM.length && u.min >= WORLD_LOD_FROM[want] * (want < u.cur ? 0.92 : 1)) want++;
@@ -744,5 +750,5 @@ export const Viewmodel = (() => {
     return g;
   }
 
-  return { assemble, reflex, pipLens, flash, surfaces, paintAmmo, paintRange, rangeText, worldProto, worldInstance, worldLods, WORLD_LOD_STEPS, merge };
+  return { assemble, reflex, pipLens, flash, surfaces, paintAmmo, paintRange, rangeText, worldProto, worldInstance, worldLods, WORLD_LOD_STEPS, merge, nextFrame };
 })();
