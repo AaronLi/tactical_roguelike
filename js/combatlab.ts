@@ -2,6 +2,7 @@
 import { ENEMIES, WEAPONS } from './data.js';
 import { Doctrine } from './doctrine.js';
 import { Level } from './level.js';
+import { BarkSv } from './barksv.js';
 // The combat lab (docs/combat-lab.md): scenarios that set the AI against itself or against you in one room (a liner's promenade court to
 // start with), and a recording of everything each of them did, to retrace a fight afterwards and to judge how well they fought.
 // Run on the server (js/server.ts calls it: handle, tick, and the hooks in fire and applyHit); asked for by a debug start's ?lab
@@ -165,6 +166,7 @@ export const CombatLab = (() => {
   }
   // one of doctrine's skills used (js/doctrine.ts sk: callout, preaim, displace, tacReload, bound, base, exploit, flank, flush): counted per side
   function skill(sv: any, e: any, k: string, d?: any) {
+    BarkSv.skill(sv, e, k); // (what's said for it, in any level: js/barksv.ts)
     const R = run; if (!R || R.over != null || R.mapRef !== sv.map || !R.ents[e.id]) return;
     const s = stat(R, e.id); s.sk = s.sk || {}; s.sk[k] = (s.sk[k] || 0) + 1;
     ev(R, 'skill', Object.assign({ e: e.id, k }, d || {}));

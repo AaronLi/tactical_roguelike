@@ -22,6 +22,7 @@ import { SpaceSv } from './spaceserver.js';
 import { SpaceNet } from './spacenet.js';
 import { SnapDelta } from './snapdelta.js';
 import { CombatLab } from './combatlab.js';
+import { BarkSv } from './barksv.js';
 import { Doctrine } from './doctrine.js';
 // Host-authoritative simulation: lobby/phase flow, suspect + civilian AI, doors, compliance and arrests,
 // damage resolution, objectives and the vote to leave.
@@ -1949,6 +1950,7 @@ export const Server = {
     if (foes) this.civFlee(dt);
     for (const e of this.enemies.values()) this.think(e, dt, foes ? this.foesOf(e, onFoot, foes) : e.ally ? this.NOBODY : onFoot);
     if (CombatLab.on) CombatLab.tick(this, dt); // (a combat lab's fight: recorded, and over when it's decided)
+    BarkSv.tick(this, dt); // (what they say as they fight: js/barksv.ts)
 
     // keep enemies from stacking
     const es = [...this.enemies.values()];

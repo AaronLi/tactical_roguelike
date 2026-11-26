@@ -5,6 +5,7 @@ import { AudioEnv } from './audioenv.js';
 import { Ambience } from './ambience.js';
 import { Arsenal } from './arsenal.js';
 import { Audio } from './audio.js';
+import { BarkPlay } from './barkplay.js';
 import { Ballistics } from './ballistics.js';
 import { Bolts } from './bolts.js';
 import { Callsigns } from './callsigns.js';
@@ -86,7 +87,7 @@ type GmScreen = 'menu' | 'lobby' | 'shop' | 'route' | 'gameover' | 'pause' | 'ca
 // the sliders in the menu, and the keys they keep in storage
 type GmSetting = 'sens' | 'padSens' | 'touchSens' | 'fov' | 'vol' | 'loadKit' | 'scale';
 // what the host tells the clients (js/server.ts), by t: onMsg dispatches on it
-type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'roster' | 'arms' | 'rvotes' | 'newrun' | 'veil' | 'phase' | 'snap' | 'rfx' | 'bstk' | 'hole' | 'dpart' | 'dfall' | 'rpath' | 'npath' | 'skin' | 'loot' | 'lootRm' | 'glass' | 'crack' | 'lootGot' | 'team' | 'cab' | 'sbox' | 'abox' | 'wcase' | 'eshot' | 'shot' | 'nade' | 'boom' | 'course' | 'crun' | 'flash' | 'kill' | 'incap' | 'edown' | 'saved' | 'stock' | 'took' | 'ereload' | 'clear' | 'treat' | 'applying' | 'revive' | 'chat' | 'ping' | 'ffhit' | 'left' | 'door' | 'order' | 'shout' | 'radio' | 'evid' | 'evtake' | 'evsec' | 'cuffed' | 'refund' | 'labOn' | 'labEnd' | 'labRec' | 'labTk';
+type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'roster' | 'arms' | 'rvotes' | 'newrun' | 'veil' | 'phase' | 'snap' | 'rfx' | 'bstk' | 'hole' | 'dpart' | 'dfall' | 'rpath' | 'npath' | 'skin' | 'loot' | 'lootRm' | 'glass' | 'crack' | 'lootGot' | 'team' | 'cab' | 'sbox' | 'abox' | 'wcase' | 'eshot' | 'shot' | 'nade' | 'boom' | 'course' | 'crun' | 'flash' | 'kill' | 'incap' | 'edown' | 'saved' | 'stock' | 'took' | 'ereload' | 'clear' | 'treat' | 'applying' | 'revive' | 'chat' | 'ping' | 'ffhit' | 'left' | 'door' | 'order' | 'shout' | 'radio' | 'evid' | 'evtake' | 'evsec' | 'cuffed' | 'refund' | 'labOn' | 'labEnd' | 'labRec' | 'labTk' | 'bark';
 // the map as js/damage.ts takes it (its own cut-down shape of a level's)
 type GmDmgMap = Parameters<typeof Damage.apply>[0];
 // the turning figure of you in the menu (lookPreview)
@@ -1050,6 +1051,7 @@ export const Game = {
       }
       case 'order': if (m.id !== Net.myId) Audio.order(this.playerPos(m.id)!); break;
       case 'radio': { const ev = Views.enemies.get(m.e); Audio.radio(ev ? ev.pos : null); break; }
+      case 'bark': BarkPlay.say(m, () => { const ev = Views.enemies.get(m.e); return ev ? ev.pos : null; }); break; // (an NPC's callout, in their voice where they are: js/barkplay.ts)
       case 'shout': {
         if (m.id !== Net.myId) Audio.shout(this.playerPos(m.id)!);
         if (m.n > 0) HUD.feed(`<b>${U.esc(this.nameOf(m.id))}</b>: ${m.n} complying`);

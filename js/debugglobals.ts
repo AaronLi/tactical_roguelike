@@ -9,6 +9,7 @@ import { Acoustics } from './acoustics.js';
 import { Ambience } from './ambience.js';
 import { Arsenal } from './arsenal.js';
 import { Audio } from './audio.js';
+import { BarkPlay } from './barkplay.js';
 import { Ballistics } from './ballistics.js';
 import { Bolts } from './bolts.js';
 import { Callsigns } from './callsigns.js';
@@ -103,7 +104,7 @@ import { ZeroUI } from './zeroing.js';
 import { Zip } from './zip.js';
 
 (window as any).G = {
-  Bundles: BundlesEnv.Bundles, AudioBundle: BundlesEnv.AudioBundle, U, Hooks, TIER_NAMES, TIER_COLORS, CLASS_SND, WEAPON_LIST, WEAPONS,
+  Bundles: BundlesEnv.Bundles, AudioBundle: BundlesEnv.AudioBundle, U, Hooks, BarkPlay, TIER_NAMES, TIER_COLORS, CLASS_SND, WEAPON_LIST, WEAPONS,
   EXPLOSIVES_OFF, AKIMBO_OFF, OFF_GUNS, obtainable, AUTO_ONLY, FIRE_MODES, MODE_NAME, MODE_INFO, roundOf, perOf, cartOf, calsOf, asCal, capOf,
   barrelsOf, pickBarrels, barrelMm, shotK, roundSpec, shotDef, shotSoundKey, OPEN_BOLT, chambered, revolver, REV, fblock, volleyVol, fullReload,
   BOLT_HOLD, boltHold, loaded, MAG_FAMILY, BELT_FAMILY, magFam, magFits, beltFed, GUN_SPECS, SUPPRESSOR, ARMOR_LIST, SHIELDS, ARMORS, ENEMIES,

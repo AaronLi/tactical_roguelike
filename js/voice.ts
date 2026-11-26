@@ -629,28 +629,32 @@ export const Voice = (() => {
     let oq = oqOf(tense), sq = sqOf(tense);
     // the pitch's tune: the line falling over a statement, rising at a question's end
     const tuneAt = (u: number) => tune === 'question' ? 0.06 - 0.08 * u + 0.32 * sm((u - 0.62) / 0.38) : tune === 'continue' ? 0.04 - 0.06 * u + 0.08 * sm((u - 0.75) / 0.25) : 0.12 * (1 - u) - 0.06;
-    let si = 0;
+    let si = 0, mi = -1, md = 9, Ac = 1, Aout = 1, Ps = 0, Amean = 0, Aosc = 0, Uc = 0; const NA = ARTS.length;
     for (let s = 0; s < n; s++) {
       const t = s / sr;
       while (si < segs.length - 1 && t >= segs[si].t1) si++;
       const sg = segs.length ? segs[Math.min(si, segs.length - 1)] : null, inside = !!sg && t >= sg.t0 && t < sg.t1;
-      // the articulators: each after its target, critically damped
-      for (const k of ARTS) { const w = 1 / TAU[k], tg = targetOf(k, t, DEF[k]), acc2 = w * w * (tg - X[k]) - 2 * w * Vv[k]; Vv[k] += acc2 * dt; X[k] += Vv[k] * dt; }
-      arts.ti = X.ti; arts.td = X.td; arts.tAt = X.tAt; arts.tGap = X.tGap; arts.tWd = Math.max(0.6, X.tWd); arts.lip = X.lip; arts.pro = X.pro; arts.jaw = Math.max(0, X.jaw);
-      shapeArts(dd, arts);
-      tr.areas(Math.max(0, Math.min(1, X.vel)));
-      tr.sub.gate = Math.max(0, Math.min(1, X.sub)); tr.lat.gate = Math.max(0, Math.min(1, X.lat)) * 0.8;
-      // ---- the air: the mouth's pressure behind its narrowest gap (built while it's shut, let go at the release)
-      let mi = -1, md = 9; for (let i = 12; i < N; i++) if (dd[i] < md) { md = dd[i]; mi = i; }
-      const Ac = (Math.PI / 4) * md * md, An = (Math.PI / 4) * (0.01 + Math.max(0, X.vel) * 0.45) ** 2, Aout = Ac + An + 0.0015;
-      const ampC = o.amp ? lerpPts(o.amp, t / T) : 1, lungs = Math.min(1, (t + 0.02) / attack, Math.max(0, (T - t) / 0.06));
-      const Ps = PS0 * push * (1 + effort * 0.9) * (0.75 + 0.25 * loud) * ampC * lungs;
-      const voicing = Math.max(0, Math.min(1, X.voice)) * Math.max(0, 1 - Math.max(0, X.abd) * 1.6); // (folds held wide apart can't vibrate)
-      const Amean = Math.max(0, X.abd) * 0.5 + 0.006 * breath * voicing, Aosc = 0.17 * voicing;
-      const AgDC = Amean + Aosc * oq * 0.45;
-      const Cw = 0.0006 * (1 + 1.5 * Math.max(0, Math.min(1, X.voice))); // (the cavity's give: more for a voiced stop, the throat widened to keep the air flowing)
-      { const PoEq = Ps * AgDC * AgDC / (AgDC * AgDC + Aout * Aout + 1e-12), dn = Aout / Math.sqrt(2 * RHO * Math.max(Po, 50)) + AgDC / Math.sqrt(2 * RHO * Math.max(Ps - Po, 50)), tau = Cw / Math.max(1e-9, dn); Po += (PoEq - Po) * (1 - Math.exp(-dt / tau)); }
-      const Uc = Ac * Math.sqrt((2 * Math.max(0, Po)) / RHO); // the flow through the gap (cm^3/s)
+      // the articulators (each after its target, critically damped), the shape they make, and the air in it: every 4th sample (they
+      // move at under 100 Hz; done every sample it was most of the cost)
+      if ((s & 3) === 0) {
+        const dt4 = dt * 4;
+        for (let j = 0; j < NA; j++) { const k = ARTS[j], w = 1 / TAU[k], tg = targetOf(k, t, DEF[k]), acc2 = w * w * (tg - X[k]) - 2 * w * Vv[k]; Vv[k] += acc2 * dt4; X[k] += Vv[k] * dt4; }
+        arts.ti = X.ti; arts.td = X.td; arts.tAt = X.tAt; arts.tGap = X.tGap; arts.tWd = Math.max(0.6, X.tWd); arts.lip = X.lip; arts.pro = X.pro; arts.jaw = Math.max(0, X.jaw);
+        shapeArts(dd, arts);
+        tr.areas(Math.max(0, Math.min(1, X.vel)));
+        tr.sub.gate = Math.max(0, Math.min(1, X.sub)); tr.lat.gate = Math.max(0, Math.min(1, X.lat)) * 0.8;
+        mi = -1; md = 9; for (let i = 12; i < N; i++) if (dd[i] < md) { md = dd[i]; mi = i; }
+        // ---- the air: the mouth's pressure behind its narrowest gap (built while it's shut, let go at the release)
+        Ac = (Math.PI / 4) * md * md; const An = (Math.PI / 4) * (0.01 + Math.max(0, X.vel) * 0.45) ** 2; Aout = Ac + An + 0.0015;
+        const ampC = o.amp ? lerpPts(o.amp, t / T) : 1, lungs = Math.min(1, (t + 0.02) / attack, Math.max(0, (T - t) / 0.06));
+        Ps = PS0 * push * (1 + effort * 0.9) * (0.75 + 0.25 * loud) * ampC * lungs;
+        const voicing = Math.max(0, Math.min(1, X.voice)) * Math.max(0, 1 - Math.max(0, X.abd) * 1.6); // (folds held wide apart can't vibrate)
+        Amean = Math.max(0, X.abd) * 0.5 + 0.006 * breath * voicing; Aosc = 0.17 * voicing;
+        const AgDC = Amean + Aosc * oq * 0.45;
+        const Cw = 0.0006 * (1 + 1.5 * Math.max(0, Math.min(1, X.voice))); // (the cavity's give: more for a voiced stop, the throat widened to keep the air flowing)
+        const PoEq = Ps * AgDC * AgDC / (AgDC * AgDC + Aout * Aout + 1e-12), dn = Aout / Math.sqrt(2 * RHO * Math.max(Po, 50)) + AgDC / Math.sqrt(2 * RHO * Math.max(Ps - Po, 50)), tau = Cw / Math.max(1e-9, dn); Po += (PoEq - Po) * (1 - Math.exp(-dt4 / tau));
+        Uc = Ac * Math.sqrt((2 * Math.max(0, Po)) / RHO); // the flow through the gap (cm^3/s)
+      }
       // ---- the pitch: the tune, the stresses, each vowel's own, the consonants' pull (down in b, d, z; up after p, t, s), a wobble
       vib += (rnd() - 0.5) * 0.002; vib *= 0.999;
       let pa = 0, mpT = 0;

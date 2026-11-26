@@ -1,6 +1,6 @@
 # NPC audio cues and callouts
 
-The moments in a fight where an NPC should be heard, either as a sound or as words to their own side. Each one marks something the AI decides (`js/server.ts`, `js/doctrine.ts`). Hearing it tells the player what is about to happen, and what the NPCs know. The first part is built: `js/barks.ts` has the kinds, the lines (each faction, loud and terse), each speaker's voice and the thinning, and reads a combat-lab recording into a fight's barks. `tools/lab_film.mjs` puts them on its films (docs/combat-lab.md, Films). The game itself doesn't raise them yet (the server's `bark` broadcast, below).
+The moments in a fight where an NPC should be heard, either as a sound or as words to their own side. Each one marks something the AI decides (`js/server.ts`, `js/doctrine.ts`). Hearing it tells the player what is about to happen, and what the NPCs know. The first part is built: `js/barks.ts` has the kinds, the lines (each faction, loud and terse), each speaker's voice and the thinning, and reads a combat-lab recording into a fight's barks. `tools/lab_film.mjs` puts them on its films (docs/combat-lab.md, Films), and the game says them live (In the game, below).
 
 ## What's there now
 
@@ -11,11 +11,22 @@ The moments in a fight where an NPC should be heard, either as a sound or as wor
 
 There is nothing for one NPC talking to another.
 
-## How it would hook in
+## In the game
 
-Most of the targets below already raise a combat-lab event at exactly the right point: `CombatLab.skill(sv, e, kind)`, or `ev(R, kind)` in `js/combatlab.ts`. A single server call, say `bark(e, kind, data)`, placed beside each of them could broadcast `{ t: 'bark', e, k, d }`. The client would then pick a line by the speaker's faction (`wear`) and doctrine tier, and play it at their position. Who it's meant for (their team, their side within some radius) matters to the AI. To the player, it's simply audible within hearing range.
-
-Each kind needs its own cooldown (per speaker and per team), so a fight doesn't become a wall of shouting. The counts per fight from the lab give a feel for how often each comes up: callouts happen 20–30 times a fight, so they need the most thinning.
+- **The server** (`js/barksv.ts`, ticked by `js/server.ts` each step) watches every NPC for the same signals the combat lab records, in any level:
+  - a contact drill's first man;
+  - doctrine's skills (`CombatLab.skill` passes every one on, the lab running or not);
+  - a reload; morale breaking; going to ground (pinned);
+  - losing sight of the enemy for 2 s; hearing what it doesn't see (0.4 s later, unless it sees it by then);
+  - a mate going down or out, said by the nearest of his side still up within 15 m.
+- **Through the picker:** each goes through `js/barks.ts`'s picker (each kind's chance, the cooldowns per speaker and per side, the tier's talkativeness). What's left is broadcast: `{ t: 'bark', e, k, x, ph, l, r, f }` (who, the kind, the line's words and phonemes, loud or terse, by radio, the faction).
+- **Whose lines:** a pirate's are the pirates'; her security's and a navy's are security's; an armed suspect talks like a pirate; a civilian says nothing.
+- **The page** (`js/barkplay.ts`, from `js/game.ts`) says it in the speaker's voice (`Barks.voxOf`: their body's, their faction's accent, a question asked as one).
+  - **Rendering:** in two workers (`js/voiceworker.ts`: about 160 ms a second of speech). Each line is kept once rendered (the newest 160), and one that comes back more than 2 s late is dropped.
+  - **Playback:** from his head through the game's own 3D sound (`Audio.route`: HRTF round you, quieter with distance, through the rooms between, in his room's echo).
+  - **Radio:** a radio call from one of hers on your side (`ally`) is in your ear over the walkie-talkie, and in the air as well within 20 m. Anyone else's you hear only where they are.
+- **The sounds of being hurt** aren't sent yet (kept for later; the films have them).
+- **Checking it:** `G.BarkPlay.stats` counts what's said, rendered, kept, dropped.
 
 ## Voices: by body
 
