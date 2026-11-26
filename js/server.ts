@@ -2726,7 +2726,7 @@ export const Server = {
       let door = doorQ[0], ds = 1e9;
       for (const q of doorQ) {
         const gs = stackers.map((e) => this.flowDist(q.flow, e.x, e.y || 0, e.z)).filter((g) => g >= 0); if (!gs.length) continue;
-        const sc = (prefer && Math.hypot(q.x - prefer.x, q.z - prefer.z) < 1 ? -1000 : 0) + gs.reduce((a, b) => a + b, 0) / gs.length + (taken.has(q) ? 25 : 0) + this.DOOR_SPREAD.USED * (this.doorUse.get(this.doorKey(room, q)) || 0) + Math.random() * this.DOOR_SPREAD.RAND; if (sc < ds) { ds = sc; door = q; }
+        const sc = (prefer && Math.hypot(q.x - prefer.x, q.z - prefer.z) < 2.5 ? -1000 : 0) /* (either leaf of a double door) */ + gs.reduce((a, b) => a + b, 0) / gs.length + (taken.has(q) ? 25 : 0) + this.DOOR_SPREAD.USED * (this.doorUse.get(this.doorKey(room, q)) || 0) + Math.random() * this.DOOR_SPREAD.RAND; if (sc < ds) { ds = sc; door = q; }
       }
       const order = stackers.map((e) => ({ e, g: this.flowDist(door.flow, e.x, e.y || 0, e.z) })).filter((a) => a.g >= 0).sort((a, b) => (b.e.def.shield ? 1 : 0) - (a.e.def.shield ? 1 : 0) || a.g - b.g).map((a) => a.e); // (one with a shield the point man)
       const grp: StackGrp = { by, ids: order.map((e) => e.id), ready: new Set(), first: null, go: null, at: c, inside: new Set(), cleared: false, room };
@@ -2852,7 +2852,10 @@ export const Server = {
   // next halfway, a step further in, facing across the room: each out of the doorway for the next.
   stackSlot(e: Enemy, q: OrderSpot, k: number, i: number, fT: Int16Array) {
     const o = e.order!, map = this.map!, TS = Level.TS;
-    const d = map.doors.find((dd) => Math.hypot(dd.x - q.x, dd.z - q.z) < 0.1); if (!d) return;
+    const d0 = map.doors.find((dd) => Math.hypot(dd.x - q.x, dd.z - q.z) < 0.1); if (!d0) return;
+    // (a double door is one doorway: its two leaves' middle and both widths, so nobody stacks in the other leaf's gap)
+    const pd = d0.mirror ? map.doors[d0.id - 1] : map.doors[d0.id + 1] && map.doors[d0.id + 1].mirror ? map.doors[d0.id + 1] : null;
+    const d = pd ? Object.assign({}, d0, { x: (d0.x + pd.x) / 2, z: (d0.z + pd.z) / 2, w: (d0.w || 2 * TS) + (pd.w || 2 * TS) }) : d0;
     const nx = d.axis === 'x' ? 1 : 0, nz = d.axis === 'x' ? 0 : 1, tx = nz, tz = nx; // (the doorway's normal: axis is the way through it; and along it)
     const y = d.fy || 0, ok = (x: number, z: number) => this.flowDist(fT, x, y, z) >= 0;
     const dA = this.flowDist(fT, d.x + nx * 1.2, y, d.z + nz * 1.2), dB = this.flowDist(fT, d.x - nx * 1.2, y, d.z - nz * 1.2);
