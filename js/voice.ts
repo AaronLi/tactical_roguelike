@@ -244,7 +244,7 @@ export const Voice = (() => {
   const RULES: Rule[] = [
     { when: '[V] nasal+coda|stop+voiced+coda|fric+voiced+coda', x: 1.3, why: 'a vowel before a voiced consonant ending its syllable is longer: at the end of a word the length is most of what tells pinned from pint' },
     { when: '[V+final]', x: 1.2, why: "the phrase's last syllable is drawn out" },
-    { when: '[nasal+coda+final]', x: 2.2, why: 'and its closing sounds most: a final nasal most of all ("I\'m pinned": its n 34 ms, heard as "I pit")' },
+    { when: '[nasal+coda+final]', x: 1.6, why: 'and its closing sounds most: a final nasal most of all ("I\'m pinned": its n 34 ms, heard as "I pit")' },
     { when: '[approx+coda+final]', x: 1.8 },
     { when: '[stop+coda+final|fric+coda+final]', x: 1.5 },
     { when: '[nasal+coda+!final]', x: 1.8, why: 'a nasal ending a syllable mid-phrase: the m in "I\'m pinned" ran into the p\'s closure, its murmur 40 ms and unheard' },

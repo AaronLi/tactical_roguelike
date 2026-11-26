@@ -69,12 +69,12 @@ Then `x` (a factor) and/or `min` (a floor, seconds). The built-in rules (`Voice.
 |---|---|
 | `[V] nasal+coda\|stop+voiced+coda\|fric+voiced+coda` x1.3 | a vowel is longer before a voiced consonant ending its syllable: at the end of a word, that's most of what tells pinned from pint |
 | `[V+final]` x1.2 | the phrase's last syllable is drawn out |
-| `[nasal+coda+final]` x2.2 | and its closing sounds most, a nasal most of all |
+| `[nasal+coda+final]` x1.6 | and its closing sounds most, a nasal most of all |
 | `[approx+coda+final]` x1.8 | |
 | `[stop+coda+final\|fric+coda+final]` x1.5 | |
 | `[nasal+coda+!final]` x1.8 | a nasal ending a syllable mid-phrase: the m in "I'm pinned" ran into the p's closure, 38 ms and unheard |
 
-Without them, "I'm pinned" had an m of 38 ms, an n of 34 and a d of 30, and was heard as "I pit". Now they're 69, 76 and 44.
+Without them, "I'm pinned" had an m of 38 ms, an n of 34 and a d of 30, and was heard as "I pit". Now they're 69, 55 and 44 (the n was 76 at first, a little long).
 
 More rules come on top: an accent's (`rules` in ACCENTS) and the caller's (`VoiceOpts.rules`; `baseRules` replaces the built-in ones, `[]` for none). As text, one to a line (`Voice.rulesFrom`): `[n+coda+final] x3` holds a phrase's last n three times as long ("I'm pinnnned"); `aI [m] min0.09` keeps the m after "I" at least 90 ms. They go in the box under Say in `voice.html`, and in the tool as `--rules "[n+coda+final] x3; aI [m] min0.09"`.
 
