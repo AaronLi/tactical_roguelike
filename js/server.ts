@@ -2363,7 +2363,7 @@ export const Server = {
       if (this.night && !e.order) this.nightSearch(e); // (in the dark they go and look for themselves)
       // under fire and not in cover, out of sight of who it was: to cover against the one they were fighting, now
       if (underFire && st && !e.cover && (e.ufT ?? 0) <= this.clock) { e.ufT = this.clock + this.UNDER_FIRE.LOOK; e.cover = this.findCover(e, st); if (e.cover) { e.coverStuck = 0; e.coverFlow = L.flow(map, [L.src(map, e.cover.x, e.cover.y, e.cover.z)]); } }
-      if (shotAt && e.cover) { // (and staying in it while they're shot at)
+      if ((shotAt || (e.smokePush ?? 0) > this.clock) && e.cover) { // (and staying in it while they're shot at; or pushing in behind their smoke: smokeIn)
         const cd = Math.hypot(e.cover.x - e.x, e.cover.z - e.z);
         if (cd > 0.25) { const step = cd > 1.6 && e.coverFlow ? L.flowStep(map, e.coverFlow, e.x, e.z, e.y) : null; if (step) towards(step.x, step.z); else towards(e.cover.x, e.cover.z); sp = 0.9; e.holding = false; e.coverStuck += dt; if (e.coverStuck > 6) { e.cover = null; e.coverT = 2; } }
         else { e.inCover = true; e.holding = true; }
@@ -2921,6 +2921,7 @@ export const Server = {
     for (const q of all) if (q.util === undefined) q.util = this.stackUtil(q);
     if (all.some((q) => q.util && c < q.util.goAt)) return;
     const lead = all.map((q) => this.enemies.get(q.by)).filter((l): l is Enemy => !!l).sort((a, b) => (b.rank || 0) - (a.rank || 0))[0];
+    for (const q of all) if (q.util && q.util.kind === 'smoke') this.smokeIn(q); // (behind their smoke: each to cover of his own in it, not the corners)
     for (const q of all) { q.go = c; const l = this.enemies.get(q.by); if (l) this.logCall(l, all.length > 1 ? `GO${lead && lead !== l ? ` on #${lead.id}'s word` : ''}, with ${all.filter((o) => o !== q).map((o) => '#' + o.by).join(', ')}` : 'GO'); }
   },
   // A team going into a big room (UTIL.BIG m² or more) through a door may throw something in first, its point man, UTIL.IN m or so into
@@ -2930,7 +2931,7 @@ export const Server = {
   // gone off), smoke built up a while (GO.smoke s). Whether one was thrown, and when to go.
   UTIL: { BIG: 45, IN: [3, 6.5], KNOWN: 25, FLASH_KNOWN: 0.75, SMOKE_BLIND: 0.45, FLASH_BLIND: 0.2, FUSE: { flash: 1.5, smoke: 1.4 }, GO: { flash: 0.15, smoke: 2.5 } },
   utilQ: [] as { at: number; kind: 'flash' | 'smoke'; p: number[]; spare: number }[],
-  stackUtil(q: StackGrp): { goAt: number } | null {
+  stackUtil(q: StackGrp): { goAt: number; kind: 'flash' | 'smoke' } | null {
     const map = this.map!, L = Level, TS = L.TS, U = this.UTIL, c = this.clock, rm = q.room >= 0 && map.rooms ? map.rooms[q.room] : null;
     if (!rm || rm.w * rm.h * TS * TS < U.BIG) return null;
     const l = this.enemies.get(q.by), used = (l && (l.utilN || (l.utilN = {}))) || {};
@@ -2956,7 +2957,34 @@ export const Server = {
     SvNet.broadcast({ t: 'nade', id: 'enemy', e: thrower.id, p: p.map(r2), v: v.map(r2), fuse, k: kind, en: 1 });
     this.utilQ.push({ at: c + fuse, kind, p: [tx, fy + 0.1, tz], spare: q.by });
     this.logCall(l || thrower, `big room: ${kind === 'flash' ? 'flashbang' : 'smoke'} in first (#${thrower.id})${known ? ', they know someone is in it' : ''}`);
-    return { goAt: c + fuse + U.GO[kind] };
+    return { goAt: c + fuse + U.GO[kind], kind };
+  },
+  // In behind their own smoke (stackUtil): each of the team off his breach to a cover spot of his own in the room, the ones in the smoke
+  // first (SMOKE_IN.K: metres nearer a spot seems for its smoke), not too near the door nor far past it (SMOKE_IN.D), none another's; pushing
+  // straight there (shooting what they see on the way: think, smokePush), for SMOKE_IN.T s, cover looked for in the smoke first meanwhile
+  SMOKE_IN: { K: 6, D: [2, 14], T: 12 },
+  smokeIn(q: StackGrp) {
+    const map = this.map!, L = Level, TS = L.TS, S = this.SMOKE_IN, c = this.clock, rm = map.rooms && map.rooms[q.room]; if (!rm) return;
+    const fy = L.floorMap(map, rm.fl || 0).fy || 0, inRoom = (x: number, z: number) => x >= rm.x * TS && x < (rm.x + rm.w) * TS && z >= rm.z * TS && z < (rm.z + rm.h) * TS;
+    const spots = (map.cover as FlPt[]).filter((p) => Math.abs((p.y || 0) - fy) < 1.5 && inRoom(p.x, p.z));
+    const taken: FlPt[] = [], cx = (rm.x + rm.w / 2) * TS, cz = (rm.z + rm.h / 2) * TS;
+    for (const id of q.ids) {
+      const e = this.enemies.get(id); if (!e || !this.able(e) || e.def.shield) continue;
+      const door = e.order ? e.order.entry : { x: e.x, z: e.z };
+      let best: FlPt | null = null, bs = Infinity;
+      for (const p of spots) {
+        const dd = Math.hypot(p.x - door.x, p.z - door.z); if (dd < S.D[0] || dd > S.D[1]) continue;
+        if (taken.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 1.5) || [...this.enemies.values()].some((o) => o !== e && o.cover && Math.hypot(o.cover.x - p.x, o.cover.z - p.z) < 1.2)) continue;
+        const s = dd - S.K * Math.min(1, Smoke.density(p.x, fy + 1.2, p.z)) + Math.random() * 1.5; if (s < bs) { bs = s; best = p; }
+      }
+      if (!best) continue;
+      taken.push(best);
+      this.endOrder(e);
+      e.cover = { x: best.x, y: best.y || fy, z: best.z, fl: best.fl || 0 } as EnemyCover; e.coverStuck = 0; e.coverT = 3;
+      e.coverFlow = L.flow(map, [L.src(map, best.x, best.y || fy, best.z)]);
+      e.smokePush = c + S.T; e.alert = true; e.drawn = true; if (!e.lastSeen) e.lastSeen = { x: cx, y: fy, z: cz };
+    }
+    const l = this.enemies.get(q.by); if (l) this.logCall(l, 'in behind the smoke, to cover in it');
   },
   // the stacks' grenades going off (stackUtil): a flashbang's flash and bang (its own team, behind the wall and turned away, hardly touched:
   // flashbang spare), a smoke grenade's cloud (here and on every screen)
@@ -3558,7 +3586,7 @@ export const Server = {
       if (d > far || !here(c)) continue;
       const dt = Math.hypot(c.x - st.p[0], c.z - st.p[2]);
       if (dt < 4 || dt > def.range * 0.9 || (ground && dt < now - 1)) continue; // (on the ground: none nearer the police than where they are)
-      const score = d * (e.doc && e.doc.fac === 'sec' ? 1.6 : 1) + (rch ? Math.abs(dt - rch) * 0.8 + Math.max(0, dt - rch / 0.7) * 1.5 : Math.abs(dt - def.pref) * 0.4); // (security: the nearest that'll do, not a run for a better one; reach: at their gun's distance)
+      const score = ((e.smokePush ?? 0) > this.clock ? -this.SMOKE_IN.K * Math.min(1, Smoke.density(c.x, (c.y || 0) + 1.2, c.z)) : 0) + d * (e.doc && e.doc.fac === 'sec' ? 1.6 : 1) + (rch ? Math.abs(dt - rch) * 0.8 + Math.max(0, dt - rch / 0.7) * 1.5 : Math.abs(dt - def.pref) * 0.4); // (security: the nearest that'll do, not a run for a better one; reach: at their gun's distance)
       if (score >= bs || !this.coverProtects(c as EnemyCover, st) || this.avoided(e, c)) continue;
       let claimed = false;
       for (const o of this.enemies.values()) if (o !== e && !o.down && o.hp > 0 && ((o.cover && Math.hypot(o.cover.x - c.x, o.cover.z - c.z) < 1.2) || Math.hypot(o.x - c.x, o.z - c.z) < 0.9)) { claimed = true; break; } // (someone's going there, or standing on it)
