@@ -1181,7 +1181,7 @@ export const Server = {
       // (searching in the dark on their own: a new noise somewhere else is where they look now)
       const o = e.order;
       if (o && o.own && e.state === 'normal' && this.clock - o.rt > this.NIGHT.RT_GAP && Math.hypot(x - o.x, z - o.z) > this.NIGHT.RETARGET) { this.retarget(e, { x, y, z }); o.ring = 0; o.until = Math.max(o.until, this.clock + this.NIGHT.SEARCH_T * 0.5); }
-      if (this.leads(e) && e.state === 'normal' && !e.down) this.callIn(e, x, y, z, 'heard a noise');
+      if (this.leads(e) && e.state === 'normal' && !e.down && !this.ownNoise(e, x, y, z)) this.callIn(e, x, y, z, 'heard a noise'); // (not his own team's: their grenade, their door)
       if (!e.alert && e.state === 'normal') e.pendingAlert = e.pendingAlert >= 0 ? e.pendingAlert : 0.2 + Math.random() * 0.5;
     }
   },
@@ -2631,7 +2631,7 @@ export const Server = {
     l.radioT! -= dt;
     l.yaw += G_U.angDiff(l.yaw, Math.atan2(-(l.callTgt.x - l.x), -(l.callTgt.z - l.z))) * Math.min(1, dt * 3);
     l.aiming = false; l.crouch = false; l.cool = Math.max(l.cool, 0.4);
-    if (l.radioT! <= 0) { l.radioT = 0; this.dispatch(l); }
+    if (l.radioT! <= 0) { l.radioT = 0; if (!this.breaching(l)) this.dispatch(l); } // (his team on a room by now, since he keyed it: that first)
     return true;
   },
   // The word goes out: his team is sent to the spot (dispatchGroup), himself with it: stacked on a door of it, or each by its own way in
@@ -2695,10 +2695,12 @@ export const Server = {
     // a stack's door: one of the room's own (it opens into the room they're going to: one side of it is in it)
     const room = this.roomOf(T.x, T.y, T.z), map2 = this.map!;
     const intoRoom = (q: OrderSpot) => { if (room < 0) return false; const d = map2.doors.find((dd) => Math.hypot(dd.x - q.x, dd.z - q.z) < 0.1); if (!d) return false; const nx = d.axis === 'x' ? 1 : 0, nz = 1 - nx; return [1, -1].some((s) => this.roomOf(d.x + nx * s * 1.0, d.fy || 0, d.z + nz * s * 1.0) === room); };
-    const doorQ = entries.filter((q) => q.kind === 'door' && intoRoom(q)), stackers = who.filter((e) => !e.def.aimTime);
+    // (most of them in the room already: no stack on its door from the inside, they go on from where they are)
+    const inside = room >= 0 && who.filter((e) => this.roomOf(e.x, e.y || 0, e.z) === room).length * 2 > who.length;
+    const doorQ = inside ? [] : entries.filter((q) => q.kind === 'door' && intoRoom(q)), stackers = who.filter((e) => !e.def.aimTime);
     // a fight there already (someone of theirs in it, in the room or near the spot): they're reinforcing it, and go straight in, each
     // by the way in nearest him, no stack and nobody holding back
-    const fight = [...this.enemies.values()].some((o) => !o.def.civ && this.able(o) && (o.canSee || c - (o.firedAt ?? -99) < this.ENGAGED) // (there, and fighting: has them in sight, or has been shooting)
+    const fight = [...this.enemies.values()].some((o) => !o.def.civ && this.able(o) && !(who[0] && this.foe(who[0], o)) && /* (theirs: not the other side's) */ (o.canSee || c - (o.firedAt ?? -99) < this.ENGAGED) // (there, and fighting: has them in sight, or has been shooting)
       && ((room >= 0 && this.roomOf(o.x, o.y || 0, o.z) === room) || Math.hypot(o.x - T.x, o.z - T.z) < this.REINFORCE));
     if (fight) {
       for (const e of who) {
@@ -2905,6 +2907,7 @@ export const Server = {
   // In a fight: has the squad in sight, or had them a moment ago (ENGAGED seconds): too busy for a new plan
   ENGAGED: 5,
   REINFORCE: 10,
+  STACK_NEAR: 10, // (metres from their place in a stack that, alert, they stop bounding and go straight to it: orderStep)
   RUSH_NEAR: 10, // (metres along the way from the fight that reinforcements stop running and bound: orderStep) // (metres from where they're sent that someone of theirs in a fight makes it one they're reinforcing: dispatchGroup)
   engaged(e: Enemy) { return e.canSee || this.clock - (e.sawAt ?? -99) < this.ENGAGED; },
   // The room a spot's in (its index in map.rooms), or -1
@@ -3018,6 +3021,8 @@ export const Server = {
     e.cover = null; e.inCover = false; e.peek = false;
   },
   // A leader whose team is breaching a room (stacked on it, or in it and not yet clear): he takes no new word till it's clear
+  // a noise by one of l's own team (within 4 m of them, of theirs): theirs, not something to go and look at
+  ownNoise(l: Enemy, x: number, y: number, z: number) { for (const o of this.enemies.values()) if ((o === l || o.team === l.id) && this.able(o) && Math.abs((o.y || 0) - y) < 1.5 && Math.hypot(o.x - x, o.z - z) < 4) return true; return false; },
   breaching(l: Enemy) {
     for (const e of this.enemies.values()) { const g = e.order && e.order.entry.grp; if (g && g.by === l.id && !g.cleared && this.able(e)) return true; }
     return false;
@@ -3312,7 +3317,9 @@ export const Server = {
     if (rushing && o.cv) { o.cv = null; o.legT = 0; }
     // a new bound: to cover, and down behind it a moment; with none to be had, a run on (a bound looked for again in a moment)
     if (!o.cv && o.legT <= 0) {
-      const near = (o.phase === 'approach' && !!o.slot) || rushing; // (to a door's stack: straight there at a steady pace, no bounds, so it fills together; or a run to a fight)
+      // (to a door's stack: straight there at a steady pace, no bounds, so it fills together; or a run to a fight. Alert, a stack a way off
+      // across ground they may be seen on: cover to cover to it, the last STACK_NEAR metres straight)
+      const near = (o.phase === 'approach' && !!o.slot && (!e.alert || Math.hypot(o.slot.x - e.x, o.slot.z - e.z) < this.STACK_NEAR)) || rushing;
       const cv = near ? null : this.nextCover(e, goal);
       e.cover = null; e.inCover = false; e.peek = false;
       const cf = cv ? this.flowTo(cv.x, cv.y, cv.z) : null, cd = cv ? this.flowDist(cf!, e.x, e.y || 0, e.z) : -1;
