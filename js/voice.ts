@@ -34,9 +34,13 @@ export interface Pose {
 }
 // contour: the pitch over the utterance instead of its usual falling line and stresses, [share of the way through, times the pitch] points
 // (a yell's rise and break, a moan's sag); amp: its loudness the same way; breath: how much air's in the voice (1 as it is)
-export interface VoiceOpts { contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
+export interface VoiceOpts { loss?: [number, number][]; contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17, NOSE_GAIN = 2.5; // tract segments, nose segments, where the nose branches off; the nostrils' sound against the lips' (at 1 an m or n was 13-15 dB under the vowel and lost in "I'm pinned"; 2.5: about 9)
+  // the voice softened above about 5 kHz before it enters the tract (a lowpass on the glottis only, so an s keeps its hiss): the tract's
+  // losses rise with frequency and a flat FADE has none of that, so every resonance up to 20 kHz rang as sharp as F1 and a held
+  // vowel buzzed like a sawtooth (4-13 kHz nearly level, -33 to -37 dB; now -36, -40, -50). loss: [[Hz, Q], ...], [] for none
+  const SOFT: [number, number][] = [[5000, 0.707]];
   const LIP0 = 40; // the lips: the last 4 segments
   const PLACE: Record<Place, [number, number]> = { // where along the tract, and how wide the constriction is (segments)
     lips: [42, 1.6], labiodental: [42, 1.2], dental: [39, 1.1], alveolar: [37, 1.3], postalveolar: [35, 1.8], palatal: [30, 2.6], velar: [24, 2.6],
@@ -329,7 +333,7 @@ export const Voice = (() => {
     // then eased a little more (a few ms: the corners rounded off, a closure pressed past touching so it shuts cleanly)
     const cur = { voice: 0, asp: 0, fric: 0, vel: 0 }; const dd = new Float64Array(N); shape(dd, 20, 1.5, 1.2, null);
     let phase = 0, burstAmp = 0, burstAt = -1, vib = 0, prevC: [Place, number] | null = null, prevLip = 1;
-    let si = 0, ki = 0, hp = 0, hpx = 0, wall = 0, paS = 0;
+    let si = 0, ki = 0, hp = 0, hpx = 0, wall = 0, paS = 0; const LOSS: ((x: number) => number)[] = (o.loss ?? SOFT).map(([f, q]: [number, number]) => biquad(sr * 2, "lp", f, q));
     const kT = 1 - Math.exp(-1 / (0.008 * sr)), kFast = 1 - Math.exp(-1 / (0.005 * sr)), kSrc = 1 - Math.exp(-1 / (0.006 * sr));
     for (let s = 0; s < n; s++) {
       const t = s / sr;
@@ -385,7 +389,7 @@ export const Voice = (() => {
         }
         const g = lf(phase) * shim, nz = rnd() * 2 - 1;
         const asp = aspF(nz) * cur.asp * (0.4 + 0.6 * (1 - cur.voice)) * 0.01 + aspF(nz) * 0.004 * breath * cur.voice * Math.max(0, -g); // (breath, and some through each voiced pulse while the folds are open: air in the voice)
-        const glot = (g * 0.12 * cur.voice * vg + asp) * loud * env * amp;
+        let glot = (g * 0.12 * cur.voice * vg + asp) * loud * env * amp; for (const lp of LOSS) glot = lp(glot);
         const fn = (fricF(rnd() * 2 - 1) * 0.6 + fricF2(rnd() * 2 - 1) * 0.7) * (0.5 + 0.5 * (cur.voice > 0.3 ? Math.max(0, g + 0.3) : 1));
         let noise = fn * turb * cur.fric * 0.05 * loud * env;
         const bn = burstAmp > 0.001 ? burstF(rnd() * 2 - 1) * burstAmp * 0.05 * env : 0; // (a burst's noise: high, little below 1 kHz)
