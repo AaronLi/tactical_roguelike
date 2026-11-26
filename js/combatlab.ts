@@ -101,7 +101,7 @@ export const CombatLab = (() => {
     }
     if (!best) return spots(map, ri, at, n, used);
     sv.setDoor(best.id, false); { const dr = map.doors.find((d) => d.id === best!.id); if (dr) entryDoor = { x: dr.x, z: dr.z };
-      const pd = dr && (dr.mirror ? map.doors[dr.id - 1] : map.doors[dr.id + 1] && map.doors[dr.id + 1].mirror ? map.doors[dr.id + 1] : null); if (pd) sv.setDoor(pd.id, false); } // (a double door: both leaves shut)
+      const pd = dr && sv.leafOf(dr); if (pd) sv.setDoor(pd.id, false); } // (a double door: both leaves shut)
     const mid = centre(map, ri, [0.5, 0.5]);
     const dist = new Map<number, number>(), Q = [best.oz * W + best.ox]; dist.set(Q[0], 0);
     for (let h = 0; h < Q.length; h++) { const i = Q[h], x = i % W, z = (i / W) | 0, di = dist.get(i)!; if (di >= 10) continue; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Z = z + dz, j = Z * W + X; if (X < 0 || Z < 0 || X >= W || Z >= map.H || dist.has(j) || map.t[j] !== 0 || inR(X, Z)) continue; dist.set(j, di + 1); Q.push(j); } }

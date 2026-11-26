@@ -2854,12 +2854,13 @@ export const Server = {
     const o = e.order!, map = this.map!, TS = Level.TS;
     const d0 = map.doors.find((dd) => Math.hypot(dd.x - q.x, dd.z - q.z) < 0.1); if (!d0) return;
     // (a double door is one doorway: its two leaves' middle and both widths, so nobody stacks in the other leaf's gap)
-    const pd = d0.mirror ? map.doors[d0.id - 1] : map.doors[d0.id + 1] && map.doors[d0.id + 1].mirror ? map.doors[d0.id + 1] : null;
+    const pd = this.leafOf(d0);
     const d = pd ? Object.assign({}, d0, { x: (d0.x + pd.x) / 2, z: (d0.z + pd.z) / 2, w: (d0.w || 2 * TS) + (pd.w || 2 * TS) }) : d0;
     const nx = d.axis === 'x' ? 1 : 0, nz = d.axis === 'x' ? 0 : 1, tx = nz, tz = nx; // (the doorway's normal: axis is the way through it; and along it)
-    const y = d.fy || 0, ok = (x: number, z: number) => this.flowDist(fT, x, y, z) >= 0;
+    // (ok: somewhere to stand by it, reached from the doorway itself: a shut door cuts the outside off from the room)
+    const y = d.fy || 0, ok = (x: number, z: number) => this.flowDist(q.flow, x, y, z) >= 0;
     const dA = this.flowDist(fT, d.x + nx * 1.2, y, d.z + nz * 1.2), dB = this.flowDist(fT, d.x - nx * 1.2, y, d.z - nz * 1.2);
-    const out = dB < 0 || (dA >= 0 && dA > dB) ? 1 : -1, half = (d.w || 2 * TS) / 2; // (w: the doorway's width, in metres)
+    const out = dA < 0 ? 1 : dB < 0 ? -1 : dA > dB ? 1 : -1, /* (outside: the side further from where they're going; one it can't be got to from at all, the door shut, is it) */ half = (d.w || 2 * TS) / 2; // (w: the doorway's width, in metres)
     const at = (lat: number, nrm: number) => ({ x: d.x + tx * lat + nx * out * nrm, z: d.z + tz * lat + nz * out * nrm });
     // inside: the room the doorway opens into, and how far its walls run each way from the door
     const ip = at(0, -1.0);
@@ -3890,6 +3891,8 @@ export const Server = {
   // Spreading attackers over a room's doors: USED, metres of way further a door seems for each time it's been taken already; RAND, up
   // to this much more at random (so two doors about as near are a toss-up)
   DOOR_SPREAD: { USED: 12, RAND: 6 },
+  // a double door's other leaf: the door beside it, the same way through, edge to edge (null if it's a single door)
+  leafOf(d: LvDoor) { const w = (d.w || 2 * Level.TS) * 1.15; return this.map!.doors.find((o) => o !== d && o.axis === d.axis && (o.fl || 0) === (d.fl || 0) && (o.mirror || d.mirror) && Math.hypot(o.x - d.x, o.z - d.z) < w && Math.abs(d.axis === 'x' ? o.x - d.x : o.z - d.z) < 0.2) || null; },
   doorKey(room: number, q: { x: number; z: number }) { return room + ':' + Math.round(q.x * 2) + ',' + Math.round(q.z * 2); },
   fire(e: Enemy, p: LivePlayer, blind?: boolean) {
     // no shooting with the gun still holstered or slung, or while it's coming up: they start drawing instead
