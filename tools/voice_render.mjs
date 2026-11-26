@@ -40,7 +40,7 @@ if (argv.includes('--formants') || argv.includes('--fit')) {
     // the search finds the same sound with the tongue somewhere else); the rounded vowels' lips rounded, the rest spread; the r-coloured
     // vowel with the tip curled up behind the ridge, as r is)
     const [l0, l1] = LIPS[v] || [1.0, 1.6], cc = v === '3' ? P.c : null;
-    const tryAt = (ti, td, lip) => { if (td < 0.2 || td > 1.5 || lip < l0 - 1e-6 || lip > l1 + 1e-6 || ti < 11 || ti > 31) return; const f = three(Voice.formants(ti, td, lip, 48000, 2048, 0, cc)), e = err(f, want); if (e < best.e) best = { ti, td, lip, e, f }; };
+    const tryAt = (ti, td, lip) => { if (td < 0.2 || td > 1.5 || lip < l0 - 1e-6 || lip > l1 + 1e-6 || ti < 11 || ti > 31) return; const f = three(Voice.formants(ti, td, lip, 48000, 2048, 0, cc, { sub: v === '3' ? 1 : 0 })), e = err(f, want); if (e < best.e) best = { ti, td, lip, e, f }; };
     tryAt(P.ti, P.td, P.lip);
     if (fit) {
       for (let ti = 11; ti <= 31; ti += 1) for (let td = 0.25; td <= 1.5; td += 0.125) for (let lip = l0; lip <= l1 + 1e-6; lip += (l1 - l0) / 4) tryAt(ti, +td.toFixed(3), +lip.toFixed(3));

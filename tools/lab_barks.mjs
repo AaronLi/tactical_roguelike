@@ -64,7 +64,7 @@ export function soundtrack(rec, o = {}) {
   }
   // what they say
   const cache = new Map(), subs = [];
-  const say = (b, radio) => { const v = b.vox || Barks.voiceOf(b.e, b.fac, b.loud), key = b.kind + '|' + b.ph + '|' + b.e + '|' + b.loud + '|' + radio; if (!cache.has(key)) { const r = Voice.render(b.ph, v); cache.set(key, radio ? Voice.radio(r.samples, r.sr, { seed: b.e }) : r.samples); } return cache.get(key); };
+  const say = (b, radio) => { const v = Barks.voxOf(b), key = b.kind + '|' + b.ph + '|' + b.e + '|' + b.loud + '|' + radio; if (!cache.has(key)) { const r = Voice.render(b.ph, v); cache.set(key, radio ? Voice.radio(r.samples, r.sr, { seed: b.e }) : r.samples); } return cache.get(key); };
   for (const b of barks) {
     const own = b.e === fol(b.t), src = pos(b.e, b.t), l = pos(fol(b.t), b.t), d = src && l ? Math.hypot(src.x - l.x, src.z - l.z) : 0, at = t2v(b.t);
     const ally = rec.ents[b.e] && me && rec.ents[b.e].side === me.side;

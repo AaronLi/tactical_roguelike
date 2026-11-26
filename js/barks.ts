@@ -34,68 +34,68 @@ export const Barks = (() => {
   const LINES: Record<'sec' | 'pir', Record<'loud' | 'terse', Lines>> = {
     sec: {
       loud: {
-        contact: L("Contact! = k 'a n t ae k t | Contact front! = k 'a n t ae k t _:0.05 f r 'V n t | He's here! = h i z h 'I r"),
-        callout: L("Left side! = l 'E f t s 'aI d | Right side! = r 'aI t s 'aI d | Over there! = o v @ r D 'E r | He's by the bar! = h i z b aI D @ b 'a r"),
-        cover: L("Covering! = k 'V v @ r I N | Got you covered! = g 'a t j u k 'V v @ r d"),
+        contact: L("Contact! = k 'a n t ae k t | Contact front! = k 'a n t ae k t _:0.05 f r 'V n t | He's here! = h i z / h 'I r"),
+        callout: L("Left side! = l 'E f t / s 'aI d | Right side! = r 'aI t / s 'aI d | Over there! = o v @ r / D 'E r | He's by the bar! = h i z / b aI / D @ / b 'a r"),
+        cover: L("Covering! = k 'V v @ r I N | Got you covered! = g 'a t / j u / k 'V v @ r d"),
         moving: L("Moving! = m 'u v I N"),
-        reload: L("Reloading! = r i l 'o d I N | Cover me, reloading! = k 'V v @ r m i _:0.05 r i l 'o d I N"),
-        rush: L("Push! = p 'U S | Move in! = m 'u v 'I n"),
-        grenade: L("Frag out! = f r 'ae g 'aU t | Grenade! = g r @ n 'e d"),
-        mandown: L("Man down! = m 'ae n d 'aU n | Officer down! = 'O f @ s @ r d 'aU n"),
-        pinned: L("Taking fire! = t 'e k I N f 'aI r | I'm pinned! = aI m p 'I n d"),
+        reload: L("Reloading! = r i l 'o d I N | Cover me, reloading! = k 'V v @ r / m i _:0.05 r i l 'o d I N"),
+        rush: L("Push! = p 'U S | Move in! = m 'u v / 'I n"),
+        grenade: L("Frag out! = f r 'ae g / 'aU t | Grenade! = g r @ n 'e d"),
+        mandown: L("Man down! = m 'ae n / d 'aU n | Officer down! = 'O f @ s @ r / d 'aU n"),
+        pinned: L("Taking fire! = t 'e k I N / f 'aI r | I'm pinned! = aI m / p 'I n d"),
         relocate: L("Moving! = m 'u v I N"),
-        fallback: L("Fall back! = f 'O l b 'ae k | Falling back! = f 'O l I N b 'ae k"),
-        moveup: L("Moving up! = m 'u v I N 'V p | Pushing up! = p 'U S I N 'V p"),
-        lost: L("Lost him! = l 'O s t I m | Where'd he go? = w 'E r d i g 'o"),
-        alert: L("Heard something. = h '3 r d s 'V m T I N | What was that? = w 'V t w @ z D 'ae t"),
-        broken: L("I'm hit! = aI m h 'I t | I'm out, I'm out! = aI m 'aU t _:0.05 aI m 'aU t"),
+        fallback: L("Fall back! = f 'O l / b 'ae k | Falling back! = f 'O l I N / b 'ae k"),
+        moveup: L("Moving up! = m 'u v I N / 'V p | Pushing up! = p 'U S I N / 'V p"),
+        lost: L("Lost him! = l 'O s t / I m | Where'd he go? = w 'E r d / i / g 'o"),
+        alert: L("Heard something. = h '3 r d / s 'V m T I N | What was that? = w 'V t / w @ z / D 'ae t"),
+        broken: L("I'm hit! = aI m / h 'I t | I'm out, I'm out! = aI m / 'aU t _:0.05 aI m / 'aU t"),
       },
       terse: {
         contact: L("Contact. = k 'a n t ae k t"),
         callout: L("One, left. = w 'V n _:0.04 l 'E f t | One, right. = w 'V n _:0.04 r 'aI t | Upstairs. = 'V p s t 'E r z"),
         cover: L("Covering. = k 'V v @ r I N"),
         moving: L("Moving. = m 'u v I N"),
-        reload: L("Changing. = t S 'e n d Z I N"),
+        reload: L("Changing. = tS 'e n dZ I N"),
         rush: L("Push. = p 'U S"),
-        grenade: L("Frag out. = f r 'ae g 'aU t"),
-        mandown: L("Man down. = m 'ae n d 'aU n"),
+        grenade: L("Frag out. = f r 'ae g / 'aU t"),
+        mandown: L("Man down. = m 'ae n / d 'aU n"),
         pinned: L("Pinned. = p 'I n d"),
         relocate: L("Relocating. = r i l 'o k e t I N"),
-        fallback: L("Falling back. = f 'O l I N b 'ae k"),
-        moveup: L("Moving up. = m 'u v I N 'V p"),
-        lost: L("Lost him. = l 'O s t I m | Eyes on? = 'aI z 'a n"),
-        broken: L("I'm hit. = aI m h 'I t"),
+        fallback: L("Falling back. = f 'O l I N / b 'ae k"),
+        moveup: L("Moving up. = m 'u v I N / 'V p"),
+        lost: L("Lost him. = l 'O s t / I m | Eyes on? = 'aI z / 'a n"),
+        broken: L("I'm hit. = aI m / h 'I t"),
       },
     },
     pir: {
       loud: {
-        contact: L("There he is! = D 'E r h i 'I z | There he is, get him! = D 'E r h i 'I z _:0.05 g 'E t I m"),
-        callout: L("Over here! = o v 3 h 'I r | He's by the bar! = h i z b aI D @ b 'a r | He's right there! = h i z r 'aI t D 'E r"),
-        cover: L("Keep his head down! = k 'i p h I z h 'E d d 'aU n | Shoot! Shoot! = S 'u t _:0.06 S 'u t"),
+        contact: L("There he is! = D 'E r / h i / 'I z | There he is, get him! = D 'E r / h i / 'I z _:0.05 g 'E t / I m"),
+        callout: L("Over here! = o v 3 / h 'I r | He's by the bar! = h i z / b aI / D @ / b 'a r | He's right there! = h i z / r 'aI t / D 'E r"),
+        cover: L("Keep his head down! = k 'i p / h I z / h 'E d / d 'aU n | Shoot! Shoot! = S 'u t _:0.06 S 'u t"),
         moving: L("Going! = g 'o I N | Go, go, go! = g 'o _:0.04 g 'o _:0.04 g 'o"),
-        reload: L("I'm dry! = aI m d r 'aI | Cover me! = k 'V v @ r m i"),
-        rush: L("He's dry, get him! = h i z d r 'aI _:0.05 g 'E t I m | Get him! = g 'E t I m"),
-        grenade: L("Grenade! = g r @ n 'e d | Eat this! = 'i t D 'I s"),
-        mandown: L("They got Rico! = D e g 'a t r 'i k o | They got him! = D e g 'a t I m"),
-        pinned: L("I'm pinned! = aI m p 'I n d | Can't move! = k 'ae n t m 'u v"),
+        reload: L("I'm dry! = aI m / d r 'aI | Cover me! = k 'V v @ r / m i"),
+        rush: L("He's dry, get him! = h i z / d r 'aI _:0.05 g 'E t / I m | Get him! = g 'E t / I m"),
+        grenade: L("Grenade! = g r @ n 'e d | Eat this! = 'i t / D 'I s"),
+        mandown: L("They got Rico! = D e / g 'a t / r 'i k o | They got him! = D e / g 'a t / I m"),
+        pinned: L("I'm pinned! = aI m / p 'I n d | Can't move! = k 'ae n t / m 'u v"),
         relocate: L("Moving! = m 'u v I N"),
         fallback: L("Back, back! = b 'ae k _:0.04 b 'ae k"),
-        moveup: L("Go go! = g 'o g 'o"),
-        lost: L("Where'd he go? = w 'E r d i g 'o | Where is he? = w 'E r I z h 'i"),
-        alert: L("What was that? = w 'V t w @ z D 'ae t"),
-        broken: L("Screw this! = s k r 'u D 'I s | I'm out of here! = aI m 'aU t @ v h 'I r"),
+        moveup: L("Go go! = g 'o / g 'o"),
+        lost: L("Where'd he go? = w 'E r d / i / g 'o | Where is he? = w 'E r / I z / h 'i"),
+        alert: L("What was that? = w 'V t / w @ z / D 'ae t"),
+        broken: L("Screw this! = s k r 'u / D 'I s | I'm out of here! = aI m / 'aU t / @ v / h 'I r"),
       },
       terse: {
         contact: L("There. = D 'E r"),
-        callout: L("Over here. = o v 3 h 'I r"),
+        callout: L("Over here. = o v 3 / h 'I r"),
         cover: L("Cover. = k 'V v @ r"),
         moving: L("Going. = g 'o I N"),
         reload: L("Dry. = d r 'aI"),
         rush: L("Now. = n 'aU"),
         grenade: L("Frag. = f r 'ae g"),
-        mandown: L("Man down. = m 'ae n d 'aU n"),
+        mandown: L("Man down. = m 'ae n / d 'aU n"),
         lost: L("Where? = w 'E r"),
-        broken: L("Screw this. = s k r 'u D 'I s"),
+        broken: L("Screw this. = s k r 'u / D 'I s"),
       },
     },
   };
@@ -116,7 +116,7 @@ export const Barks = (() => {
   function voiceOf(id: number, fac: 'sec' | 'pir', loud: boolean): VoiceOpts {
     const [p0, z0, t0, br] = BODY[bodyOf(id)] || BODY.m01, a = hash(id), b = hash(id + 7919), c = hash(id + 104729);
     const pitch = p0 * (0.95 + a * 0.1), size = z0 * (0.98 + b * 0.04), tense = t0 + (c - 0.5) * 0.06 - (fac === 'pir' ? 0.05 : 0);
-    return { pitch: loud ? pitch * 1.18 : pitch, size, tense: loud ? Math.min(0.92, tense + 0.08) : tense, breath: br, rate: fac === 'pir' ? 1.85 : 1.75, accent: fac === 'pir' ? 'pirate' : 'security', seed: id };
+    return { pitch: loud ? pitch * 1.18 : pitch, size, tense: loud ? Math.min(0.92, tense + 0.08) : tense, breath: br, rate: fac === 'pir' ? 1.85 : 1.75, accent: fac === 'pir' ? 'pirate' : 'security', effort: loud ? 0.6 : 0.1, seed: id };
   }
   // ---- the sounds of being hurt, a few of each (one picked by who and when), as a voice makes them: a vowel or a hum with its own
   // pitch and loudness over it (the contour and amp points, js/voice.ts), whoever's voice it is (a woman's cry is hers). The
@@ -148,7 +148,7 @@ export const Barks = (() => {
   };
   function painOf(kind: PainKind, e: number, t: number, fac: 'sec' | 'pir'): Bark {
     const set = PAIN[kind], P = set.v[Math.floor(hash(e * 31 + Math.round(t * 10)) * set.v.length)], v = voiceOf(e, fac, false);
-    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1, accent: 'general' }; // (a cry has no accent: its h kept)
+    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1, accent: 'general', effort: (P.loud ?? 1) > 1 ? 0.9 : 0.3, creak: kind === 'moan' || kind === 'death' ? 0.7 : 0 }; // (a cry has no accent: its h kept)
     return { t, e, kind, text: set.sub, ph: P.ph, radio: false, loud: kind === 'yell' || kind === 'death', fac, vox };
   }
   const facOf = (wear: string): 'sec' | 'pir' => (wear === 'pirate' ? 'pir' : 'sec');
@@ -221,5 +221,7 @@ export const Barks = (() => {
     }
     return out.sort((a, b) => a.t - b.t);
   }
-  return { KIND, LINES, TALK, PAIN, BODY, voiceOf, painOf, picker, fromRec, facOf, tierOf, bodyOf, sexOf };
+  // what a bark's said with: its own (a cry's), or its speaker's voice; a question asked as one (the pitch rising at its end)
+  function voxOf(b: Bark): VoiceOpts { const v = b.vox || voiceOf(b.e, b.fac, b.loud); return /\?\s*$/.test(b.text) ? { ...v, tune: 'question' } : v; }
+  return { KIND, LINES, TALK, PAIN, BODY, voiceOf, voxOf, painOf, picker, fromRec, facOf, tierOf, bodyOf, sexOf };
 })();
