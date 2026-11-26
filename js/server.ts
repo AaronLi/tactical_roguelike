@@ -2316,7 +2316,7 @@ export const Server = {
               if (e.aimT <= 0 && this.onTarget(e, st, dt)) { this.fire(e, p as LivePlayer); e.aiming = false; e.peekDone = true; if (e.inCover) e.covN = (e.covN || 0) + 1; e.cool = U.rf(def.pause[0], def.pause[1]); }
             }
           } else if (e.cool <= 0 && this.onTarget(e, st, dt)) {
-            if (e.burstLeft <= 0) e.burstLeft = (sup && ct!.firedAt == null) || (e.baseT ?? 0) > this.clock ? def.burst[1] + 2 : def.burst[0] + Math.floor(Math.random() * (def.burst[1] - def.burst[0] + 1)); // (the suppressor's first: a long one)
+            if (e.burstLeft <= 0) { e.burstLeft = (sup && ct!.firedAt == null) || (e.baseT ?? 0) > this.clock ? def.burst[1] + 2 : def.burst[0] + Math.floor(Math.random() * (def.burst[1] - def.burst[0] + 1)); if (e.wear === 'pirate' && e.inCover) { const P = this.PIRATE_COVER; e.burstLeft += P.more[0] + Math.floor(Math.random() * (P.more[1] - P.more[0] + 1)); } } // (the suppressor's first: a long one); a pirate up out of cover: a heavier trigger
             this.fire(e, p as LivePlayer);
             e.burstLeft--;
             if (e.burstLeft > 0) e.cool = def.rof;
@@ -3772,6 +3772,9 @@ export const Server = {
   },
 
   // blind: firing at where the target was last seen, not at them
+  // A pirate firing from cover (popped up, or leaning out): a heavier trigger finger, a few more rounds a burst (more: [min, max] extra),
+  // and a little less careful with them (acc: their chance of a hit, times this)
+  PIRATE_COVER: { more: [2, 4], acc: 0.8 },
   fire(e: Enemy, p: LivePlayer, blind?: boolean) {
     // no shooting with the gun still holstered or slung, or while it's coming up: they start drawing instead
     if (!e.armed) return;
@@ -3816,7 +3819,7 @@ export const Server = {
     const distF = 0.9 * G_U.clamp(0.95 - 0.8 * Math.pow(d / def.range, 1.2), 0.12, 0.95);
     const moveF = st.mv > 3 ? 0.72 : st.mv > 0.5 ? 0.88 : 1;
     const selfMv = e.doc && this.clock - (e.movedAt ?? -9) < 0.15 ? e.doc.moveFire : 1; // (shooting on the move, someone with a doctrine: js/doctrine.ts)
-    const chance = selfMv * (blind ? 0.15 : 1) * (1 - 0.2 * up) * this.injAim(e) * def.acc * distF * moveF * this.accMult * (1 - 0.6 * (e.sup || 0)) * (1 - 0.5 * Math.min(1, e.shock || 0)) * (e.collapsed ? 0.4 : 1) * (e.str != null && e.str < this.TWO_HAND ? 0.7 : 1) * (1 - Math.min(0.5, kickNow / 16)) * (e.broken ? (e.fleeT > 0 ? 0.4 : 0.8) : 1) * this.dazzle(e, st) * (e.flashRec! > 0 ? this.FLASH.AIM : 1) * (this.night ? this.NIGHT.AIM + (1 - this.NIGHT.AIM) * Math.sqrt(vk) : 1);
+    const chance = (e.wear === 'pirate' && e.inCover ? this.PIRATE_COVER.acc : 1) * selfMv * (blind ? 0.15 : 1) * (1 - 0.2 * up) * this.injAim(e) * def.acc * distF * moveF * this.accMult * (1 - 0.6 * (e.sup || 0)) * (1 - 0.5 * Math.min(1, e.shock || 0)) * (e.collapsed ? 0.4 : 1) * (e.str != null && e.str < this.TWO_HAND ? 0.7 : 1) * (1 - Math.min(0.5, kickNow / 16)) * (e.broken ? (e.fleeT > 0 ? 0.4 : 0.8) : 1) * this.dazzle(e, st) * (e.flashRec! > 0 ? this.FLASH.AIM : 1) * (this.night ? this.NIGHT.AIM + (1 - this.NIGHT.AIM) * Math.sqrt(vk) : 1);
     // Their round is a round, flown as yours are (js/player.ts enemyRound) to whatever it meets: on the host's own screen, where
     // everyone's body stands as it's drawn (sent there: 'eround', every pellet's way). All that's rolled is
     // how well it's aimed: chance is the share that would land on a body a BODY_R across at that distance, so the aim's
