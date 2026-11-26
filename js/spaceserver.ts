@@ -31,7 +31,7 @@ interface SvMission {
   arm: number | null; boom: boolean; cleared: boolean; unlocked?: number[];
   alarm?: boolean; camOp?: number | null; camOn?: boolean; belief?: { x: number; y: number; z: number; room: number } | null; beliefAt?: number; searchTo?: Map<number, { ri: number; at: number }>; searching?: boolean; sweepAt?: number; respT?: number; safe?: number; shutDoors?: Set<number>; zt: number; leftSaid?: number; revisit?: boolean; cutsWas?: number[][]; keep?: SvKeep | null; breached?: boolean; // (zt: the zone's clock, seconds since the squad came out of the jump: where everything that's under way out there is)
   staff?: string[]; // (holding a liner: her security with the squad, by rank and name)
-  def?: { on: boolean; lead: number; t: number; pods: number; lost: boolean; said: number } | null; // (holding a liner, obj defend: begun, seconds left, pods come, all of her passengers dead, what was last told)
+  def?: { on: boolean; lead: number; t: number; pods: number; lost: boolean; said: number; doors?: Record<string, number> } | null; // (holding a liner, obj defend: begun, seconds left, pods come, all of her passengers dead, what was last told)
   site: number[] | null; raid: number[][]; hold: number; told?: boolean; // (raid: where the pirates' pods are in her hull, as sites; hold: the room their hostages are in)
   // (arm: seconds left on the self-destruct; site: where the squad's ship is against her, or last was)
   resp: Map<number, number>; salv: number[]; // (resp: the breach response squads' people, and the hull each is aboard; salv: the salvage taken, by its number)
@@ -578,10 +578,15 @@ export const SpaceSv = (() => {
           const n = C.per + Math.floor(sv.level / 3) + (Math.max(1, sv.players.size) - 1), ax = s.nz ? 1 : 0, az = s.nx ? 1 : 0;
           const spots = map.enemySpots.filter(([x, z, f]) => !(f || 0) && Math.hypot((x + 0.5) * TS - (s.x - s.nx * 3), (z + 0.5) * TS - (s.z - s.nz * 3)) < 5).sort(() => Math.random() - 0.5);
           const cx = rm ? (rm.cx + 0.5) * TS : s.x, cz = rm ? (rm.cz + 0.5) * TS : s.z, flow = sv.flowTo(cx, fy, cz);
+          // (their way in: one of her shelter's doors, the one fewest pods have been sent through so far (the nearest, of those), not all by the one nearest)
+          const into = map.doors.filter((d) => Math.abs((d.fy || 0) - fy) < 1.5 && [1, -1].some((k) => ShipGen.roomAt(map, d.x + (d.axis === 'x' ? k * 0.6 * TS : 0), d.z + (d.axis === 'x' ? 0 : k * 0.6 * TS), fl) === M.hold));
+          const used = D.doors || (D.doors = {}), dk = (d: { x: number; z: number }) => Math.round(d.x) + ',' + Math.round(d.z);
+          const way = into.length ? into.map((d) => ({ d, s: (used[dk(d)] || 0) * 1000 + Math.hypot(d.x - s.x, d.z - s.z) })).sort((a, b) => a.s - b.s)[0].d : null;
+          if (way) used[dk(way)] = (used[dk(way)] || 0) + 1;
           for (let k = 0; k < n; k++) {
             const q = spots[k % Math.max(1, spots.length)], x = q ? (q[0] + 0.5) * TS : s.x - s.nx * 2 + ax * (k - n / 2) * 0.7, z = q ? (q[1] + 0.5) * TS : s.z - s.nz * 2 + az * (k - n / 2) * 0.7;
             const e = sv.addEnemy(k % 3 === 0 ? 'grunt' : k % 3 === 1 ? 'suspect' : 'rusher', x, z, 0, 'pirate');
-            e.bold = true; e.drawn = true; e.raid = true; // (raid: on their way to her shelter whatever they hear, js/server.ts think)
+            e.bold = true; e.drawn = true; e.raid = true; e.via = way ? { x: way.x, y: fy, z: way.z } : null; // (raid: on their way to her shelter whatever they hear, js/server.ts think)
             e.post = { x: cx + (Math.random() - 0.5) * 2, y: fy, z: cz + (Math.random() - 0.5) * 2, yaw: Math.random() * 6.28, flow }; e.home = { x: e.post.x, y: fy, z: e.post.z };
           }
           say(D.pods >= C.pods ? 'The last pod is through her hull.' : `A pirate pod is through her hull: ${n} boarders. ${C.pods - D.pods} more to come.`);

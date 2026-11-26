@@ -124,6 +124,7 @@ export const Server = {
   kickAt: undefined as Record<string, number> | undefined, // when each officer last kicked a door in
   nadeT: undefined as unknown as number, // the next time a suspect may throw one (the level's)
   noiseT: undefined as number | undefined,
+  doorUse: new Map<string, number>(), // (how often each way into a room's been taken by a team: dispatchGroup spreads them over its doors, DOOR_SPREAD)
   teamT: undefined as number | undefined, // (till the fireteams are next looked over: teamForm)
   contacts: new Map<number, { sup: number; t0: number; seen: number; firedAt: number | null }>(), // (each fireteam's contact drill: contactOf)
   eSid: undefined as number | undefined, // the suspects' shots' ids
@@ -575,7 +576,7 @@ export const Server = {
     this.aiMask(this.map);
     this.enemies = new Map(); this.cleared = new Map(); // (new, not cleared: a level context kept holds the one it had, js/server.ts ctxSave)
     this.extract = { active: false, votes: new Set() };
-    this.flow = null; this.flowT = 0; this.wipeT = 0; this.summons = 0; this.contacts.clear(); this.nadeT = 8; this.live = [];
+    this.flow = null; this.flowT = 0; this.wipeT = 0; this.summons = 0; this.contacts.clear(); this.doorUse.clear(); this.nadeT = 8; this.live = [];
     this.windT = 0; this.windSend = 0; // (the wind's own clock, from the level's start: windTick)
     this.report = { incap: 0, bleedouts: 0, bleedBy: {}, arrests: 0, rescued: 0, civKilled: 0, unauth: 0, evidence: 0, bodies: 0, stronghold: this.isStronghold() };
     this.evidence = []; // weapons on the floor: { i, wpn, x, z, owner, secured, taken }
@@ -2116,7 +2117,7 @@ export const Server = {
       } else if (e.post) {
         // posted (a ship's response: a doorway of the room her people are in): there, and watching the way in
         e.drawn = true;
-        if (!this.travel(e, e.post, Math.min(2.6, def.speed * 0.8), dt)) e.idleYaw = e.post.yaw;
+        if (!this.travel(e, this.postGoal(e), Math.min(2.6, def.speed * 0.8), dt)) e.idleYaw = e.post.yaw;
       } else {
         // pottering about like anyone else in the building
         e.idleT -= dt;
@@ -2157,6 +2158,9 @@ export const Server = {
     e.nadeT -= dt;
     const D = e.doc && !e.order ? e.doc : null; // (a ship's people's or pirates' way of fighting: js/doctrine.ts; not under a leader's order)
     const usesCover = !def.boss && e.type !== 'rusher';
+    // under fire (rounds past them, or hit, lately) and not in cover: off to some, now (anyone but a boss or a shield man: a rusher too), shooting back as they go (UNDER_FIRE)
+    const shotAt = !def.boss && !def.shield && (e.suppressT > 0 || this.clock - (e.hitAt ?? -99) < this.UNDER_FIRE.HIT), underFire = shotAt && !e.inCover; // (shotAt: in cover or not)
+    if (underFire && !e.cover && (e.ufT ?? 0) <= this.clock) { e.ufT = this.clock + this.UNDER_FIRE.LOOK; e.coverT = 0; }
     // (a fireteam that's just made contact: one of them, the first to see them, puts fire on them at once; the rest hold where they are till
     // he has, and only then make for cover, he after his burst: contactOf)
     const ct = this.contactOf(e, st), sup = !!ct && ct.sup === e.id;
@@ -2226,10 +2230,10 @@ export const Server = {
       }
       if (D && D.fac === 'sec' && !e.cover) e.coverT = Math.min(e.coverT, e.sawCov ? 1.5 : D.cover);
       e.sawCov = true;
-      const coverOk = usesCover && !pushNow && (!D || !D.push || e.pinned || e.reloadT > 0 || (e.stand ?? 0) > this.clock);
+      const coverOk = (usesCover || underFire) && !pushNow && (!D || !D.push || e.pinned || e.reloadT > 0 || (e.stand ?? 0) > this.clock);
       // Cover: move to a spot with a crate between us and the target, crouch, pop up to shoot. (Behind a borrowed shield, still
       // looking now and then: cover of their own found, they leave him for it.) None to be had: in behind a shield man near, if any
-      if (!bo && !po && (!bs || e.shieldBy != null) && coverOk && !e.cover && e.coverT <= 0 && !held) {
+      if (!bo && (!po || underFire) && (!bs || e.shieldBy != null) && coverOk && !e.cover && e.coverT <= 0 && !held) {
         e.coverT = e.pinned ? 1 : 3 + Math.random() * 3; // (gone to ground: they look again soon)
         e.cover = this.findCover(e, st);
         if (!e.cover && D && D.sk.fallback) { e.cover = this.findCover(e, st, 28); if (e.cover) CombatLab.skill(this, e, 'fallback'); } // (fallback: none near, some farther off)
@@ -2243,7 +2247,7 @@ export const Server = {
         const os = this.orderStep(e, dt);
         if (os) { mx = os.mx; mz = os.mz; sp = Math.min(os.sp, 0.55); }
         e.cover = null; e.inCover = false; e.peek = false;
-      } else if (po) {
+      } else if (po && !(underFire && e.cover)) {
         const os = this.orderStep(e, dt); e.lowRun = false; // (weapon up while they can see them)
         if (os) { mx = os.mx; mz = os.mz; sp = Math.min(os.sp, 0.7); } else { mx = 0; mz = 0; }
         e.cover = null; e.inCover = false; e.peek = false;
@@ -2339,13 +2343,19 @@ export const Server = {
       if (D && D.sk.flush && e.lastSeen && e.lostT > 1.5 && e.lostT < 8 && this.clock > (e.flushAt || 0)) { e.flushAt = this.clock + 3; const ld = Math.hypot(e.lastSeen.x - e.x, e.lastSeen.z - e.z); if (ld > 6 && ld < 18 && !e.proof && this.tryNade(e, e.lastSeen.x, e.lastSeen.z)) { e.flushAt = this.clock + 12; CombatLab.skill(this, e, 'flush'); } }
       // (operators: their advance, one at a time cover to cover, the rest watching from where they are: boundTurn)
       const advNow = !!(D && D.advance && e.lastSeen && e.lostT > D.advance && e.lostT < 45 && Math.hypot(e.lastSeen.x - e.x, e.lastSeen.z - e.z) > 3) && (!D!.sk.bound || this.boundTurn(e));
-      if (e.blind && !e.flinchT && st && e.drawn && e.lastSeen && e.lostT < Math.max(1.1, D ? D.supMove : 0) && e.tgtD < def.range && !this.screenedBy(e, e.lastSeen.x, e.lastSeen.z, e.lastSeen.y || 0)) {
+      if ((e.blind || underFire) && !e.flinchT && st && e.drawn && e.lastSeen && e.lostT < Math.max(1.1, D ? D.supMove : 0, underFire ? this.UNDER_FIRE.SUPPRESS : 0) && e.tgtD < def.range && !this.screenedBy(e, e.lastSeen.x, e.lastSeen.z, e.lastSeen.y || 0)) {
         e.cool -= dt;
         if (e.cool <= 0) { this.fire(e, p as LivePlayer, true); e.cool = U.rf(0.15, 0.4); }
       } else e.cool = Math.max(e.cool, 0.6);
       const leash = Math.hypot(e.x - e.home.x, e.z - e.home.z) < 12;
       if (this.night && !e.order) this.nightSearch(e); // (in the dark they go and look for themselves)
-      if (e.order) {
+      // under fire and not in cover, out of sight of who it was: to cover against the one they were fighting, now
+      if (underFire && st && !e.cover && (e.ufT ?? 0) <= this.clock) { e.ufT = this.clock + this.UNDER_FIRE.LOOK; e.cover = this.findCover(e, st); if (e.cover) { e.coverStuck = 0; e.coverFlow = L.flow(map, [L.src(map, e.cover.x, e.cover.y, e.cover.z)]); } }
+      if (shotAt && e.cover) { // (and staying in it while they're shot at)
+        const cd = Math.hypot(e.cover.x - e.x, e.cover.z - e.z);
+        if (cd > 0.25) { const step = cd > 1.6 && e.coverFlow ? L.flowStep(map, e.coverFlow, e.x, e.z, e.y) : null; if (step) towards(step.x, step.z); else towards(e.cover.x, e.cover.z); sp = 0.9; e.holding = false; e.coverStuck += dt; if (e.coverStuck > 6) { e.cover = null; e.coverT = 2; } }
+        else { e.inCover = true; e.holding = true; }
+      } else if (e.order) {
         // under a leader's order (callIn): to the spot by its own way in, and then searching outward from it
         e.lowRun = false; // (orderStep says if they're running)
         const os = this.orderStep(e, dt);
@@ -2375,7 +2385,7 @@ export const Server = {
         if (!mx && !mz) e.yaw += U.angDiff(e.yaw, faceTo) * Math.min(1, dt * 3);
       } else if (e.post && !e.canSee && (!e.lastSeen || e.lostT > (e.raid ? 1.5 : 5)) && Math.hypot(e.post.x - e.x, e.post.z - e.z) > 0.6) { // (a raider: on again almost at once, not dug in where they lost them)
         // posted (a ship's response) and lost them: back to the doorway they were put on
-        const L2 = Level, map2 = this.map!, g = e.post; if (!g.flow) g.flow = L2.flow(map2, [L2.src(map2, g.x, g.y, g.z)]);
+        const L2 = Level, map2 = this.map!, g = this.postGoal(e); if (!g.flow) g.flow = L2.flow(map2, [L2.src(map2, g.x, g.y, g.z)]);
         const d = Math.hypot(g.x - e.x, g.z - e.z), step = d > 3 || !this.clearTo(e, g) ? L2.flowStep(map2, g.flow, e.x, e.z, e.y) : null, tx = step ? step.x : g.x, tz = step ? step.z : g.z, dd = Math.hypot(tx - e.x, tz - e.z) || 1;
         mx = (tx - e.x) / dd; mz = (tz - e.z) / dd; sp = 0.8; e.cover = null; e.inCover = false; e.holding = false;
       } else if (this.brave(e) && !this.ground() && e.lastSeen && e.lostT < 12 && leash && Math.hypot(e.lastSeen.x - e.x, e.lastSeen.z - e.z) > 2) { // (not on the ground: there they wait)
@@ -2681,7 +2691,8 @@ export const Server = {
     if (fight) {
       for (const e of who) {
         let best: OrderSpot | null = null, bs = 1e9;
-        for (const q of doorQ.length ? doorQ : entries) { const g = this.flowDist(q.flow, e.x, e.y || 0, e.z); if (g >= 0 && g < bs) { bs = g; best = q; } } // (the room's own doors, if it has any)
+        for (const q of doorQ.length ? doorQ : entries) { const g = this.flowDist(q.flow, e.x, e.y || 0, e.z); if (g < 0) continue; const s = g + this.DOOR_SPREAD.USED * (q.n || 0) + Math.random() * this.DOOR_SPREAD.RAND; if (s < bs) { bs = s; best = q; } } // (the room's own doors, if it has any; spread over them, each sent one way making it less likely for the next)
+        if (best) best.n = (best.n || 0) + 1;
         if (best) give(e, best, !!e.def.aimTime, 0, true);
       }
       if (log) log(`reinforcing the fight: straight in, no stack: ${split.join(' ')}`);
@@ -2703,7 +2714,7 @@ export const Server = {
       let door = doorQ[0], ds = 1e9;
       for (const q of doorQ) {
         const gs = stackers.map((e) => this.flowDist(q.flow, e.x, e.y || 0, e.z)).filter((g) => g >= 0); if (!gs.length) continue;
-        const sc = gs.reduce((a, b) => a + b, 0) / gs.length + (taken.has(q) ? 25 : 0); if (sc < ds) { ds = sc; door = q; }
+        const sc = gs.reduce((a, b) => a + b, 0) / gs.length + (taken.has(q) ? 25 : 0) + this.DOOR_SPREAD.USED * (this.doorUse.get(this.doorKey(room, q)) || 0) + Math.random() * this.DOOR_SPREAD.RAND; if (sc < ds) { ds = sc; door = q; }
       }
       const order = stackers.map((e) => ({ e, g: this.flowDist(door.flow, e.x, e.y || 0, e.z) })).filter((a) => a.g >= 0).sort((a, b) => (b.e.def.shield ? 1 : 0) - (a.e.def.shield ? 1 : 0) || a.g - b.g).map((a) => a.e); // (one with a shield the point man)
       const grp: StackGrp = { by, ids: order.map((e) => e.id), ready: new Set(), first: null, go: null, at: c, inside: new Set(), cleared: false, room };
@@ -2711,7 +2722,7 @@ export const Server = {
       for (const o of this.enemies.values()) { const og = o.order && o.order.entry.grp; if (!og || og === grp || og.by === by || og.go != null || og.cleared || (room >= 0 ? og.room !== room : true)) continue;
         const sy = og.sync || (og.sync = { grps: [og] }); if (!sy.grps.includes(grp)) sy.grps.push(grp); grp.sync = sy; break; }
       const q: OrderSpot = Object.assign({}, door, { grp, n: order.length }); // (the team's own copy of the way in: its stack)
-      const k0 = taken.get(door) || 0;
+      const k0 = taken.get(door) || 0; { const dk = this.doorKey(room, door); this.doorUse.set(dk, (this.doorUse.get(dk) || 0) + 1); } // (this way in used: the next team into the room favours another)
       order.forEach((e, k) => { give(e, q, false, 0); this.stackSlot(e, q, k0 + k, k, fT); });
       for (const e of who) if (e.def.aimTime) give(e, q, true, 0); // (a lookout covers the door from where he is)
     } else {
@@ -3775,6 +3786,16 @@ export const Server = {
   // A pirate firing from cover (popped up, or leaning out): a heavier trigger finger, a few more rounds a burst (more: [min, max] extra),
   // and a little less careful with them (acc: their chance of a hit, times this)
   PIRATE_COVER: { more: [2, 4], acc: 0.8 },
+  // Where someone posted is going: through the door they were given first (via: a raider's way into her shelter, js/spaceserver.ts
+  // defendTick), then to their post
+  postGoal(e: Enemy) { if (e.via && Math.hypot(e.via.x - e.x, e.via.z - e.z) < 1 && Math.abs(e.via.y - (e.y || 0)) < 1.5) e.via = null; return e.via || e.post!; },
+  // Under fire in the open (think): HIT, how long a hit counts as being shot at (s; a near miss: suppressT); LOOK, how often they look
+  // for cover while they've none (s); SUPPRESS, how long after losing sight of whoever it is they keep firing back at where he was (s)
+  UNDER_FIRE: { HIT: 2.5, LOOK: 0.5, SUPPRESS: 4 },
+  // Spreading attackers over a room's doors: USED, metres of way further a door seems for each time it's been taken already; RAND, up
+  // to this much more at random (so two doors about as near are a toss-up)
+  DOOR_SPREAD: { USED: 12, RAND: 6 },
+  doorKey(room: number, q: { x: number; z: number }) { return room + ':' + Math.round(q.x * 2) + ',' + Math.round(q.z * 2); },
   fire(e: Enemy, p: LivePlayer, blind?: boolean) {
     // no shooting with the gun still holstered or slung, or while it's coming up: they start drawing instead
     if (!e.armed) return;
