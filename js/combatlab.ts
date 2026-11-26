@@ -16,12 +16,13 @@ import { BarkSv } from './barksv.js';
 // (on to the other side's end, a raid's walk: on whatever they hear), or patrol (idle, ambling). Sides fight each other by side, not by
 // whose they are (js/server.ts foesOf: side); you're on one side or none (pv: -1, and nobody's after you: watch, or walk among them).
 export const CombatLab = (() => {
-  type Role = 'hold' | 'push' | 'patrol';
+  type Role = 'hold' | 'push' | 'patrol' | 'breach'; // (breach: from outside the room, by a door of it, as a team sent in (js/server.ts dispatchGroup): their stack, and what they throw in first)
   interface SideSpec { name: string; wear: string; types: string[]; n: number; at: [number, number]; role: Role; alert?: boolean; slung?: boolean; skill?: number } // (skill: their doctrine's tier, 0-3: js/doctrine.ts; -1 none)
   interface Scenario { desc: string; sides: SideSpec[]; pv?: number; civ?: boolean; T?: number }
   const PIR = (n: number, role: Role, at: [number, number], o: Partial<SideSpec> = {}): SideSpec => Object.assign({ name: 'Pirates', wear: 'pirate', types: ['grunt', 'suspect', 'rusher'], n, at, role }, o);
   const SEC = (n: number, role: Role, at: [number, number], o: Partial<SideSpec> = {}): SideSpec => Object.assign({ name: 'Security', wear: 'civil', types: ['grunt'], n, at, role }, o);
   const SCENARIOS: Record<string, Scenario> = {
+    entry: { desc: 'A pirate fireteam stacks on a door of the court and goes in; four of her security hold the far half. ?util=none|smoke|flash forces what they throw in first', sides: [PIR(4, 'breach', [0, 0.1], { skill: 2 }), SEC(4, 'hold', [0.5, 0.9])] },
     skirmish: { desc: 'Four pirates push in from one end; four of her security hold the other', sides: [PIR(4, 'push', [0.02, 0.22]), SEC(4, 'hold', [0.72, 0.95])] },
     meet: { desc: 'Two fireteams of pirates and security each push for the other end and meet in the middle', sides: [PIR(4, 'push', [0.02, 0.2]), SEC(4, 'push', [0.8, 0.98])] },
     duel: { desc: 'One gunman against one gunman, about 15 m apart, each walking on the other', sides: [PIR(1, 'push', [0.3, 0.34], { types: ['grunt'] }), SEC(1, 'push', [0.66, 0.7])] },
@@ -56,6 +57,7 @@ export const CombatLab = (() => {
     ents: Record<string, Ent>; lastBy: Record<string, string | null>; out: Set<string>; frames: any[]; events: any[]; st: Record<string, Stat>; prev: Map<string, any>; shots: { t: number; e: number; tg: string; f: number[] }[];
     pv: number; sides: SideSpec[]; mapRef: any;
   }
+  let entryDoor: { x: number; z: number } | null = null; // (the door a breaching side's to stack on: outside)
   let run: Run | null = null, runs: Run[] = [], spec: { sc: string; o: any; s: Scenario } | null = null, nRun = 0, loop = false;
 
   // the court: the largest of the ship's halls' rooms on her lower deck (a liner's promenade), else the largest room there is
@@ -83,6 +85,29 @@ export const CombatLab = (() => {
     }
     return out;
   }
+  // a team's start outside the room (role breach): the door of the room nearest its end `at` (shut: they come at it unseen, as an entry
+  // does), and n free cells out past it, 3-10 cells from its outside, apart from each other, none in sight of the room's middle
+  function outside(sv: any, map: LvMap, ri: number, at: [number, number], n: number, used: Set<string>) {
+    const rm = map.rooms[ri], TS = Level.TS, W = map.W, fy = Level.floorMap(map, rm.fl || 0).fy || 0, end = centre(map, ri, at);
+    const inR = (x: number, z: number) => x >= rm.x && x < rm.x + rm.w && z >= rm.z && z < rm.z + rm.h;
+    let best: { ox: number; oz: number; d: number; id: number } | null = null;
+    for (const d of map.doors) {
+      if ((d.fl || 0) !== (rm.fl || 0) || d.kind === 'vault') continue;
+      const tx = Math.floor(d.x / TS), tz = Math.floor(d.z / TS), nx = d.axis === 'x' ? 1 : 0, nz = 1 - nx;
+      const a = inR(tx + nx, tz + nz), b = inR(tx - nx, tz - nz); if (a === b) continue;
+      const ox = a ? tx - nx : tx + nx, oz = a ? tz - nz : tz + nz, dd = Math.hypot(d.x - end.x, d.z - end.z);
+      if (map.t[oz * W + ox] !== 0) continue;
+      if (!best || dd < best.d) best = { ox, oz, d: dd, id: d.id };
+    }
+    if (!best) return spots(map, ri, at, n, used);
+    sv.setDoor(best.id, false); { const dr = map.doors.find((d) => d.id === best!.id); if (dr) entryDoor = { x: dr.x, z: dr.z }; }
+    const mid = centre(map, ri, [0.5, 0.5]);
+    const dist = new Map<number, number>(), Q = [best.oz * W + best.ox]; dist.set(Q[0], 0);
+    for (let h = 0; h < Q.length; h++) { const i = Q[h], x = i % W, z = (i / W) | 0, di = dist.get(i)!; if (di >= 10) continue; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Z = z + dz, j = Z * W + X; if (X < 0 || Z < 0 || X >= W || Z >= map.H || dist.has(j) || map.t[j] !== 0 || inR(X, Z)) continue; dist.set(j, di + 1); Q.push(j); } }
+    const c = [...dist].filter(([i, d]) => d >= 3 && !Level.los(map, (i % W + 0.5) * TS, fy + 1.5, (((i / W) | 0) + 0.5) * TS, mid.x, fy + 1.5, mid.z)).map(([i]) => i).sort(() => Math.random() - 0.5), out: { x: number; y: number; z: number }[] = [];
+    for (const gap of [2, 1, 0]) { for (const i of c) { if (out.length >= n) break; const x = i % W, z = (i / W) | 0, k = x + ',' + z; if (used.has(k) || [...used].some((u) => { const [ux, uz] = u.split(',').map(Number); return Math.abs(ux - x) + Math.abs(uz - z) < gap; })) continue; used.add(k); out.push({ x: (x + 0.5) * TS, y: fy, z: (z + 0.5) * TS }); } if (out.length >= n) break; }
+    return out;
+  }
   function centre(map: LvMap, ri: number, at: [number, number]) {
     const rm = map.rooms[ri], TS = Level.TS, f = (at[0] + at[1]) / 2, lx = rm.w >= rm.h;
     return { x: (lx ? rm.x + rm.w * f : rm.x + rm.w / 2) * TS, z: (lx ? rm.z + rm.h / 2 : rm.z + rm.h * f) * TS, y: Level.floorMap(map, rm.fl || 0).fy || 0 };
@@ -95,7 +120,7 @@ export const CombatLab = (() => {
       const k = keys[i];
       if (o[k] != null && +o[k] >= 0) sd.n = Math.min(16, +o[k] | 0);
       if (o['t' + k]) { const ts = String(o['t' + k]).split(',').filter((t) => (ENEMIES as any)[t] && !(ENEMIES as any)[t].civ); if (ts.length) sd.types = ts; }
-      if (o['r' + k] && ['hold', 'push', 'patrol'].includes(o['r' + k])) sd.role = o['r' + k];
+      if (o['r' + k] && ['hold', 'push', 'patrol', 'breach'].includes(o['r' + k])) sd.role = o['r' + k];
       if (o['w' + k] && ['pirate', 'civil', 'navy'].includes(o['w' + k])) sd.wear = o['w' + k];
       if (o['k' + k] != null && o['k' + k] !== '') sd.skill = Math.max(-1, Math.min(3, +o['k' + k] | 0));
       else if (o.k != null && o.k !== '') sd.skill = Math.max(-1, Math.min(3, +o.k | 0));
@@ -117,7 +142,7 @@ export const CombatLab = (() => {
     const used = new Set<string>(), pv = s.pv == null ? -1 : s.pv, cs = s.sides.map((sd) => centre(map, ri, sd.at));
     const R: Run = { i: nRun++, sc: spec.sc, t: 0, tNext: 0, over: null, why: null, winner: null, ents: {}, lastBy: {}, out: new Set(), frames: [], events: [], st: {}, prev: new Map(), shots: [], pv, sides: s.sides, mapRef: map };
     s.sides.forEach((sd, si) => {
-      const ps = spots(map, ri, sd.at, sd.n, used), foe = cs.find((_, j) => j !== si) || cs[si];
+      const ps = sd.role === 'breach' ? outside(sv, map, ri, sd.at, sd.n, used) : spots(map, ri, sd.at, sd.n, used), foe = cs.find((_, j) => j !== si) || cs[si];
       // (the other end, for a push: the other side's middle; with one side, the far end of the room from where they start)
       const to = s.sides.length > 1 ? foe : centre(map, ri, [1 - sd.at[1], 1 - sd.at[0]]);
       ps.forEach((p, k) => {
@@ -131,6 +156,20 @@ export const CombatLab = (() => {
         if (sd.alert) sv.alertEnemy(e, false);
         R.ents[e.id] = { side: si, type, wear: sd.wear, name: e.title || e.def.name, doc: e.doc ? e.doc.name + ' ' + e.doc.tier : '', wpn: e.def.wpn, range: e.def.range, hp0: e.hp, role: sd.role, x0: r2(e.x), z0: r2(e.z) };
       });
+    });
+    // a side breaching: one team, its highest-ranked leading, sent into the room on the other side's middle (js/server.ts dispatchGroup:
+    // a stack on a door of it, and what they throw in first: stackUtil, forced by ?util=none|smoke|flash)
+    sv.utilForce = ['none', 'smoke', 'flash'].includes(o && o.util) ? o.util : null; sv.clock = sv.clock || 0;
+    s.sides.forEach((sd, si) => {
+      if (sd.role !== 'breach') return;
+      const who = [...sv.enemies.values()].filter((e: any) => e.side === si && R.ents[e.id]); if (!who.length) return;
+      const l = who.slice().sort((a: any, b: any) => (b.rank || 0) - (a.rank || 0))[0];
+      for (const e of who) { e.team = l.id; e.post = null; }
+      // (sent into the room by its door: a spot a few metres in past it, toward the room's middle, so it's that door they stack on (a
+      // room's ways in are the doors near where they're sent: js/server.ts dispatchGroup), and from there the fight)
+      const mid = centre(map, ri, [0.5, 0.5]), dd = entryDoor ? Math.hypot(mid.x - entryDoor.x, mid.z - entryDoor.z) || 1 : 1;
+      const foe = entryDoor ? { x: entryDoor.x + (mid.x - entryDoor.x) / dd * 4, y: mid.y, z: entryDoor.z + (mid.z - entryDoor.z) / dd * 4 } : cs.find((_, j) => j !== si) || cs[si];
+      sv.dispatchGroup(foe, who, l.id, (m: string) => sv.logCall(l, m), entryDoor);
     });
     // where you stand: your side's end of the room (or, with a side of your own and none of theirs, the near end), facing down it
     const pAt = pv >= 0 ? (pv < s.sides.length ? spots(map, ri, s.sides[pv].at, 1, used)[0] : spots(map, ri, [0.03, 0.12], 1, used)[0]) : null;

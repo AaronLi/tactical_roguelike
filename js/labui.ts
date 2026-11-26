@@ -28,7 +28,7 @@ export const LabUI = (() => {
   // free camera when you're on nobody's side; the kit
   function prime(q: URLSearchParams) {
     sc = q.get('lab') || 'skirmish'; if (!CombatLab.SCENARIOS[sc]) sc = 'skirmish';
-    for (const k of ['a', 'b', 'c', 'ta', 'tb', 'tc', 'ra', 'rb', 'rc', 'wa', 'wb', 'wc', 'alert', 'civ', 'T', 'pv', 'loop']) if (q.has(k)) o[k] = q.get(k) === '' ? 1 : q.get(k);
+    for (const k of ['a', 'b', 'c', 'ta', 'tb', 'tc', 'ra', 'rb', 'rc', 'wa', 'wb', 'wc', 'alert', 'civ', 'T', 'pv', 'loop', 'util']) if (q.has(k)) o[k] = q.get(k) === '' ? 1 : q.get(k);
     if (!q.has('board') && !q.has('assault')) q.set('board', 'large');
     if (!q.has('seed')) q.set('seed', '9');
     if (!q.has('hull')) q.set('hull', '3');

@@ -2658,7 +2658,7 @@ export const Server = {
     return (l.radioT || 0) > 0;
   },
   // A group sent to clear round a spot (T): each by its own way in (the doors round it), pushing or holding, then searching outward (orderStep)
-  dispatchGroup(T: { x: number; y: number; z: number }, who: Enemy[], by: number, log?: (m: string) => void) {
+  dispatchGroup(T: { x: number; y: number; z: number }, who: Enemy[], by: number, log?: (m: string) => void, prefer?: { x: number; z: number } | null) { // (prefer: the door to stack on, if it's one of the room's: the combat lab's entry)
     const c = this.clock, map = this.map!, L = Level, TS = L.TS, R = this.RADIO, fT = this.flowTo(T.x, T.y, T.z);
     // the ways in
     const entries: OrderSpot[] = [], want = Math.min(5, Math.max(2, Math.ceil(who.length / 2)));
@@ -2726,7 +2726,7 @@ export const Server = {
       let door = doorQ[0], ds = 1e9;
       for (const q of doorQ) {
         const gs = stackers.map((e) => this.flowDist(q.flow, e.x, e.y || 0, e.z)).filter((g) => g >= 0); if (!gs.length) continue;
-        const sc = gs.reduce((a, b) => a + b, 0) / gs.length + (taken.has(q) ? 25 : 0) + this.DOOR_SPREAD.USED * (this.doorUse.get(this.doorKey(room, q)) || 0) + Math.random() * this.DOOR_SPREAD.RAND; if (sc < ds) { ds = sc; door = q; }
+        const sc = (prefer && Math.hypot(q.x - prefer.x, q.z - prefer.z) < 1 ? -1000 : 0) + gs.reduce((a, b) => a + b, 0) / gs.length + (taken.has(q) ? 25 : 0) + this.DOOR_SPREAD.USED * (this.doorUse.get(this.doorKey(room, q)) || 0) + Math.random() * this.DOOR_SPREAD.RAND; if (sc < ds) { ds = sc; door = q; }
       }
       const order = stackers.map((e) => ({ e, g: this.flowDist(door.flow, e.x, e.y || 0, e.z) })).filter((a) => a.g >= 0).sort((a, b) => (b.e.def.shield ? 1 : 0) - (a.e.def.shield ? 1 : 0) || a.g - b.g).map((a) => a.e); // (one with a shield the point man)
       const grp: StackGrp = { by, ids: order.map((e) => e.id), ready: new Set(), first: null, go: null, at: c, inside: new Set(), cleared: false, room };
@@ -2930,10 +2930,11 @@ export const Server = {
   // (FLASH_BLIND); one of each a team a level at most. They go in once it's done its work: a flashbang's bang (GO.flash s after it's
   // gone off), smoke built up a while (GO.smoke s). Whether one was thrown, and when to go.
   UTIL: { BIG: 45, IN: [3, 6.5], KNOWN: 25, FLASH_KNOWN: 0.75, SMOKE_BLIND: 0.45, FLASH_BLIND: 0.2, FUSE: { flash: 1.5, smoke: 1.4 }, GO: { flash: 0.15, smoke: 2.5 } },
+  utilForce: null as null | 'none' | 'smoke' | 'flash', // (the combat lab's: what a team throws in first, whatever it'd choose)
   utilQ: [] as { at: number; kind: 'flash' | 'smoke'; p: number[]; spare: number }[],
   stackUtil(q: StackGrp): { goAt: number; kind: 'flash' | 'smoke' } | null {
     const map = this.map!, L = Level, TS = L.TS, U = this.UTIL, c = this.clock, rm = q.room >= 0 && map.rooms ? map.rooms[q.room] : null;
-    if (!rm || rm.w * rm.h * TS * TS < U.BIG) return null;
+    if (!rm || rm.w * rm.h * TS * TS < U.BIG || this.utilForce === 'none') return null;
     const l = this.enemies.get(q.by), used = (l && (l.utilN || (l.utilN = {}))) || {};
     const team = q.ids.map((id) => this.enemies.get(id)).filter((e): e is Enemy => !!e && this.able(e));
     const thrower = team.find((e) => e.armed && !e.def.shield && !e.def.civ); if (!thrower || !thrower.order) return null;
@@ -2942,6 +2943,7 @@ export const Server = {
     const r = Math.random();
     let kind: 'flash' | 'smoke' | null = known ? (r < U.FLASH_KNOWN ? 'flash' : null) : r < U.SMOKE_BLIND ? 'smoke' : r < U.SMOKE_BLIND + U.FLASH_BLIND ? 'flash' : null;
     if (kind && used[kind]) kind = kind === 'flash' && !known && !used.smoke ? 'smoke' : null; // (that one's gone: the other, if it'll do)
+    if (this.utilForce) kind = used[this.utilForce] ? null : this.utilForce; // (the combat lab's ?util=smoke|flash: js/combatlab.ts; one a team still)
     if (!kind) { this.logCall(l || thrower, `big room: nothing in first${known ? ' (they know someone is in it)' : ''}`); return null; }
     // where: from the door it stacked on, on into the room toward its middle
     const ent = thrower.order.entry, fy = L.floorMap(map, rm.fl || 0).fy || 0, cx = (rm.x + rm.w / 2) * TS, cz = (rm.z + rm.h / 2) * TS;
@@ -2956,6 +2958,7 @@ export const Server = {
     const fuse = U.FUSE[kind];
     SvNet.broadcast({ t: 'nade', id: 'enemy', e: thrower.id, p: p.map(r2), v: v.map(r2), fuse, k: kind, en: 1 });
     this.utilQ.push({ at: c + fuse, kind, p: [tx, fy + 0.1, tz], spare: q.by });
+    CombatLab.skill(this, thrower, kind === 'smoke' ? 'smokeIn' : 'flashIn'); // (counted: js/combatlab.ts)
     this.logCall(l || thrower, `big room: ${kind === 'flash' ? 'flashbang' : 'smoke'} in first (#${thrower.id})${known ? ', they know someone is in it' : ''}`);
     return { goAt: c + fuse + U.GO[kind], kind };
   },
