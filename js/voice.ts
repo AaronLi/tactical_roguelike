@@ -35,7 +35,7 @@ export interface Pose {
 // contour: the pitch over the utterance instead of its usual falling line and stresses, [share of the way through, times the pitch] points
 // (a yell's rise and break, a moan's sag); amp: its loudness the same way; breath: how much air's in the voice (1 as it is)
 // a timing rule (Voice.RULES, in voice.ts's plan): which sound, picked out by a pattern, and what's done to its length
-export type Rule = { when: string; x?: number; min?: number; why?: string };
+export type Rule = { when: string; x?: number; min?: number; to?: string; why?: string }; // to: the sound said instead (phonemes, space-separated; '' drops it)
 export interface VoiceOpts { rules?: Rule[]; baseRules?: Rule[]; loss?: [number, number][]; contour?: [number, number][]; amp?: [number, number][]; breath?: number; timing?: 'syllable' | 'phoneme'; sr?: number; size?: number; pitch?: number; tense?: number; loud?: number; seed?: number; rate?: number; accent?: string; } // rate: how fast it's said (1: a syllable 0.25 s; default 1.7, about 0.15 s: fast, clipped)
 export const Voice = (() => {
   const N = 44, NOSE = 28, NOSE_AT = 17, NOSE_GAIN = 2.5; // tract segments, nose segments, where the nose branches off; the nostrils' sound against the lips' (at 1 an m or n was 13-15 dB under the vowel and lost in "I'm pinned"; 2.5: about 9)
@@ -112,8 +112,29 @@ export const Voice = (() => {
   type Rw = [string, number, Partial<Pose>?][];
   interface Accent { rules?: Rule[]; len: number; rate: number; twang: number; pa: number; fall: number; rw: Record<string, Rw>; always: string[] }
   const UF: Partial<Pose> = { ti: 29, td: 0.75, lip: 0.65 }, UUF: Partial<Pose> = { ti: 25.5, td: 0.85, lip: 0.9 }; // (u and U fronted: F2 about 1450 and 1390, fitted)
+  const GLIDES: Record<string, Rw> = { aI: [['a', 0.55], ['I', 0.45]], aU: [['a', 0.55], ['U', 0.45]], OI: [['O', 0.5], ['I', 0.5]] };
   const ACCENTS: Record<string, Accent> = {
-    general: { len: 1.15, rate: 1, twang: 0, pa: 0.06, fall: 0, always: ['aI', 'aU', 'OI'], rw: { aI: [['a', 0.55], ['I', 0.45]], aU: [['a', 0.55], ['U', 0.45]], OI: [['O', 0.5], ['I', 0.5]] } },
+    general: { len: 1.15, rate: 1, twang: 0, pa: 0.06, fall: 0, always: ['aI', 'aU', 'OI'], rw: GLIDES },
+    // the factions' (js/barks.ts voiceOf):
+    // security: drilled radio talk. Quick and level (a small pitch accent, vowels kept short), every sound said, a stop at the end
+    // of a phrase cut short and crisp
+    security: { len: 1.05, rate: 1.06, twang: 0, pa: 0.035, fall: 0, always: ['aI', 'aU', 'OI'], rw: GLIDES, rules: [
+      { when: '[stop+coda+final]', x: 0.8, why: 'clipped: a final stop cut short' },
+      { when: '[V+unstressed]', x: 0.9 },
+    ] },
+    // pirate: rough dockside talk. The g dropped from -ing ("takin'"), the h from the start of a syllable ("'is 'ead"), th said as t
+    // or d ("dere", "somet'in'"), "eye" as a long "ah"; a slower drawl with a wider tune that falls through the long vowels, and an r
+    // after a vowel leaned on
+    pirate: {
+      len: 1.3, rate: 0.95, twang: 0.05, pa: 0.1, fall: 0.06, always: ['aI', 'aU', 'OI'],
+      rw: { aI: [['a', 0.85], ['ae', 0.15]], aU: [['ae', 0.5], ['U', 0.5]], OI: [['O', 0.5], ['I', 0.5]] },
+      rules: [
+        { when: 'I [N+unstressed]', to: 'n', why: "the g dropped: takin', somet'in'" },
+        { when: '[h+onset]', to: '', why: "the h dropped: 'is 'ead" },
+        { when: '[D]', to: 'd', why: 'dis, dere' }, { when: '[T]', to: 't', why: "somet'in'" },
+        { when: 'V [r+coda]', x: 1.6, why: 'an r after a vowel leaned on' },
+      ],
+    },
     southern: {
       len: 1.45, rate: 0.92, twang: 0.12, pa: 0.11, fall: 0.07, always: ['o', 'u', 'U', 'aI', 'aU', 'OI'],
       rw: {
@@ -237,7 +258,8 @@ export const Voice = (() => {
   //               syllable); stressed unstressed (its syllable's vowel); final (in the phrase's last syllable, before a pause or the
   //               end); first (its first); * anything
   //   #           the edge of the phrase (its start or end, or a pause)
-  // x multiplies the length; min (seconds) is a floor after. A length given in the string ("n:0.4") is left alone.
+  // x multiplies the length; min (seconds) is a floor after. A length given in the string ("n:0.4") is left alone. Or to: what's said
+  // instead (an accent's sounds: "I [N+unstressed]" to n is "takin'"; '' drops it), done first, before anything's timed.
   //   { when: '[n+coda+final]', x: 3 }       a phrase's last n held three times as long ("I'm pinnnned")
   //   { when: '[V] nasal', x: 1.2 }          a vowel before a nasal a little longer
   //   { when: 'aI [m]', min: 0.08 }          the m after "I" at least 80 ms
@@ -291,19 +313,35 @@ export const Voice = (() => {
       default: return t.ph === f;
     }
   }
-  // rules as text, one to a line: the pattern, then x<factor> and/or min<seconds> ("[n+coda+final] x3", "aI [m] min0.09"); // a comment
+  // rules as text, one to a line: the pattern, then x<factor> and/or min<seconds>, or >ph (said instead: >n, >d,@ for two, >- dropped) ("[n+coda+final] x3", "aI [m] min0.09"); // a comment
   function rulesFrom(text: string): Rule[] {
     const out: Rule[] = [];
     for (const raw of text.split('\n')) {
       const line = raw.replace(/\/\/.*$/, '').trim(); if (!line) continue;
       const r: Rule = { when: '' }, pat: string[] = [];
-      for (const w of line.split(/\s+/)) { const mx = /^[x×*](\d*\.?\d+)$/.exec(w), mn = /^min(\d*\.?\d+)$/.exec(w); if (mx) r.x = +mx[1]; else if (mn) r.min = +mn[1]; else pat.push(w); }
+      for (const w of line.split(/\s+/)) { const mx = /^[x×*](\d*\.?\d+)$/.exec(w), mn = /^min(\d*\.?\d+)$/.exec(w), to = /^>(.*)$/.exec(w); if (mx) r.x = +mx[1]; else if (mn) r.min = +mn[1]; else if (to) r.to = to[1] === '-' ? '' : to[1].split(',').join(' '); else pat.push(w); }
+      if (r.to) for (const p of r.to.split(/\s+/)) if (p && !PH[p]) throw new Error('voice: no phoneme ' + p);
       r.when = pat.join(' '); parseRule(r.when); // (an unknown feature throws here)
       out.push(r);
     }
     return out;
   }
+  // the rules that change the sounds (to): each sound the first that matches it, all matched against the sounds as they were
+  function applySubs(toks: RTok[], rules: Rule[]): RTok[] {
+    const subs = rules.filter((r) => r.to != null); if (!subs.length) return toks;
+    syllabify(toks);
+    const at = (k: number) => (k >= 0 && k < toks.length && toks[k].ph !== '_' ? toks[k] : null);
+    const m = (t: RTok | null, item: string[][]) => item.some((alt) => alt.every((f) => feat(t, f)));
+    const out: RTok[] = [];
+    toks.forEach((t, k) => {
+      const ru = t.ph === '_' ? null : subs.find((r) => { const { items, at: ti } = parseRule(r.when); return items.every((it, j) => m(at(k + j - ti), it)); });
+      if (!ru) { out.push(t); return; }
+      for (const p of ru.to!.split(/\s+/).filter(Boolean)) { const vowel = PH[p].kind === 'vowel'; out.push({ ...t, ph: p, vowel, stressed: vowel && t.stressed }); }
+    });
+    return out;
+  }
   function applyRules(toks: RTok[], rules: Rule[]) {
+    rules = rules.filter((r) => r.to == null);
     const at = (k: number) => (k >= 0 && k < toks.length && toks[k].ph !== '_' ? toks[k] : null); // (a pause or the ends: the phrase's edge, #)
     const m = (t: RTok | null, item: string[][]) => item.some((alt) => alt.every((f) => feat(t, f)));
     const mult = toks.map(() => 1), floor = toks.map(() => 0);
@@ -329,12 +367,14 @@ export const Voice = (() => {
     const items: It[] = []; let g = 0;
     // the phonemes, their stresses
     type Tok = RTok;
-    const toks: Tok[] = seq.map((s) => {
+    const allRules = [...(o.baseRules ?? RULES), ...(acc.rules || []), ...(o.rules || [])];
+    let toks: Tok[] = seq.map((s) => {
       let ph = Array.isArray(s) ? s[0] : s; const given = Array.isArray(s) ? s[1] : null, st = ph.startsWith("'"); if (st) ph = ph.slice(1);
       if (!PH[ph] && ph !== '_') throw new Error('voice: no phoneme ' + ph);
       const vowel = !!PH[ph] && PH[ph].kind === 'vowel';
       return { ph, given, vowel, stressed: vowel && (marked ? st : ph !== '@'), dur: 0, pos: 'onset', final: false, first: false, sylSt: false };
     });
+    toks = applySubs(toks, allRules); // (an accent's sounds first: what's said, then how long)
     const pace = rate * acc.rate;
     // each one's own length: the table's, a stressed vowel the accent's longer, an unstressed one shorter (phoneme timing, and what
     // syllable timing shares a syllable's time by)
@@ -362,7 +402,7 @@ export const Voice = (() => {
       }
     }
     // then the timing rules (RULES, the accent's, the caller's): a filter over the phonemes, each stretching what its pattern picks out
-    applyRules(toks, [...(o.baseRules ?? RULES), ...(acc.rules || []), ...(o.rules || [])]);
+    applyRules(toks, allRules);
     for (const k of toks) {
       const ph = k.ph, dur = ph === '_' ? (k.given ?? PAUSE) : (k.given ?? k.dur); // (a pause is its own length, whatever the pace)
       const rw = k.vowel && acc.rw[ph] && (k.stressed || acc.always.includes(ph)) ? acc.rw[ph] : null;

@@ -19,7 +19,7 @@ Each kind needs its own cooldown (per speaker and per team), so a fight doesn't 
 
 ## Voices: by body
 
-Each NPC speaks with their body's voice (`js/barks.ts` BODY): the body the rig draws them with (`js/humanpick.ts`, from their id), ten men's and ten women's. Per body: pitch, size (the tract's length), tenseness and breath. Women's voices are near an octave up, with tracts 8–16% shorter and more breath; older bodies are lower and rougher; big ones deeper. Then a little of each person's own from their id, so two NPCs with the same body don't sound the same, and the faction's (pirates laxer and quicker). Half the NPCs come out women.
+Each NPC speaks with their body's voice (`js/barks.ts` BODY): the body the rig draws them with (`js/humanpick.ts`, from their id), ten men's and ten women's. Per body: pitch, size (the tract's length), tenseness and breath. Women's voices are near an octave up, with tracts 8–16% shorter and more breath; older bodies are lower and rougher; big ones deeper. Then a little of each person's own from their id, so two NPCs with the same body don't sound the same, and the faction's (pirates laxer and quicker). Half the NPCs come out women. Each faction has its accent (docs/npc-voice.md Accents): security's clipped and level, the pirates' rough, dropping their g's and h's and saying th as t or d.
 
 ## Being hurt
 

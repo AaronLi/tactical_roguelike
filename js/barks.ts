@@ -116,7 +116,7 @@ export const Barks = (() => {
   function voiceOf(id: number, fac: 'sec' | 'pir', loud: boolean): VoiceOpts {
     const [p0, z0, t0, br] = BODY[bodyOf(id)] || BODY.m01, a = hash(id), b = hash(id + 7919), c = hash(id + 104729);
     const pitch = p0 * (0.95 + a * 0.1), size = z0 * (0.98 + b * 0.04), tense = t0 + (c - 0.5) * 0.06 - (fac === 'pir' ? 0.05 : 0);
-    return { pitch: loud ? pitch * 1.18 : pitch, size, tense: loud ? Math.min(0.92, tense + 0.08) : tense, breath: br, rate: fac === 'pir' ? 1.85 : 1.75, seed: id };
+    return { pitch: loud ? pitch * 1.18 : pitch, size, tense: loud ? Math.min(0.92, tense + 0.08) : tense, breath: br, rate: fac === 'pir' ? 1.85 : 1.75, accent: fac === 'pir' ? 'pirate' : 'security', seed: id };
   }
   // ---- the sounds of being hurt, a few of each (one picked by who and when), as a voice makes them: a vowel or a hum with its own
   // pitch and loudness over it (the contour and amp points, js/voice.ts), whoever's voice it is (a woman's cry is hers). The
@@ -148,7 +148,7 @@ export const Barks = (() => {
   };
   function painOf(kind: PainKind, e: number, t: number, fac: 'sec' | 'pir'): Bark {
     const set = PAIN[kind], P = set.v[Math.floor(hash(e * 31 + Math.round(t * 10)) * set.v.length)], v = voiceOf(e, fac, false);
-    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1 };
+    const vox: VoiceOpts = { ...v, contour: P.contour, amp: P.amp, tense: Math.max(0.3, Math.min(0.95, (v.tense ?? 0.75) + (P.tense || 0))), breath: (v.breath ?? 1) * (P.breath || 1), loud: P.loud ?? 1, rate: 1, accent: 'general' }; // (a cry has no accent: its h kept)
     return { t, e, kind, text: set.sub, ph: P.ph, radio: false, loud: kind === 'yell' || kind === 'death', fac, vox };
   }
   const facOf = (wear: string): 'sec' | 'pir' => (wear === 'pirate' ? 'pir' : 'sec');

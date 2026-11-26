@@ -63,7 +63,7 @@ A pattern is items in a row. The one in `[brackets]` is the sound changed; the o
 | `*` | anything |
 | `#` | the edge of the phrase |
 
-Then `x` (a factor) and/or `min` (a floor, seconds). The built-in rules (`Voice.RULES`), as speech has them:
+Then `x` (a factor) and/or `min` (a floor, seconds), or `to`: the sound said instead (as text `>n`, `>d,@` for two, `>-` to drop it). Those change what's said, before anything's timed; an accent's sounds are made this way. The built-in rules (`Voice.RULES`), as speech has them:
 
 | Rule | Why |
 |---|---|
@@ -109,6 +109,16 @@ It's on a checkbox in `voice.html`, and `--radio` in the tool.
 `accent` (`js/voice.ts` ACCENTS) is what an accent does to the phonemes and the tune. Mark a stressed vowel with `'` (`k 'O n t 'ae k t`); with no marks, every full vowel counts as stressed.
 
 - **general:** stressed vowels a little long (×1.15), unstressed ×0.8, a pitch accent on each stressed vowel (a 6% rise and fall). The diphthongs glide: aI as a to I, aU as a to U, OI as O to I.
+- **security** (the security faction's, js/barks.ts voiceOf): drilled radio talk. Quick (×1.06) and level (a 3.5% pitch accent), vowels kept short (stressed ×1.05, unstressed a further ×0.9), and a stop at the end of a phrase cut short (×0.8): "contact" in 0.33 s against general's 0.39.
+- **pirate** (the pirates'): rough dockside talk, mostly as rules that change the sounds (below):
+  - the g dropped from -ing: `I [N+unstressed] >n` ("takin'");
+  - the h dropped from a syllable's start: `[h+onset] >-` ("keep 'is 'ead down", "dere 'e is");
+  - th said as t or d: `[D] >d`, `[T] >t` ("somet'in'");
+  - "eye" nearly a plain "ah";
+  - an r after a vowel leaned on (×1.6);
+  - a slower drawl (stressed vowels ×1.3, pace ×0.95) with a wider tune (10%) falling through the long vowels, and a touch of twang.
+
+A cry or moan has no accent (its h kept).
 - **southern** (US):
   - the drawl: stressed vowels ×1.45, and the front ones broken into glides ("tact" as ta-yuhct, "bed" as beh-yuhd, "hid" as hi-yuhd);
   - i and e start lower (I-i, E-i);
