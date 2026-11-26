@@ -583,7 +583,7 @@ export const Server = {
     this.aiMask(this.map);
     this.enemies = new Map(); this.cleared = new Map(); // (new, not cleared: a level context kept holds the one it had, js/server.ts ctxSave)
     this.extract = { active: false, votes: new Set() };
-    this.flow = null; this.flowT = 0; this.wipeT = 0; this.summons = 0; this.contacts.clear(); this.doorUse.clear(); Smoke.clear(); this.nadeT = 8; this.live = [];
+    this.flow = null; this.flowT = 0; this.wipeT = 0; this.summons = 0; this.contacts.clear(); this.doorUse.clear(); Smoke.clear(); this.utilQ = []; this.nadeT = 8; this.live = [];
     this.windT = 0; this.windSend = 0; // (the wind's own clock, from the level's start: windTick)
     this.report = { incap: 0, bleedouts: 0, bleedBy: {}, arrests: 0, rescued: 0, civKilled: 0, unauth: 0, evidence: 0, bodies: 0, stronghold: this.isStronghold() };
     this.evidence = []; // weapons on the floor: { i, wpn, x, z, owner, secured, taken }
@@ -1925,6 +1925,7 @@ export const Server = {
     if (this.phase !== 'level' || !this.map) return;
     this.clock = (this.clock || 0) + dt;
     if (Smoke.count) Smoke.step(this.clock);
+    if (this.utilQ.length) this.utilTick();
     SpaceSv.tick(dt);
     if (this.phase !== 'level') return;
     this.windTick(dt);
@@ -2916,8 +2917,56 @@ export const Server = {
     const firsts = all.map((q) => q.first).filter((f): f is number => f != null);
     const ready = all.every((q) => left(q) === 0) || (firsts.length > 0 && c > Math.min(...firsts) + S.WAIT) || all.some((q) => c > q.at + S.MAX);
     if (!ready) return;
+    // (into a big room: a flashbang or a smoke grenade through the door first, maybe, and in once it's done its work: stackUtil)
+    for (const q of all) if (q.util === undefined) q.util = this.stackUtil(q);
+    if (all.some((q) => q.util && c < q.util.goAt)) return;
     const lead = all.map((q) => this.enemies.get(q.by)).filter((l): l is Enemy => !!l).sort((a, b) => (b.rank || 0) - (a.rank || 0))[0];
     for (const q of all) { q.go = c; const l = this.enemies.get(q.by); if (l) this.logCall(l, all.length > 1 ? `GO${lead && lead !== l ? ` on #${lead.id}'s word` : ''}, with ${all.filter((o) => o !== q).map((o) => '#' + o.by).join(', ')}` : 'GO'); }
+  },
+  // A team going into a big room (UTIL.BIG m² or more) through a door may throw something in first, its point man, UTIL.IN m or so into
+  // the room past the door (a shut door's cracked open for it): a flashbang where they've reason to think someone's in it (one of them
+  // saw someone there in the last UTIL.KNOWN s), mostly (FLASH_KNOWN), else smoke mostly (SMOKE_BLIND), a flashbang sometimes
+  // (FLASH_BLIND); one of each a team a level at most. They go in once it's done its work: a flashbang's bang (GO.flash s after it's
+  // gone off), smoke built up a while (GO.smoke s). Whether one was thrown, and when to go.
+  UTIL: { BIG: 45, IN: [3, 6.5], KNOWN: 25, FLASH_KNOWN: 0.75, SMOKE_BLIND: 0.45, FLASH_BLIND: 0.2, FUSE: { flash: 1.5, smoke: 1.4 }, GO: { flash: 0.15, smoke: 2.5 } },
+  utilQ: [] as { at: number; kind: 'flash' | 'smoke'; p: number[]; spare: number }[],
+  stackUtil(q: StackGrp): { goAt: number } | null {
+    const map = this.map!, L = Level, TS = L.TS, U = this.UTIL, c = this.clock, rm = q.room >= 0 && map.rooms ? map.rooms[q.room] : null;
+    if (!rm || rm.w * rm.h * TS * TS < U.BIG) return null;
+    const l = this.enemies.get(q.by), used = (l && (l.utilN || (l.utilN = {}))) || {};
+    const team = q.ids.map((id) => this.enemies.get(id)).filter((e): e is Enemy => !!e && this.able(e));
+    const thrower = team.find((e) => e.armed && !e.def.shield && !e.def.civ); if (!thrower || !thrower.order) return null;
+    const inRoom = (x: number, z: number) => x >= rm.x * TS && x < (rm.x + rm.w) * TS && z >= rm.z * TS && z < (rm.z + rm.h) * TS;
+    const known = team.some((e) => e.lastSeen && inRoom(e.lastSeen.x, e.lastSeen.z) && c - (e.sawAt ?? -99) < U.KNOWN);
+    const r = Math.random();
+    let kind: 'flash' | 'smoke' | null = known ? (r < U.FLASH_KNOWN ? 'flash' : null) : r < U.SMOKE_BLIND ? 'smoke' : r < U.SMOKE_BLIND + U.FLASH_BLIND ? 'flash' : null;
+    if (kind && used[kind]) kind = kind === 'flash' && !known && !used.smoke ? 'smoke' : null; // (that one's gone: the other, if it'll do)
+    if (!kind) { this.logCall(l || thrower, `big room: nothing in first${known ? ' (they know someone is in it)' : ''}`); return null; }
+    // where: from the door it stacked on, on into the room toward its middle
+    const ent = thrower.order.entry, fy = L.floorMap(map, rm.fl || 0).fy || 0, cx = (rm.x + rm.w / 2) * TS, cz = (rm.z + rm.h / 2) * TS;
+    const dd = Math.hypot(cx - ent.x, cz - ent.z) || 1, reach = Math.min(dd, U.IN[0] + Math.random() * (U.IN[1] - U.IN[0]));
+    let tx = ent.x + (cx - ent.x) / dd * reach, tz = ent.z + (cz - ent.z) / dd * reach;
+    if (!inRoom(tx, tz)) { tx = cx; tz = cz; }
+    const door = map.doors.find((d) => Math.hypot(d.x - ent.x, d.z - ent.z) < 0.8);
+    if (door && !door.open && !door.fallen) this.setDoor(door.id, true); // (cracked open for it)
+    used[kind] = (used[kind] || 0) + 1;
+    const s = thrower.def.scale, p = [thrower.x, (thrower.y || 0) + 1.5 * s, thrower.z], dx = tx - p[0], dz = tz - p[2], d = Math.hypot(dx, dz);
+    const T = G_U.clamp(d / 9, 0.45, 1.1), g = 18, v = [dx / T, (fy + 0.3 - p[1] + 0.5 * g * T * T) / T, dz / T], r2 = (x: number) => Math.round(x * 100) / 100;
+    const fuse = U.FUSE[kind];
+    SvNet.broadcast({ t: 'nade', id: 'enemy', e: thrower.id, p: p.map(r2), v: v.map(r2), fuse, k: kind, en: 1 });
+    this.utilQ.push({ at: c + fuse, kind, p: [tx, fy + 0.1, tz], spare: q.by });
+    this.logCall(l || thrower, `big room: ${kind === 'flash' ? 'flashbang' : 'smoke'} in first (#${thrower.id})${known ? ', they know someone is in it' : ''}`);
+    return { goAt: c + fuse + U.GO[kind] };
+  },
+  // the stacks' grenades going off (stackUtil): a flashbang's flash and bang (its own team, behind the wall and turned away, hardly touched:
+  // flashbang spare), a smoke grenade's cloud (here and on every screen)
+  utilTick() {
+    const c = this.clock;
+    for (const u of this.utilQ.filter((u) => c >= u.at)) {
+      if (u.kind === 'flash') this.flashbang(u.p, null, null, u.spare);
+      else if (this.map) { Smoke.add(this.map, u.p[0], u.p[1], u.p[2], c); this.hear(u.p[0], u.p[2], 8, u.p[1]); SvNet.broadcast({ t: 'smoke', id: 'enemy', p: u.p }); }
+    }
+    this.utilQ = this.utilQ.filter((u) => c < u.at);
   },
   // On a breach that's not done (stacking for it, or going in): a fight on the way doesn't end it (resumeBreach)
   inBreach(o: Order) { const g = o.entry.grp; return !!g && !g.cleared && !!o.slot && (o.phase === 'approach' || o.phase === 'stack' || o.phase === 'breach' || o.phase === 'clear'); },
@@ -3616,7 +3665,7 @@ export const Server = {
   // by: where the thrower stood (what the suspects know of where it came from); id: who threw it. Each bang has its number (n), kept on
   // those it blinds (flashId), so a kill of one while they're still blind says which (js/highlights.ts: the bang shown before it)
   flashN: 0,
-  flashbang(p: number[], by?: number[] | null, id?: string | null) {
+  flashbang(p: number[], by?: number[] | null, id?: string | null, spare?: number) { // (spare: a team that threw it, round the door: hardly touched)
     const [x, y, z] = p, F = this.FLASH, U = G_U, n = ++this.flashN;
     const field = this.soundField(x, z, y), yaws = new Map<Enemy, number>();
     for (const e of this.enemies.values()) yaws.set(e, e.yaw); // (which way they were facing as the flash went off: the bang's what turns them)
@@ -3628,6 +3677,7 @@ export const Server = {
       if (q.k < 0.04) continue;
       let k = q.k;
       if (e.def.boss) k *= 0.5; else k *= U.lerp(1, Math.min(1, e.def.steady == null ? 1 : e.def.steady + 0.35), 0.8);
+      if (spare != null && e.team === spare) k *= 0.15;
       const stun = U.lerp(F.STUN[0], F.STUN[1], k), rec = U.lerp(F.REC[0], F.REC[1], k);
       this.flashLog.push({ id: e.id, type: e.type, civ: !!e.def.civ, d: +q.d.toFixed(1), see: q.see, face: q.face, path: +q.path.toFixed(1), k: +k.toFixed(2), stun: +stun.toFixed(1), rec: +rec.toFixed(1), state: e.state });
       this.stun(e, k, stun, rec, n, by);
