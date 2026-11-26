@@ -1372,7 +1372,7 @@ export const Server = {
   kickDoor(d: Door) {
     this.setDoor(d.id, true, true);
     // a double door: both leaves go (the second leaf is the one flagged mirror, right after its partner)
-    const partner = d.mirror ? this.map!.doors[d.id - 1] : this.map!.doors[d.id + 1] && this.map!.doors[d.id + 1].mirror ? this.map!.doors[d.id + 1] : null;
+    const partner = this.leafOf(d);
     if (partner) this.setDoor(partner.id, true, true);
     const field = this.soundField(d.x, d.z, d.fy || 0);
     for (const e of this.enemies.values()) {
@@ -2929,6 +2929,8 @@ export const Server = {
     if (all.some((q) => q.util && c < q.util.goAt)) return;
     const lead = all.map((q) => this.enemies.get(q.by)).filter((l): l is Enemy => !!l).sort((a, b) => (b.rank || 0) - (a.rank || 0))[0];
     for (const q of all) if (q.util && q.util.kind === 'smoke') this.smokeIn(q); // (behind their smoke: each to cover of his own in it, not the corners)
+    // (the door opened from the stack, beside it, as they go: not by the point man walking into it)
+    for (const q of all) for (const id of q.ids) { const m = this.enemies.get(id), en = m && m.order && m.order.entry; if (!en) continue; const d = this.map!.doors.find((dd) => Math.hypot(dd.x - en.x, dd.z - en.z) < 0.8); if (d) this.openWay(d); break; }
     for (const q of all) { q.go = c; const l = this.enemies.get(q.by); if (l) this.logCall(l, all.length > 1 ? `GO${lead && lead !== l ? ` on #${lead.id}'s word` : ''}, with ${all.filter((o) => o !== q).map((o) => '#' + o.by).join(', ')}` : 'GO'); }
   },
   // A team going into a big room (UTIL.BIG m² or more) through a door may throw something in first, its point man, UTIL.IN m or so into
@@ -2958,7 +2960,7 @@ export const Server = {
     let tx = ent.x + (cx - ent.x) / dd * reach, tz = ent.z + (cz - ent.z) / dd * reach;
     if (!inRoom(tx, tz)) { tx = cx; tz = cz; }
     const door = map.doors.find((d) => Math.hypot(d.x - ent.x, d.z - ent.z) < 0.8);
-    if (door && !door.open && !door.fallen) this.setDoor(door.id, true); // (cracked open for it)
+    if (door) this.openWay(door); // (cracked open for it)
     used[kind] = (used[kind] || 0) + 1;
     const s = thrower.def.scale, p = [thrower.x, (thrower.y || 0) + 1.5 * s, thrower.z], dx = tx - p[0], dz = tz - p[2], d = Math.hypot(dx, dz);
     const T = G_U.clamp(d / 9, 0.45, 1.1), g = 18, v = [dx / T, (fy + 0.3 - p[1] + 0.5 * g * T * T) / T, dz / T], r2 = (x: number) => Math.round(x * 100) / 100;
@@ -3022,6 +3024,8 @@ export const Server = {
   },
   // A leader whose team is breaching a room (stacked on it, or in it and not yet clear): he takes no new word till it's clear
   // a noise by one of l's own team (within 4 m of them, of theirs): theirs, not something to go and look at
+  // a shut door opened, both leaves of a double door (one they may open: not a sealed or locked one)
+  openWay(d: LvDoor) { for (const x of [d, this.leafOf(d)]) if (x && !x.open && !x.fallen) this.setDoor(x.id, true); },
   ownNoise(l: Enemy, x: number, y: number, z: number) { for (const o of this.enemies.values()) if ((o === l || o.team === l.id) && this.able(o) && Math.abs((o.y || 0) - y) < 1.5 && Math.hypot(o.x - x, o.z - z) < 4) return true; return false; },
   breaching(l: Enemy) {
     for (const e of this.enemies.values()) { const g = e.order && e.order.entry.grp; if (g && g.by === l.id && !g.cleared && this.able(e)) return true; }

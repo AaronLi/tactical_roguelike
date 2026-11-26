@@ -1,4 +1,5 @@
 'use strict';
+import { Smoke } from './smoke.js';
 import { ENEMIES, WEAPONS } from './data.js';
 import { Doctrine } from './doctrine.js';
 import { Level } from './level.js';
@@ -160,7 +161,7 @@ export const CombatLab = (() => {
     });
     // a side breaching: one team, its highest-ranked leading, sent into the room on the other side's middle (js/server.ts dispatchGroup:
     // a stack on a door of it, and what they throw in first: stackUtil, forced by ?util=none|smoke|flash)
-    sv.utilForce = ['none', 'smoke', 'flash'].includes(o && o.util) ? o.util : null; sv.clock = sv.clock || 0;
+    sv.utilForce = ['none', 'smoke', 'flash'].includes(o && o.util) ? o.util : null; sv.clock = sv.clock || 0; Smoke.clear(); sv.utilQ = []; // (the last fight's smoke gone with it)
     s.sides.forEach((sd, si) => {
       if (sd.role !== 'breach') return;
       const who = [...sv.enemies.values()].filter((e: any) => e.side === si && R.ents[e.id]); if (!who.length) return;

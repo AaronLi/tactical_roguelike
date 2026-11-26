@@ -1105,7 +1105,8 @@ export const Game = {
         G_Me.credits += m.amt;
         if (this.hub) ShopUI.render();
         break;
-      case 'labOn': case 'labEnd': case 'labRec': case 'labTk': LabUI.onMsg(m); break; // (the combat lab's: js/labui.ts)
+      case 'labOn': SmokeFx.clear(); LabUI.onMsg(m); break; // (a fight starting: the last one's smoke gone from the screen)
+      case 'labEnd': case 'labRec': case 'labTk': LabUI.onMsg(m); break; // (the combat lab's: js/labui.ts)
       default: Space.onMsg(m); // (the missions board, the ship, a mission's own things: js/space.ts)
     }
   },
