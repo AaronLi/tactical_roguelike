@@ -9,11 +9,11 @@ import { Barks, type Bark } from './barks.js';
 // distance, through the rooms between, in his room's echo). A radio call from a man on your side (r) is in your ear, over the
 // walkie-talkie, and heard in the air as well when he's near.
 export const BarkPlay = (() => {
-  const VOL = 0.5, RADIO_VOL = 0.3, NEAR_AIR = 20, KEEP = 160, STALE = 2, WORKERS = 2; // (a line rendered too late to be what he's saying now is dropped; two workers, so a burst of callouts isn't queued behind one)
+  const VOL = 0.5, RADIO_VOL = 0.3, NEAR_AIR = 20, KEEP = 160, STALE = 3, WORKERS = 2; // (a line rendered too late to be what he's saying now is dropped; two workers, so a burst of callouts isn't queued behind one)
   const ws: Worker[] = []; let failed = false, nid = 0, rr = 0;
   const wait = new Map<number, (r: { x?: Float32Array; sr?: number; err?: string }) => void>();
   const cache = new Map<string, Promise<AudioBuffer | null>>();
-  const stats = { said: 0, rendered: 0, cached: 0, dropped: 0, errors: 0 };
+  const stats = { said: 0, rendered: 0, cached: 0, dropped: 0, errors: 0, lastMs: 0, maxMs: 0 };
   function worker(): Worker | null {
     if (failed) return null;
     if (ws.length < WORKERS) {
@@ -30,8 +30,9 @@ export const BarkPlay = (() => {
   function line(key: string, ph: string, vox: any, radio: boolean, seed: number): Promise<AudioBuffer | null> {
     const got = cache.get(key); if (got) { cache.delete(key); cache.set(key, got); stats.cached++; return got; }
     const W = worker(); if (!W || !Audio.ctx) return Promise.resolve(null);
-    const id = ++nid, p = new Promise<AudioBuffer | null>((res) => {
+    const id = ++nid, t0 = performance.now(), p = new Promise<AudioBuffer | null>((res) => {
       wait.set(id, (r) => {
+        stats.lastMs = Math.round(performance.now() - t0); stats.maxMs = Math.max(stats.maxMs, stats.lastMs);
         if (!r.x || !Audio.ctx) { stats.errors++; cache.delete(key); res(null); return; }
         const b = Audio.ctx.createBuffer(1, r.x.length, r.sr!); b.copyToChannel(r.x as Float32Array<ArrayBuffer>, 0); stats.rendered++; res(b);
       });
@@ -64,5 +65,11 @@ export const BarkPlay = (() => {
     }
     line(key, b.ph, vox, false, m.e).then((ab) => { if (!ab || late()) { stats.dropped++; return; } play(ab, head(), VOL * shout); });
   }
-  return { say, stats };
+  // the workers up and their code compiled before anyone speaks (at a level's start: done at the first callout, while the level
+  // was still loading, the first lines took over 2 s and were dropped as late)
+  function warm() { for (let i = 0; i < WORKERS; i++) { const W = worker(); if (W) W.postMessage({ t: 'say', id: -1, ph: "'a:0.05", vox: {}, radio: false }); } }
+  // (and as soon as the page has loaded: the workers' code fetched before a level's downloads queue in front of it. Made at the
+  // level's start, a worker waited behind them and answered its first line 50 s late)
+  if (typeof window !== 'undefined' && typeof Worker !== 'undefined') { if (document.readyState === 'complete') setTimeout(warm, 0); else window.addEventListener('load', () => setTimeout(warm, 0), { once: true }); }
+  return { say, warm, stats };
 })();
