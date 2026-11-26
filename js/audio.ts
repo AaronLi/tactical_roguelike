@@ -325,6 +325,22 @@ export const Audio = {
     g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(1.1 * att, t1 + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t1 + 1.9);
     o.connect(g); g.connect(this.master); o.start(now); o.stop(t1 + 2);
   },
+  // A smoke grenade letting its gas out: a pop as it lights, then a hard hiss for as long as it's pouring out (dur s), sputtering a little,
+  // tailing off at the end (dist: how far off, m)
+  smokeHiss(dist = 0, dur = 6) {
+    if (!this.ctx || !this.noise) return;
+    const c = this.ctx, now = c.currentTime, att = 1 / (1 + dist * 0.06), end = now + dur;
+    this._noise(now, 0.06, 1800, 0.8, 0.35 * att, 'bandpass', 900); // (the pop)
+    const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true; src.playbackRate.value = 1.1;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(4200, now + 0.1); bp.frequency.linearRampToValueAtTime(3300, end); bp.Q.value = 0.7;
+    const g = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
+    g.gain.setValueAtTime(0.0001, now + 0.05); g.gain.exponentialRampToValueAtTime(0.32 * att, now + 0.25);
+    g.gain.setValueAtTime(0.32 * att, end - 1.6); g.gain.exponentialRampToValueAtTime(0.12 * att, end - 0.4); g.gain.exponentialRampToValueAtTime(0.0005, end + 0.6);
+    lfo.type = 'sine'; lfo.frequency.value = 7.5; lg.gain.value = 0.05 * att; lfo.connect(lg); lg.connect(g.gain); // (it sputters)
+    src.connect(hp); hp.connect(bp); bp.connect(g); g.connect(this.master);
+    src.start(now + 0.05); src.stop(end + 0.7); lfo.start(now); lfo.stop(end + 0.7);
+  },
   // a grenade's spoon flying off: the striker's snap and the lever's ping
   spoon() { this.tone(3400, 0.04, 'square', 0.06); this.tone(1900, 0.09, 'triangle', 0.07, 1500, 0.03); },
   // deafened (k 0..1): a high ringing that fades, and everything else muffled down and slowly coming back

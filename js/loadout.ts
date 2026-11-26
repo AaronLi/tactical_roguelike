@@ -217,18 +217,19 @@ export const Loadout = (() => {
   const sel = (slot: string): string | null => { if (slot === 'p') return null; const d = data().sel, id = slot in d ? d[slot] : TREES[slot].mid; return id && open(slot, id) ? id : null; }; // (never set: the tree's middle, once it's yours; set empty: empty. A primary's not taken: no run starts with one, whatever was picked before)
   const pick = (slot: string, id: string | null) => { if (id && !open(slot, id)) return; data().sel[slot] = id; keep(); };
   // ---- two throwables to start with (each its own slot: a frag, a flashbang or a thermobaric, or nothing), a point each
-  const THROWS = ['frag', 'flash', 'tb', 'sticky'], THROW_SLOTS = 2, THROW_PTS = 1;
+  const THROWS = ['frag', 'flash', 'tb', 'sticky', 'smoke'], THROW_SLOTS = 2, THROW_PTS = 1;
   const THROW_DESC: Record<string, string> = {
     frag: 'Steel chips over the whole sphere: deadly a few metres out in the open, stopped by walls and cover. A 2.2 second fuse you can cook.',
     flash: 'A blinding flash and a bang that deafens: whoever is near and looking is out of it for a while. Hurts nobody. A 1.5 second fuse.',
+    smoke: 'A thick cloud that fills the space it lands in, on through open doorways, for about a minute: nobody sees through it. A 1.4 second fuse.',
     tb: 'A cloud of fuel, lit: a fireball that fills the room it lands in (out through an open door, not a shut one). A 2.6 second fuse.',
     sticky: 'Holds to the first thing it hits, a wall, a door or a person, and goes off two seconds later. A few heavy cubes of hardened steel rather than a frag\'s many chips: fewer of them reach anyone, but each goes through soft armour and thin walls (not a rifle plate).',
   };
-  const THROW_NAME: Record<string, string> = { frag: 'Frag grenade', flash: 'Flashbang', tb: 'Thermobaric', sticky: 'Sticky grenade' }, THROW_SHORT: Record<string, string> = { frag: 'Frag', flash: 'Flash', tb: 'Thermo', sticky: 'Sticky' }; // (short: as a box in the bar has room for)
+  const THROW_NAME: Record<string, string> = { frag: 'Frag grenade', flash: 'Flashbang', tb: 'Thermobaric', sticky: 'Sticky grenade', smoke: 'Smoke grenade' }, THROW_SHORT: Record<string, string> = { frag: 'Frag', flash: 'Flash', tb: 'Thermo', sticky: 'Sticky', smoke: 'Smoke' }; // (short: as a box in the bar has room for)
   const thr = (i: number): string | null => { const t = data().thr; const k = Array.isArray(t) ? t[i] : null; return THROWS.includes(k) ? k : null; };
   function setThr(i: number, k: string | null) { const d = data(); if (!Array.isArray(d.thr)) d.thr = []; d.thr[i] = k && THROWS.includes(k) ? k : null; keep(); }
   const nextThr = (i: number) => { const k = thr(i), j = k ? THROWS.indexOf(k) + 1 : 0; setThr(i, j < THROWS.length ? THROWS[j] : null); }; // (nothing, then each in turn, then nothing again)
-  const throwItem = (k: string) => (k === 'frag' ? Gear.fragItem() : k === 'flash' ? Gear.flashItem() : k === 'sticky' ? Gear.stickyItem() : Gear.tbItem());
+  const throwItem = (k: string) => (k === 'frag' ? Gear.fragItem() : k === 'flash' ? Gear.flashItem() : k === 'sticky' ? Gear.stickyItem() : k === 'smoke' ? Gear.smokeItem() : Gear.tbItem());
   const thrCost = () => { let n = 0; for (let i = 0; i < THROW_SLOTS; i++) if (thr(i)) n += THROW_PTS; return n; };
   const total = () => ['p', 's', 'h', 'a'].reduce((n, s) => n + cost(s, sel(s)), 0) + thrCost();
   // Colours: a helmet (and its face piece) or the armour (the carrier, its pouches and what's mounted on it) in one solid colour of

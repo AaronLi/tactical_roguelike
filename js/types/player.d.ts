@@ -6,7 +6,7 @@ type PBuild = Record<string, string>;
 // what a shot's rounds share (the friendly fire to send, together, and where they end); the rest is set as it goes
 interface PShot { sid: number; ff: Map<any, any>; to?: THREE.Vector3; tos: THREE.Vector3[] | null; ghosts?: Map<string, ShotGhost>; n?: number; paths?: any[]; [k: string]: any }
 
-type PHeldKind = 'frag' | 'flash' | 'tb' | 'sticky'; // (tb: a thermobaric grenade; sticky: holds to what it hits, js/views.ts stickStep)
+type PHeldKind = 'frag' | 'flash' | 'tb' | 'sticky' | 'smoke'; // (tb: a thermobaric grenade; sticky: holds to what it hits, js/views.ts stickStep)
 
 // a weapon as carried (Me.makeWeapon): what's in it; the rest (a light, a laser, its stickers...) comes with the build
 interface PWeapon { def: WeaponDef; sup: boolean; mag: number; ammo: string; fm: FireMode; tube: string[]; chamber: string | null; spent?: string[]; spentCh?: string | null; noMag?: boolean; magI?: number; light?: boolean; laser?: boolean; stickers?: any; [k: string]: any }

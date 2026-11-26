@@ -1,5 +1,7 @@
 'use strict';
 import { ReplayEnv } from './replayenv.js';
+import { Smoke } from './smoke.js';
+import { SmokeFx } from './smokefx.js';
 import { AudioEnv } from './audioenv.js';
 import { Arsenal } from './arsenal.js';
 import { Audio } from './audio.js';
@@ -2278,6 +2280,12 @@ export const Me = {
   // Yours went off: what it does to the suspects here (as a frag's chips do: told to the host as their hits, gr its seed, so a
   // kill of them is the grenade's in the highlights), drawn, heard, and the host told (it dazes those it didn't kill, js/server.ts,
   // and tells the squad: everyone draws the same fireball from it, and takes what it does to them: js/game.ts onBoom)
+  // your smoke grenade's gone off: its cloud here at once, and to the host (its suspects' sight, and everyone else's screens: js/server.ts 'smoke')
+  smokeOff(p: THREE.Vector3) {
+    if (!Game.map) return;
+    SmokeFx.add(Game.map, p);
+    Net.toHost({ t: 'smoke', p: [p.x, p.y, p.z] });
+  },
   thermobaric(p: THREE.Vector3) {
     const map = Game.map!, M = this.tbModel(map, p), seed = ((Math.random() * 4294967295) >>> 0) + 1;
     G_R.fireball(M);
@@ -2343,8 +2351,8 @@ export const Me = {
   },
   // the kind of quick-slot gear an item is (null: not one)
   // the kind of quick-slot gear an item is: a throwable (null: not one; medical gear isn't)
-  quickKind(it: GItem | null) { return it && (it.k === 'frag' || it.k === 'flash' || it.k === 'tb' || it.k === 'sticky') ? it.k : null; },
-  quickName(kind: string | null) { return kind === 'frag' ? 'Frag' : kind === 'flash' ? 'Flashbang' : kind === 'tb' ? 'Thermobaric' : kind === 'sticky' ? 'Sticky' : '—'; },
+  quickKind(it: GItem | null) { return it && (it.k === 'frag' || it.k === 'flash' || it.k === 'tb' || it.k === 'sticky' || it.k === 'smoke') ? it.k : null; },
+  quickName(kind: string | null) { return kind === 'frag' ? 'Frag' : kind === 'flash' ? 'Flashbang' : kind === 'tb' ? 'Thermobaric' : kind === 'sticky' ? 'Sticky' : kind === 'smoke' ? 'Smoke' : '—'; },
   // how many of that kind you carry
   quickCount(kind: string | null) { return this.kit && kind ? Gear.count(this, kind) : 0; },
   // ------------------------------------------------------------- gear in hand (keys 3, 4, 5)
@@ -2361,7 +2369,7 @@ export const Me = {
     if (this.dead || this.down || this.action || Game.hub || this.seat != null) return; // (no throwing in the hangar)
     if (!kind) { HUD.toast('', `Nothing on key ${i + 3}: drag a grenade onto its box in the inventory`, 1.6); return; }
     if (this.held && this.held.kind === kind) { if (this.held.throwT < 0 && !this.held.cock) this.unequip(); return; }
-    if (!this.quickCount(kind)) { HUD.toast('', kind === 'flash' ? 'No flashbangs' : kind === 'tb' ? 'No thermobarics' : kind === 'sticky' ? 'No sticky grenades' : 'No grenades', 1.2); Audio.deny(); return; }
+    if (!this.quickCount(kind)) { HUD.toast('', kind === 'flash' ? 'No flashbangs' : kind === 'tb' ? 'No thermobarics' : kind === 'sticky' ? 'No sticky grenades' : kind === 'smoke' ? 'No smoke grenades' : 'No grenades', 1.2); Audio.deny(); return; }
     this.held = { kind, cock: false, str: this.throwStr == null ? 2 : this.throwStr, readyT: 0.35, throwT: -1, lastL: true, lastR: true };
     this.reloading = false; this.burstQ = 0; this.inspectT = 0; this.magChk = null; this.rChk = null; this.rHeldAt = 0; this.lowToggle = false;
     Audio.click();
@@ -2373,7 +2381,7 @@ export const Me = {
     this.raiseT = this.raiseMax = this.drawTime(); // (the weapon comes back up)
   },
   // the fuses: a flashbang's short (an M84's 1-2.3 s), a frag's and a thermobaric's a little longer (cook them to cut that)
-  fuseOf(kind: PHeldKind) { return kind === 'flash' ? 1.5 : kind === 'tb' ? this.TB.FUSE : kind === 'sticky' ? this.STICKY.FUSE : 2.2; }, // (a sticky's from when it sticks: js/views.ts stickStep)
+  fuseOf(kind: PHeldKind) { return kind === 'flash' ? 1.5 : kind === 'tb' ? this.TB.FUSE : kind === 'sticky' ? this.STICKY.FUSE : kind === 'smoke' ? Smoke.C.FUSE : 2.2; }, // (a sticky's from when it sticks: js/views.ts stickStep)
   // what's left of the fuse of the one in your hand (all of it, till the spoon's gone)
   fuseLeft(h: PHeld) { return h.cook != null ? Math.max(0.02, h.cook) : this.fuseOf(h.kind); },
   // R, drawn back: the spoon goes, and the fuse with it
@@ -3350,7 +3358,7 @@ export const Me = {
       hp: Math.ceil(this.hp), mhp: this.maxHp(), ar: Math.round(this.vestCond() * 100), amx: Gear.piece(this, 'chest') ? 100 : 0,
       pr: this.prone ? 1 : 0, bp: this.bipodT > 0.5 ? 1 : 0, cl: this.climb ? 1 : 0, zp: this.zipRide ? 1 : 0, se: this.seat != null || Space.sealed() ? 1 : 0, dn: this.down ? 1 : 0, uc: this.out ? 1 : 0, dd: this.dead ? 1 : 0, bl: this.down ? (this.bleed == null ? -1 : Math.ceil(this.bleed)) : 0, bd: this.body ? Med.encode(this.body) : null,
       w: this.cur().def.code, ac: Ballistics.armourState(this), sk: Stickers.share(this.cur().stickers) || undefined, tl: this.tacFlags(this.cur()), cr: this.crouch || this.down || this.prone ? 1 : 0, ln: r2(this.lean || 0), lr: this.lowReady ? 1 : 0, ad: this.zipRide && (this.ads || this.sinceShot < 0.9) ? 1 : 0, sd: this.steadying ? 1 : 0, sw: this.stowed || this.held || this.menuLook() ? 1 : 0, mn: this.menuLook() ? 1 : 0,
-      hk: this.held ? (this.held.kind === 'flash' ? 2 : this.held.kind === 'tb' ? 3 : this.held.kind === 'sticky' ? 4 : 1) : 0, hc: this.held && this.held.cock ? 1 : 0, hs: this.held ? this.held.str : 0,
+      hk: this.held ? (this.held.kind === 'flash' ? 2 : this.held.kind === 'tb' ? 3 : this.held.kind === 'sticky' ? 4 : this.held.kind === 'smoke' ? 5 : 1) : 0, hc: this.held && this.held.cock ? 1 : 0, hs: this.held ? this.held.str : 0,
       ra: this.act && this.cur().def.manual ? r2(Math.min(1, this.act.t)) : -1, ld: loaded(this.cur()) > 0 ? 1 : 0, nm: this.cur().noMag ? 1 : 0, rl: this.reloading && this.reloadTotal ? r2(U.clamp(1 - this.reloadT / this.reloadTotal, 0, 1)) : -1, in: this.inspectT > 0 && this.inspectDur ? r2(1 - this.inspectT / this.inspectDur) : this.rChk ? r2(0.58 + (VMAnim.INSPECT_HOLD - 0.58) * this.rChk.k) : -1,
       mc: this.magChk ? r2(this.magChk.back > 0 ? Math.max(0, 1 - this.magChk.back) : this.magChk.k) : -1,
       act: this.action && this.action.kind ? this.action.kind[0] : 0, ap: this.action ? r2(Math.min(1, this.action.t / this.action.dur)) : 0, zt: this.action && this.action.kind === 'zip' ? this.action.target : -1, bt: this.action && this.action.kind === 'bag' ? this.action.target : -1, pl: this.action && this.action.pull ? 1 : 0, mv: r2(this.hspeed || 0),

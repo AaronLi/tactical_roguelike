@@ -57,6 +57,7 @@ import { Stickers } from './stickers.js';
 import { Touch } from './touch.js';
 import { Hooks, U } from './util.js';
 import { Views } from './views.js';
+import { SmokeFx } from './smokefx.js';
 import { World } from './world.js';
 import { Wind } from './wind.js';
 import { SpaceNet } from './spacenet.js';
@@ -85,7 +86,7 @@ type GmScreen = 'menu' | 'lobby' | 'shop' | 'route' | 'gameover' | 'pause' | 'ca
 // the sliders in the menu, and the keys they keep in storage
 type GmSetting = 'sens' | 'padSens' | 'touchSens' | 'fov' | 'vol' | 'loadKit' | 'scale';
 // what the host tells the clients (js/server.ts), by t: onMsg dispatches on it
-type GmMsgKind = 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'roster' | 'arms' | 'rvotes' | 'newrun' | 'veil' | 'phase' | 'snap' | 'rfx' | 'bstk' | 'hole' | 'dpart' | 'dfall' | 'rpath' | 'npath' | 'skin' | 'loot' | 'lootRm' | 'glass' | 'crack' | 'lootGot' | 'team' | 'cab' | 'sbox' | 'abox' | 'wcase' | 'eshot' | 'shot' | 'nade' | 'boom' | 'course' | 'crun' | 'flash' | 'kill' | 'incap' | 'edown' | 'saved' | 'stock' | 'took' | 'ereload' | 'clear' | 'treat' | 'applying' | 'revive' | 'chat' | 'ping' | 'ffhit' | 'left' | 'door' | 'order' | 'shout' | 'radio' | 'evid' | 'evtake' | 'evsec' | 'cuffed' | 'refund' | 'labOn' | 'labEnd' | 'labRec' | 'labTk';
+type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'roster' | 'arms' | 'rvotes' | 'newrun' | 'veil' | 'phase' | 'snap' | 'rfx' | 'bstk' | 'hole' | 'dpart' | 'dfall' | 'rpath' | 'npath' | 'skin' | 'loot' | 'lootRm' | 'glass' | 'crack' | 'lootGot' | 'team' | 'cab' | 'sbox' | 'abox' | 'wcase' | 'eshot' | 'shot' | 'nade' | 'boom' | 'course' | 'crun' | 'flash' | 'kill' | 'incap' | 'edown' | 'saved' | 'stock' | 'took' | 'ereload' | 'clear' | 'treat' | 'applying' | 'revive' | 'chat' | 'ping' | 'ffhit' | 'left' | 'door' | 'order' | 'shout' | 'radio' | 'evid' | 'evtake' | 'evsec' | 'cuffed' | 'refund' | 'labOn' | 'labEnd' | 'labRec' | 'labTk';
 // the map as js/damage.ts takes it (its own cut-down shape of a level's)
 type GmDmgMap = Parameters<typeof Damage.apply>[0];
 // the turning figure of you in the menu (lookPreview)
@@ -987,6 +988,7 @@ export const Game = {
       case 'stk': if (this.phase === 'level' && m.id !== Net.myId) Views.stuckAt(m); break; // (where someone's sticky grenade held: js/views.ts stickStep)
       case 'nade': if (this.phase === 'level' && m.id !== Net.myId) { Views.addNade(new THREE.Vector3(...m.p), new THREE.Vector3(...m.v), m.fuse, false, !!m.en, m.k || 'frag', m.nid, m.id); if (Highlights) Highlights.nade(m.en ? 'e' + m.e : 'p' + m.id, new THREE.Vector3(...m.p), new THREE.Vector3(...m.v), m.fuse, m.k || 'frag'); const tp = !m.en && Views.players.get(m.id); if (tp) tp.rig.throwNade(m.s == null ? 2 : m.s); /* (their arm throws it) */ if (m.en) Views.enemyThrow(m.e); } break;
       case 'boom': this.onBoom(m); break;
+      case 'smoke': if (this.map && Array.isArray(m.p) && m.p.length === 3 && m.p.every(Number.isFinite)) SmokeFx.add(this.map, new THREE.Vector3(m.p[0], m.p[1], m.p[2])); break; // (someone else's smoke grenade: js/smokefx.ts)
       case 'course': if (Course) Course.setCourse(m.seed); break;
       case 'crun': if (Course && m.s) Course.remoteRun(Object.assign({}, m.s, { who: m.by || m.s.who })); break;
       case 'flash': this.onFlash(m); break;
@@ -1956,6 +1958,7 @@ export const Game = {
       if (Highlights && !this.hub) Highlights.tick(dt); // (recording the level, for the hangar's TVs)
       if (this.hub) { Hangar.update(dt); Hangar.mark(); }
       Views.update(dt);
+      SmokeFx.update(this.map, G_R.camera); // (smoke grenades' clouds: js/smokefx.ts)
       Wind.update(dt); // (the flags)
       if (!this.hub) Landing.update(dt); // (after everyone's posed: in the air it moves the camera, and hides who's riding with you)
       Space.update(dt, raw / 1000); // (the squad's ship: flown, and what's outside her moved, stepped to the time that's really passed: js/space.ts)

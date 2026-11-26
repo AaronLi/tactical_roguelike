@@ -305,6 +305,7 @@ export const Gear = (() => {
   const flashItem = () => item({ k: 'flash' }); // a flashbang: blinds and deafens, hurts nobody
   const stickyItem = () => item({ k: 'sticky' }); // a sticky grenade: holds to the first thing it hits, two seconds, and a few heavy fragments (js/player.ts STICKY)
   const tbItem = () => item({ k: 'tb' }); // a thermobaric grenade: a fireball that fills the room (js/player.ts TB)
+  const smokeItem = () => item({ k: 'smoke' }); // a smoke grenade: a cloud that fills the space it lands in, and hides who's in it (js/smoke.ts)
 
   // ---------------------------------------------------------------- grids
   let gid = 1;
@@ -692,6 +693,7 @@ export const Gear = (() => {
     if (it.k === 'flash') return 'Flashbang';
     if (it.k === 'tb') return 'Thermobaric grenade';
     if (it.k === 'sticky') return 'Sticky grenade';
+    if (it.k === 'smoke') return 'Smoke grenade';
     if (it.k === 'gun') return it.w.def.name;
     if (it.k === 'pouch') return POUCHES[it.pid].name;
     if (it.k === 'part') return (Gunsmith.PARTS[it.pid] || {}).name || it.pid;
@@ -706,6 +708,7 @@ export const Gear = (() => {
     if (it.k === 'flash') return 150;
     if (it.k === 'tb') return 450;
     if (it.k === 'sticky') return 350;
+    if (it.k === 'smoke') return 180;
     if (it.k === 'gun') return Math.floor(WEAPONS[it.w.def.id].price * 0.5); // sold for half: what a trade-in gets
     if (it.k === 'pouch') return POUCHES[it.pid].price;
     if (it.k === 'part') { const p = Gunsmith.PARTS[it.pid]; return !p ? 0 : p.price || Gunsmith.sellPrice(p) * 2; } // (a gun's own part has no price: it's worth what it sells for)
@@ -719,7 +722,7 @@ export const Gear = (() => {
     return base > 0 ? Math.max(1, Math.floor(base * c * c)) : 0;
   }
   return {
-    LIST: LIST.filter((d) => !d.off), DEFS, POUCHES, MOUNTS, molleLook, mountOn, mountFree, clash, headLoad, mixed, pack, unpack, mergeBox, mergeMed, medStack, medCount, absorb, combine, setLoad, loadIn, magShape, magName, magVid, BRANDS: B, ammoFor, ammoItem, gearItem, gunItem, pouchItem, mounted, molles, pickMag, dumpGrid, dumpMag, partItem, partSize, flashItem, tbItem, stickyItem, stow, inField, roomFor, unloadMag, unloadGun, fillMag, fillFrom, fillGun, partCount, stashProxy, gunSize, guns, packGuns, medItem, fragItem, grid, size, isGear, fits, put, findSpot, place, removeFrom,
+    LIST: LIST.filter((d) => !d.off), DEFS, POUCHES, MOUNTS, molleLook, mountOn, mountFree, clash, headLoad, mixed, pack, unpack, mergeBox, mergeMed, medStack, medCount, absorb, combine, setLoad, loadIn, magShape, magName, magVid, BRANDS: B, ammoFor, ammoItem, gearItem, gunItem, pouchItem, mounted, molles, pickMag, dumpGrid, dumpMag, partItem, partSize, flashItem, tbItem, smokeItem, stickyItem, stow, inField, roomFor, unloadMag, unloadGun, fillMag, fillFrom, fillGun, partCount, stashProxy, gunSize, guns, packGuns, medItem, fragItem, grid, size, isGear, fits, put, findSpot, place, removeFrom,
     newKit, starter, body, all, each, feeds, rounds, count, take, swapMag, exchange, takeRounds, chamberIn, spares, refitMags, boxItem, boxCap, loadMag, loadAll, loadTargets, loadNeed, roundPrice,
     defOf, cond, piece, speed, label, price, sale,
   };

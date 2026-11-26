@@ -1115,6 +1115,7 @@ export const Hangar = (() => {
       else if (s.id === 'flash') out.push({ k: 'svc', key: s.id, item: Gr.flashItem(), name: s.name, price: s.price, sold: false });
       else if (s.id === 'nade') out.push({ k: 'svc', key: s.id, item: Gr.fragItem(), name: s.name, price: s.price, sold: false });
       else if (s.id === 'tb') out.push({ k: 'svc', key: s.id, item: Gr.tbItem(), name: s.name, price: s.price, sold: false });
+      else if (s.id === 'smoke') out.push({ k: 'svc', key: s.id, item: Gr.smokeItem(), name: s.name, price: s.price, sold: false });
       else if (s.id === 'sticky') out.push({ k: 'svc', key: s.id, item: Gr.stickyItem(), name: s.name, price: s.price, sold: false });
     }
     return out;

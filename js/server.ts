@@ -12,6 +12,7 @@ import { Route } from './route.js';
 import { ShipGen } from './shipgen.js';
 import { Shop } from './shop.js';
 import { Sim } from './sim.js';
+import { Smoke } from './smoke.js';
 import { SpaceData } from './spacedata.js';
 import { Stickers } from './stickers.js';
 import { U as G_U } from './util.js';
@@ -29,7 +30,7 @@ import { Doctrine } from './doctrine.js';
 const STATE_CODE: Partial<Record<EnemyState, number>> = { normal: 0, flee: 0, surrender: 1, cuffed: 2, cower: 3 };
 interface Loose { [k: string]: any }
 // The kinds of message the host's handle() switches on (what an officer's game sends it with Net.toHost: the `t` field)
-type NetMsgKind = 'stk' | 'hello' | 'st' | 'sack' | 'rfx' | 'bstk' | 'hole' | 'dhit' | 'rpath' | 'npath' | 'skin' | 'skinReq' | 'hit' | 'saved' | 'shot' | 'nade' | 'flash' | 'glass' | 'crack' | 'boom' | 'revive' | 'course' | 'crun' | 'treat' | 'applying' | 'vote' | 'ready' | 'arm' | 'pick' | 'chat' | 'ff' | 'ping' | 'drop' | 'take' | 'useDoor' | 'kickDoor' | 'shout' | 'openCase' | 'openAbox' | 'takeAbox' | 'openSbox' | 'teamEdit' | 'openCab' | 'cabEdit' | 'turn' | 'drag' | 'cuff' | 'stake' | 'sgive' | 'secure' | 'startRun' | 'toLobby' | 'toShop' | 'noFoes' | 'eboom' | 'bores' | 'eInfo' | 'acct' | 'lab' | 'labDump' | 'labStop' | 'labPh';
+type NetMsgKind = 'stk' | 'hello' | 'st' | 'sack' | 'rfx' | 'bstk' | 'hole' | 'dhit' | 'rpath' | 'npath' | 'skin' | 'skinReq' | 'hit' | 'saved' | 'shot' | 'nade' | 'smoke' | 'flash' | 'glass' | 'crack' | 'boom' | 'revive' | 'course' | 'crun' | 'treat' | 'applying' | 'vote' | 'ready' | 'arm' | 'pick' | 'chat' | 'ff' | 'ping' | 'drop' | 'take' | 'useDoor' | 'kickDoor' | 'shout' | 'openCase' | 'openAbox' | 'takeAbox' | 'openSbox' | 'teamEdit' | 'openCab' | 'cabEdit' | 'turn' | 'drag' | 'cuff' | 'stake' | 'sgive' | 'secure' | 'startRun' | 'toLobby' | 'toShop' | 'noFoes' | 'eboom' | 'bores' | 'eInfo' | 'acct' | 'lab' | 'labDump' | 'labStop' | 'labPh';
 // A message off the wire: its kind, and whatever else that kind carries (dynamic: checked where it's read)
 interface NetMsg { t: NetMsgKind; [k: string]: any }
 type DamageMap = Parameters<typeof Damage.apply>[0]; // (what js/damage.ts takes for a map)
@@ -261,7 +262,7 @@ export const Server = {
           tos: Array.isArray(m.tos) && m.tos.length <= 24 && m.tos.every((p: unknown) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) ? m.tos : undefined }, from); // (a shotgun's pellets: for the highlights)
         break;
       case 'nade': {
-        const k = m.k === 'flash' ? 'flash' : m.k === 'tb' ? 'tb' : m.k === 'sticky' ? 'sticky' : 'frag', nid = Number.isInteger(m.nid) ? m.nid : undefined;
+        const k = m.k === 'flash' ? 'flash' : m.k === 'tb' ? 'tb' : m.k === 'sticky' ? 'sticky' : m.k === 'smoke' ? 'smoke' : 'frag', nid = Number.isInteger(m.nid) ? m.nid : undefined;
         SvNet.broadcast({ t: 'nade', id: from, p: m.p, v: m.v, fuse: m.fuse, k, s: [0, 1, 2].includes(m.s) ? m.s : 2, nid }, from);
         if (this.phase === 'level' && Array.isArray(m.p) && Array.isArray(m.v) && m.p.length === 3 && m.v.length === 3 && [...m.p, ...m.v].every(Number.isFinite) && Number.isFinite(m.fuse)) this.liveNade(m.p, m.v, Math.min(6, m.fuse), k, nid, from);
         break;
@@ -272,6 +273,11 @@ export const Server = {
         if (this.phase === 'level') this.stuckNade(m.nid, from, m.at || null, Number.isInteger(m.e) ? m.e : null);
         break;
       }
+      case 'smoke': // (an officer's smoke grenade went off: its cloud, here for the suspects' sight, and on every screen; js/smoke.ts)
+        if (this.phase !== 'level' || !this.map || !Array.isArray(m.p) || m.p.length !== 3 || !m.p.every(Number.isFinite)) break;
+        Smoke.add(this.map, m.p[0], m.p[1], m.p[2], this.clock || 0); this.hear(m.p[0], m.p[2], 8, m.p[1] || 0);
+        SvNet.broadcast({ t: 'smoke', id: from, p: m.p }, from);
+        break;
       case 'flash': if (this.phase === 'level' && Array.isArray(m.p) && m.p.length === 3 && m.p.every(Number.isFinite)) this.flashbang(m.p, p && p.st ? p.st.p : null, from); break;
       // an officer's round went through these windows
       case 'glass': if (this.phase === 'level' && Array.isArray(m.ids)) this.breakGlass(m.ids, m.p); break;
@@ -576,7 +582,7 @@ export const Server = {
     this.aiMask(this.map);
     this.enemies = new Map(); this.cleared = new Map(); // (new, not cleared: a level context kept holds the one it had, js/server.ts ctxSave)
     this.extract = { active: false, votes: new Set() };
-    this.flow = null; this.flowT = 0; this.wipeT = 0; this.summons = 0; this.contacts.clear(); this.doorUse.clear(); this.nadeT = 8; this.live = [];
+    this.flow = null; this.flowT = 0; this.wipeT = 0; this.summons = 0; this.contacts.clear(); this.doorUse.clear(); Smoke.clear(); this.nadeT = 8; this.live = [];
     this.windT = 0; this.windSend = 0; // (the wind's own clock, from the level's start: windTick)
     this.report = { incap: 0, bleedouts: 0, bleedBy: {}, arrests: 0, rescued: 0, civKilled: 0, unauth: 0, evidence: 0, bodies: 0, stronghold: this.isStronghold() };
     this.evidence = []; // weapons on the floor: { i, wpn, x, z, owner, secured, taken }
@@ -1917,6 +1923,7 @@ export const Server = {
     }
     if (this.phase !== 'level' || !this.map) return;
     this.clock = (this.clock || 0) + dt;
+    if (Smoke.count) Smoke.step(this.clock);
     SpaceSv.tick(dt);
     if (this.phase !== 'level') return;
     this.windTick(dt);
@@ -2072,8 +2079,10 @@ export const Server = {
         // (through a window: k < 1; through bulletproof glass, seen but not to be shot: no round gets through it)
         let proof = false;
         if (k > 0 && k < 1) { const dx = hx - lx, dy = hy - ey, dz = hz - lz, dd = Math.hypot(dx, dy, dz) || 1; proof = L.raycast(map, lx, ey, lz, dx / dd, dy / dd, dz / dd, dd, { glass: true }).t < dd - 0.1; }
-        const vis = k > 0 && !proof, score = d + (vis ? 0 : proof ? 30 : 40) + (k < 1 && vis ? 8 : 0) + ((p as any).npc && (p as any).npc.def.civ ? 6 : 0) - (foc && vis ? this.focusK(e, p) : 0); // (someone unarmed: after anyone with a gun as near)
-        if (score < bs) { bs = score; best = p; bvis = vis; bd = d; bk = lk; e.proof = proof; }
+        // (through smoke: seen as much as shows through it, not at all past Smoke.C.SEE: js/smoke.ts)
+        const sm = k > 0 && !proof && Smoke.count ? Smoke.vis(lx, ey, lz, hx, hy, hz) : 1;
+        const vis = k > 0 && !proof && sm >= Smoke.C.SEE, score = d + (vis ? 0 : proof ? 30 : 40) + (k < 1 && vis ? 8 : 0) + ((p as any).npc && (p as any).npc.def.civ ? 6 : 0) - (foc && vis ? this.focusK(e, p) : 0); // (someone unarmed: after anyone with a gun as near)
+        if (score < bs) { bs = score; best = p; bvis = vis; bd = d; bk = lk * sm; e.proof = proof; e.smK = sm; }
       }
       e.tgt = best ? best.id : null; e.canSee = bvis; e.tgtD = bd; e.visK = best && bvis ? bk : 0;
       // how easily they'd pick out the one they've a sight of, unaware: the light on them, times how much of them shows
@@ -3680,7 +3689,7 @@ export const Server = {
   dodgeLog: [] as Record<string, any>[],
   live: [] as { t0: number; fuse: number; pts: THREE.Vector3[]; kind: string; seen: Set<number>; nid?: number; from?: string }[],
   liveNade(p: number[], v: number[], fuse: number, kind: string, nid?: number, from?: string) {
-    if (!this.map) return;
+    if (!this.map || kind === 'smoke') return; // (nobody gets out of a smoke grenade's way)
     const P = new THREE.Vector3(p[0], p[1], p[2]), V = new THREE.Vector3(v[0], v[1], v[2]);
     if (kind === 'sticky') { const S = Sim.STICKY, pts = Sim.predictSticky(P, V, this.map, S.MAX_FLY); this.live.push({ t0: this.clock || 0, fuse: pts.length / 60 + S.FUSE, pts, kind, seen: new Set(), nid, from }); return; } // (to where it'll hold, and its fuse from there)
     const pts = Sim.predictNade(P, V, fuse, this.map);
@@ -3840,7 +3849,7 @@ export const Server = {
     const distF = 0.9 * G_U.clamp(0.95 - 0.8 * Math.pow(d / def.range, 1.2), 0.12, 0.95);
     const moveF = st.mv > 3 ? 0.72 : st.mv > 0.5 ? 0.88 : 1;
     const selfMv = e.doc && this.clock - (e.movedAt ?? -9) < 0.15 ? e.doc.moveFire : 1; // (shooting on the move, someone with a doctrine: js/doctrine.ts)
-    const chance = (e.wear === 'pirate' && e.inCover ? this.PIRATE_COVER.acc : 1) * selfMv * (blind ? 0.15 : 1) * (1 - 0.2 * up) * this.injAim(e) * def.acc * distF * moveF * this.accMult * (1 - 0.6 * (e.sup || 0)) * (1 - 0.5 * Math.min(1, e.shock || 0)) * (e.collapsed ? 0.4 : 1) * (e.str != null && e.str < this.TWO_HAND ? 0.7 : 1) * (1 - Math.min(0.5, kickNow / 16)) * (e.broken ? (e.fleeT > 0 ? 0.4 : 0.8) : 1) * this.dazzle(e, st) * (e.flashRec! > 0 ? this.FLASH.AIM : 1) * (this.night ? this.NIGHT.AIM + (1 - this.NIGHT.AIM) * Math.sqrt(vk) : 1);
+    const chance = (blind ? 1 : 0.3 + 0.7 * (e.smK ?? 1)) * (e.wear === 'pirate' && e.inCover ? this.PIRATE_COVER.acc : 1) * selfMv * (blind ? 0.15 : 1) * (1 - 0.2 * up) * this.injAim(e) * def.acc * distF * moveF * this.accMult * (1 - 0.6 * (e.sup || 0)) * (1 - 0.5 * Math.min(1, e.shock || 0)) * (e.collapsed ? 0.4 : 1) * (e.str != null && e.str < this.TWO_HAND ? 0.7 : 1) * (1 - Math.min(0.5, kickNow / 16)) * (e.broken ? (e.fleeT > 0 ? 0.4 : 0.8) : 1) * this.dazzle(e, st) * (e.flashRec! > 0 ? this.FLASH.AIM : 1) * (this.night ? this.NIGHT.AIM + (1 - this.NIGHT.AIM) * Math.sqrt(vk) : 1);
     // Their round is a round, flown as yours are (js/player.ts enemyRound) to whatever it meets: on the host's own screen, where
     // everyone's body stands as it's drawn (sent there: 'eround', every pellet's way). All that's rolled is
     // how well it's aimed: chance is the share that would land on a body a BODY_R across at that distance, so the aim's

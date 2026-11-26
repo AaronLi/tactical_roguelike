@@ -96,6 +96,7 @@ import { Touch } from './touch.js';
 import { Hooks, U } from './util.js';
 import { Viewmodel } from './viewmodel.js';
 import { Views } from './views.js';
+import { SmokeFx } from './smokefx.js';
 import { VMAnim } from './vmanim.js';
 import { World } from './world.js';
 import { ZeroUI } from './zeroing.js';
@@ -112,6 +113,6 @@ import { Zip } from './zip.js';
   Gunsmith, Scars, Damage, LevelDesc, World, ShipGen, Furniture, Homes, Level, Materials, SpaceData, Sim, Stickers, Gear, Ballistics, Med, Zip,
   Callsigns, Arsenal, Acoustics, Ambience, GunAudio, Footsteps, Audio, GunMaterials, Models, GunRig, HumanData, Humans, Headgear, FurnSpec, FurnMesh,
   LightGrid, GpuAo, Probes, EntShadows, ProxyDraw, GunAo, LevelView, Wind, Rig, VMAnim, Highlights, R, Viewmodel, GunModels, Icons, Bolts, Route, Shop, Recorder, SpaceSv, CombatLab, LabUI, Server, ServerHost,
-  ServerLink, Net, Career, CloudConfig, Handling, Loot, Casings, Range, Course, GunsmithUI, Hangar, ZeroUI, ShopUI, InvUI, Touch, Pad, Landing, Prep,
+  ServerLink, SmokeFx, Net, Career, CloudConfig, Handling, Loot, Casings, Range, Course, GunsmithUI, Hangar, ZeroUI, ShopUI, InvUI, Touch, Pad, Landing, Prep,
   ShipModel, InteriorCull, SpaceUI, Radar, RadarView, SuiteView, Space, Me, Cloud, MenuShow, Prof, Game, Glare, Views, ShotLog, HUD, Loadout, Demo, DebugStart,
 };

@@ -43,4 +43,4 @@ interface GGrid { id: number; w: number; h: number; accept: string[] | null; lab
 // what the quartermaster's gear is (the kinds of item that go on you), and every kind of item there is
 type GearKind = 'carrier' | 'plate' | 'helmet' | 'face' | 'nvg' | 'shoulder' | 'groin' | 'legs' | 'belt' | 'pack' | 'ifak';
 
-type ItemKind = 'gun' | 'mag' | 'ammo' | 'med' | 'frag' | 'flash' | 'tb' | 'sticky' | 'part' | 'pouch' | 'tube' | GearKind; // ('tube': a shotgun's magazine tube, drawn as an icon only)
+type ItemKind = 'gun' | 'mag' | 'ammo' | 'med' | 'frag' | 'flash' | 'tb' | 'sticky' | 'smoke' | 'part' | 'pouch' | 'tube' | GearKind; // ('tube': a shotgun's magazine tube, drawn as an icon only)

@@ -216,6 +216,15 @@ export const Icons = (() => {
     g.strokeStyle = '#8a8f94'; g.lineWidth = 3; g.beginPath(); g.moveTo(W * 0.56, H * 0.22); g.lineTo(W * 0.74, H * 0.52); g.stroke();
     g.beginPath(); g.arc(W * 0.36, H * 0.22, W * 0.07, 0, 7); g.stroke();
   }
+  // a smoke grenade: a grey-green can, a white band and SMOKE on it, its fuze, spoon and pin on top
+  function drawSmoke(g: CanvasRenderingContext2D, W: number, H: number) {
+    rr(g, W * 0.3, H * 0.28, W * 0.4, H * 0.62, 4); g.fillStyle = '#5a6150'; g.fill(); shade(g, W * 0.3, H * 0.28, W * 0.4, H * 0.62);
+    g.fillStyle = '#e8e6df'; g.fillRect(W * 0.3, H * 0.36, W * 0.4, H * 0.07);
+    g.fillStyle = '#e8e6df'; g.font = `bold ${Math.round(H * 0.085)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SMOKE', W * 0.5, H * 0.66);
+    g.fillStyle = '#8a8f94'; g.fillRect(W * 0.43, H * 0.17, W * 0.14, H * 0.12);
+    g.strokeStyle = '#8a8f94'; g.lineWidth = 3; g.beginPath(); g.moveTo(W * 0.55, H * 0.21); g.lineTo(W * 0.72, H * 0.5); g.stroke();
+    g.beginPath(); g.arc(W * 0.37, H * 0.2, W * 0.06, 0, 7); g.stroke();
+  }
   // a sticky grenade: a squat steel body in a tan adhesive sock, its fuze on top
   function drawSticky(g: CanvasRenderingContext2D, W: number, H: number) {
     g.beginPath(); g.ellipse(W * 0.5, H * 0.6, W * 0.26, H * 0.24, 0, 0, 7); g.fillStyle = '#9a8558'; g.fill(); shade(g, W * 0.24, H * 0.36, W * 0.52, H * 0.48);
@@ -465,6 +474,7 @@ export const Icons = (() => {
     else if (it.k === 'flash') drawFlash(g, W, H);
     else if (it.k === 'tb') drawTB(g, W, H);
     else if (it.k === 'sticky') drawSticky(g, W, H);
+    else if (it.k === 'smoke') drawSmoke(g, W, H);
     else if (it.k === 'carrier') drawCarrier(g, W, H, d!);
     else if (it.k === 'plate') drawPlate(g, W, H, d!);
     else if (it.k === 'helmet') { drawHelmet(g, W, H, d!); if (it.face) drawFace(g, W, H, Gear.defOf(it.face) as GearDef, true); if (it.nvg) drawNvg(g, W, H, Gear.defOf(it.nvg) as GearDef, true); }

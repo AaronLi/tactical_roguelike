@@ -45,7 +45,7 @@ type VwActKind = 'open' | 'close' | 'kick' | 'zip' | 'bag';
 // an officer's action as drawn: how far along it is (0..1), the hand that opens a door, where the hands are on someone being tied (zip), whether they pull
 interface VwAct { kind: VwActKind; t: number; hand: 'L' | 'R'; pt?: THREE.Vector3; pull?: boolean }
 // a grenade: 'frag' (a sphere), 'flash' (a grey can) or 'tb' (a thermobaric: a fatter olive can)
-type VwNadeKind = 'frag' | 'flash' | 'tb' | 'sticky'; // (sticky: holds to what it hits first: stickStep)
+type VwNadeKind = 'frag' | 'flash' | 'tb' | 'sticky' | 'smoke'; // (sticky: holds to what it hits first: stickStep)
 interface VwAboxView extends VwLid { key: string | null; lights: THREE.Group }
 interface VwSboxView extends VwLid { name: string | null; card: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> }
 // (whether a body at p is in the camera's view: the view's frustum worked out once a frame)
@@ -646,6 +646,14 @@ export const Views = {
     const fuze = new T.Mesh(new T.CylinderGeometry(r * 0.38, r * 0.45, h * 0.24, 8), M(0x8a8f94)); fuze.position.y = h * 0.6; body.add(fuze);
     return body;
   },
+  // A smoke grenade's body: a grey-green can, a white band, its fuze on top (std: a lit material, for the gun in your hands' scene)
+  smokeMesh(r: number, h: number, std = false) {
+    const T = THREE, M = (c: number, o: Record<string, any> = {}) => std ? new T.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.7 }, o)) : new T.MeshLambertMaterial(Object.assign({ color: c }, o));
+    const body = new T.Mesh(new T.CylinderGeometry(r, r, h, 12), M(0x5a6150, std ? {} : { emissive: 0x220000 }));
+    const band = new T.Mesh(new T.CylinderGeometry(r * 1.03, r * 1.03, h * 0.12, 12), M(0xe8e6df)); band.position.y = h * 0.28; body.add(band);
+    const fuze = new T.Mesh(new T.CylinderGeometry(r * 0.4, r * 0.45, h * 0.22, 8), M(0x8a8f94)); fuze.position.y = h * 0.6; body.add(fuze);
+    return body;
+  },
   // A sticky grenade's body: a squat steel can in a tan adhesive sock, its fuze on top
   stickyMesh(r: number, std = false) {
     const T = THREE, M = (c: number, o: Record<string, any> = {}) => std ? new T.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.9 }, o)) : new T.MeshLambertMaterial(Object.assign({ color: c }, o));
@@ -655,7 +663,7 @@ export const Views = {
   },
   addNade(p: THREE.Vector3, v: THREE.Vector3, fuse: number, own: boolean, enemy: boolean, kind: VwNadeKind = 'frag', nid?: number, from?: string) {
     const flash = kind === 'flash';
-    const mesh = kind === 'sticky' ? this.stickyMesh(0.055) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> : kind === 'tb' ? this.tbMesh(0.045, 0.15) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> : new THREE.Mesh(flash ? new THREE.CylinderGeometry(0.035, 0.035, 0.13, 10) : new THREE.SphereGeometry(0.08, 8, 6), new THREE.MeshLambertMaterial({ color: flash ? 0x7d8388 : 0x3a4a2a, emissive: 0x220000 }));
+    const mesh = kind === 'sticky' ? this.stickyMesh(0.055) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> : kind === 'smoke' ? this.smokeMesh(0.032, 0.14) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> : kind === 'tb' ? this.tbMesh(0.045, 0.15) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> : new THREE.Mesh(flash ? new THREE.CylinderGeometry(0.035, 0.035, 0.13, 10) : new THREE.SphereGeometry(0.08, 8, 6), new THREE.MeshLambertMaterial({ color: flash ? 0x7d8388 : 0x3a4a2a, emissive: 0x220000 }));
     mesh.position.copy(p);
     R.dynRoot.add(mesh);
     this.nades.push({ pos: new THREE.Vector3().copy(p), vel: new THREE.Vector3().copy(v), fuse: kind === 'sticky' ? Me.STICKY.FUSE : fuse, own, enemy, mesh, kind, nid, from, flyT: 0, stuck: null });
@@ -992,7 +1000,7 @@ export const Views = {
       if (st.ra != null && st.ra >= 0 && !(pv.lastRa >= 0) && !st.sw) { const rdef = Gunsmith.fromCode(st.w), rp = pv.pos.clone().setY(pv.pos.y + 1.3); (rdef && Handling.play(rdef, Handling.rackClip(rdef, rdef.manual ? Me.MANUAL_T : 0.45), { land: Handling.LAND.rack, vol: 0.7, pos: rp })) || Audio.sampleAt('rack_slide', rp, 0.7, rdef && rdef.manual ? Me.MANUAL_PITCH : 1); } // (their bolt / pump / lever worked: heard from where they stand)
       pv.lastRa = st.ra == null ? -1 : st.ra;
       const kneel = (st.act === 'z' && (st.ap || 0) > 0.3) || st.act === 'b';
-      const hold = st.hk ? { kind: st.hk === 2 ? 'flash' : st.hk === 3 ? 'tb' : st.hk === 4 ? 'sticky' : 'frag', cock: !!st.hc, str: st.hs == null ? 2 : st.hs } : null; // (a grenade in their hand)
+      const hold = st.hk ? { kind: st.hk === 2 ? 'flash' : st.hk === 3 ? 'tb' : st.hk === 4 ? 'sticky' : st.hk === 5 ? 'smoke' : 'frag', cock: !!st.hc, str: st.hs == null ? 2 : st.hs } : null; // (a grenade in their hand)
       const rt1 = Prof.t();
       pv.rig.update(dt, { feet: st.dn || st.dd ? undefined : { sole: 'boot', kit: 'heavy', careful: !!st.sd, low: !!st.lr }, pos: pv.pos, yaw: pv.yaw, pitch: pv.pitch, crouch: (!!st.cr || kneel) && !st.dn, prone: !!st.pr, bipod: !!st.bp, climb: st.cl ? Level.ladderAt(Game.map, pv.pos.x, pv.pos.z) : null, zip: !!st.zp, aim: !!st.ad, alert: !st.lr && !st.sw, atak: !!st.mn, lean: st.ln || 0, state: st.dn ? 'down' : 'alive', act,
         hold, rack: st.ra == null ? -1 : st.ra, reload: st.rl == null ? -1 : st.rl, loaded: st.ld == null ? null : !!st.ld, nomag: !!st.nm, inspect: st.in == null ? -1 : st.in, magChk: st.mc == null ? -1 : st.mc });
@@ -1171,13 +1179,14 @@ export const Views = {
       n.fuse -= dt;
       n.mesh.material.emissive.setHex(Math.floor(n.fuse * 8) % 2 ? 0xff2200 : 0x220000);
       if (n.fuse <= 0) {
-        if ((n.kind === 'flash' || n.kind === 'tb') && !n.own) { R.dynRoot.remove(n.mesh); this.nades.splice(this.nades.indexOf(n), 1); continue; } // (someone else's: its bang comes from the host)
+        if ((n.kind === 'flash' || n.kind === 'tb' || n.kind === 'smoke') && !n.own) { R.dynRoot.remove(n.mesh); this.nades.splice(this.nades.indexOf(n), 1); continue; } // (someone else's: its bang comes from the host)
         R.dynRoot.remove(n.mesh);
         this.nades.splice(this.nades.indexOf(n), 1);
         // (a frag or a thermobaric goes off where it is: at its own middle, NADE_R off whatever it's lying on, so its downward chips meet
         // that floor a hand's breadth out and its blast is a surface burst's: js/player.ts blastR. A flashbang's flash a little above it.)
         if (n.own && n.kind === 'flash') Me.flashBang(p.clone().add(new THREE.Vector3(0, 0.1, 0)));
         else if (n.own && n.kind === 'tb') Me.thermobaric(p.clone());
+        else if (n.own && n.kind === 'smoke') Me.smokeOff(p.clone());
         else if (n.own) Me.explode(p.clone(), Me.blastR(map, p), Me.BLAST.dmg, true);
         else if (n.enemy && Net.isHost) Net.toHost({ t: 'eboom', p: [p.x, p.y, p.z] }); // (a suspect's: where it went off on the host's screen is where it goes off, js/server.ts enemyBoom)
       }
