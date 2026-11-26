@@ -325,21 +325,20 @@ export const Audio = {
     g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(1.1 * att, t1 + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t1 + 1.9);
     o.connect(g); g.connect(this.master); o.start(now); o.stop(t1 + 2);
   },
-  // A smoke grenade letting its gas out: a pop as it lights, then a hard hiss for as long as it's pouring out (dur s), sputtering a little,
-  // tailing off at the end (dist: how far off, m)
+  // A smoke grenade letting its gas out: a pop as it lights, then a steady high-pressure hiss for as long as it's pouring out (dur s),
+  // easing off at the end as the pressure drops (dist: how far off, m). Two copies of the noise from different points of it, so the loop
+  // has no seam to hear.
   smokeHiss(dist = 0, dur = 6) {
     if (!this.ctx || !this.noise) return;
-    const c = this.ctx, now = c.currentTime, att = 1 / (1 + dist * 0.06), end = now + dur;
-    this._noise(now, 0.06, 1800, 0.8, 0.35 * att, 'bandpass', 900); // (the pop)
-    const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true; src.playbackRate.value = 1.1;
-    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(4200, now + 0.1); bp.frequency.linearRampToValueAtTime(3300, end); bp.Q.value = 0.7;
-    const g = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
-    g.gain.setValueAtTime(0.0001, now + 0.05); g.gain.exponentialRampToValueAtTime(0.32 * att, now + 0.25);
-    g.gain.setValueAtTime(0.32 * att, end - 1.6); g.gain.exponentialRampToValueAtTime(0.12 * att, end - 0.4); g.gain.exponentialRampToValueAtTime(0.0005, end + 0.6);
-    lfo.type = 'sine'; lfo.frequency.value = 7.5; lg.gain.value = 0.05 * att; lfo.connect(lg); lg.connect(g.gain); // (it sputters)
-    src.connect(hp); hp.connect(bp); bp.connect(g); g.connect(this.master);
-    src.start(now + 0.05); src.stop(end + 0.7); lfo.start(now); lfo.stop(end + 0.7);
+    const c = this.ctx, now = c.currentTime, att = 1 / (1 + dist * 0.06), end = now + dur, len = this.noise.duration;
+    this._noise(now, 0.06, 1800, 0.8, 0.35 * att, 'lowpass', 900); // (the pop)
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2200; hp.Q.value = 0.5;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(9000, now); lp.frequency.linearRampToValueAtTime(6500, end); // (duller as the pressure drops)
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, now + 0.04); g.gain.exponentialRampToValueAtTime(0.26 * att, now + 0.3);
+    g.gain.setValueAtTime(0.26 * att, end - 2); g.gain.exponentialRampToValueAtTime(0.0005, end + 0.8);
+    for (const off of [0, len * 0.47]) { const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true; src.playbackRate.value = off ? 0.93 : 1.07; src.connect(hp); src.start(now + 0.04, off); src.stop(end + 0.9); }
+    hp.connect(lp); lp.connect(g); g.connect(this.master);
   },
   // a grenade's spoon flying off: the striker's snap and the lever's ping
   spoon() { this.tone(3400, 0.04, 'square', 0.06); this.tone(1900, 0.09, 'triangle', 0.07, 1500, 0.03); },
