@@ -17,7 +17,7 @@ export const SmokeFx = (() => {
   const clock = () => (performance.now() - t0) / 1000;
   let tex: THREE.Texture | null = null, veil: HTMLDivElement | null = null, lastMap: LvMap | null = null;
   let fog0: { near: number; far: number; color: THREE.Color } | null = null; // (the scene's own fog, while it's pulled in round you: put back as you come out)
-  interface Draw { mesh: THREE.InstancedMesh; alpha: THREE.InstancedBufferAttribute; ver: number; light: Float32Array }
+  interface Draw { mesh: THREE.InstancedMesh; alpha: THREE.InstancedBufferAttribute; ver: number; light: Float32Array } // (light: by the level's cell, NaN till looked at)
   const draws = new Map<number, Draw>();
   function puffTex() {
     if (tex) return tex;
@@ -32,7 +32,7 @@ export const SmokeFx = (() => {
     return tex;
   }
   function make(): Draw {
-    const n = S.C.CELLS * LAYERS.length, geo = new T.PlaneGeometry(1, 1);
+    const n = Math.ceil(S.C.CELLS * 1.6 + 4) * LAYERS.length, geo = new T.PlaneGeometry(1, 1);
     const alpha = new T.InstancedBufferAttribute(new Float32Array(n), 1); alpha.setUsage(T.DynamicDrawUsage); geo.setAttribute('aAlpha', alpha);
     const mat = new T.MeshBasicMaterial({ map: puffTex(), color: 0xd9d8d4, transparent: true, depthWrite: false, fog: false });
     mat.onBeforeCompile = (sh) => {
@@ -44,15 +44,19 @@ export const SmokeFx = (() => {
     mesh.setColorAt(0, new T.Color(1, 1, 1)); mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
     mesh.userData.prof = 'smoke';
     R.scene.add(mesh);
-    return { mesh, alpha, ver: -1, light: new Float32Array(S.C.CELLS) };
+    return { mesh, alpha, ver: -1, light: new Float32Array(0) };
   }
   function drop(id: number) { const d = draws.get(id); if (!d) return; R.scene.remove(d.mesh); d.mesh.geometry.dispose(); (d.mesh.material as THREE.Material).dispose(); d.mesh.dispose(); draws.delete(id); }
   function add(map: LvMap, p: THREE.Vector3) { if (map !== lastMap) clear(); lastMap = map; S.add(map, p.x, p.y, p.z, clock()); Audio.smokeHiss(R.camera.position.distanceTo(p), S.C.GROW + 1); }
   // (a fixed scatter for the k-th cell's j-th puff: where in its cell, a turn, a size)
   const hash = (k: number, j: number, s: number) => { const x = Math.sin(k * 127.1 + j * 311.7 + s * 74.7) * 43758.5453; return x - Math.floor(x); };
   const m4 = new T.Matrix4(), q = new T.Quaternion(), qz = new T.Quaternion(), zAx = new T.Vector3(0, 0, 1), pos = new T.Vector3(), sc = new T.Vector3(), col = new T.Color(), lc = new T.Color();
+  // (one puff always in the scene, too small to see: its shader's built with the level's, under the loading screen, not on the frame the
+  // first smoke grenade goes off: js/render.ts warmup, as a thermobaric's fireball)
+  let warm: Draw | null = null;
   function update(map: LvMap | null, camera: THREE.Camera) {
-    if (map !== lastMap) { clear(); lastMap = map; }
+    if (!warm) { warm = make(); warm.mesh.setMatrixAt(0, new T.Matrix4().makeScale(1e-4, 1e-4, 1e-4)); warm.alpha.setX(0, 0); warm.mesh.count = 1; }
+    if (map !== lastMap) { clear(); lastMap = map; if (map && (R.renderer as any).compileAsync) (R.renderer as any).compileAsync(warm.mesh, camera, R.scene).catch(() => {}); } // (and built now for this level's lights, in the background, in case the warm-up had already looked over the scene)
     if (!map || (!S.count && !draws.size)) { if (veil) veil.style.opacity = '0'; unfog(); return; }
     S.step(clock());
     const TS = 2 / 3, live = new Set<number>();
@@ -60,24 +64,27 @@ export const SmokeFx = (() => {
     S.each((c) => {
       live.add(c.id);
       const d = draws.get(c.id) || (draws.set(c.id, make()), draws.get(c.id)!);
-      if (d.ver !== c.ver) { // (its cells' light, as the fill changes: the light grid at each, its brightness as a lit room's is 1)
-        d.ver = c.ver;
-        for (let k = 0; k < c.n; k++) { const i = c.order[k], x = (i % c.map.W + 0.5) * TS, z = (((i / c.map.W) | 0) + 0.5) * TS; if (!LightGrid.built) { d.light[k] = 1; continue; } LightGrid.at(x, c.fy + 1.4, z, lc, 0.5); d.light[k] = Math.min(1, Math.max(0.1, (lc.r + lc.g + lc.b) / 3 / 0.15)); }
-      }
-      let n = 0;
-      for (let k = 0; k < c.reach; k++) {
-        const dens = c.k(k); if (dens <= 0.01) continue;
-        const i = c.order[k], cx = (i % c.map.W + 0.5) * TS, cz = (((i / c.map.W) | 0) + 0.5) * TS;
-        for (let j = 0; j < LAYERS.length; j++) {
-          const h1 = hash(k, j, 1), h2 = hash(k, j, 2), h3 = hash(k, j, 3);
-          // (out of the grenade: each puff from where it went off to its place, over OUT s from when the cloud reached its cell, growing as it goes)
-          const f = Math.min(1, Math.max(0, (c.age - c.at(k) + 0.25 * h2) / OUT)), e = 1 - (1 - f) ** 3;
+      const W = c.map.W;
+      if (d.light.length !== W * c.map.H) d.light = new Float32Array(W * c.map.H).fill(NaN);
+      // (a cell's light: the light grid at it, its brightness as a lit room's is 1; looked at once, as the cloud first reaches it)
+      const lightOf = (i: number) => { let v = d.light[i]; if (v === v) return v; if (!LightGrid.built) v = 1; else { LightGrid.at((i % W + 0.5) * TS, c.fy + 1.4, (((i / W) | 0) + 0.5) * TS, lc, 0.5); v = Math.min(1, Math.max(0.1, (lc.r + lc.g + lc.b) / 3 / 0.15)); } return (d.light[i] = v); };
+      const cap = d.alpha.count; let n = 0;
+      for (const i of c.cells) {
+        const dens = c.k(i); if (dens <= 0.01) continue;
+        const cx = (i % W + 0.5) * TS, cz = (((i / W) | 0) + 0.5) * TS, fr = c.from[i], first = fr === i;
+        // (where its smoke came from: the neighbour's cell it flowed on from, the grenade itself for the first)
+        const fx = first ? c.x : (fr % W + 0.5) * TS, fz = first ? c.z : (((fr / W) | 0) + 0.5) * TS;
+        for (let j = 0; j < LAYERS.length && n < cap; j++) {
+          const h1 = hash(i, j, 1), h2 = hash(i, j, 2), h3 = hash(i, j, 3);
+          // (each puff drifts on in from where its smoke came from, over OUT s from when it got there, growing as it goes)
+          const f = Math.min(1, Math.max(0, (c.now - c.arr[i] + 0.25 * h2) / OUT)), e = 1 - (1 - f) ** 3;
           const px = cx + (h1 - 0.5) * TS * 0.9, py = c.fy + LAYERS[j] + (h2 - 0.5) * 0.35 + Math.sin(c.age * 0.4 + h3 * 6) * 0.06, pz = cz + (h3 - 0.5) * TS * 0.9;
-          pos.set(c.x + (px - c.x) * e, c.y + 0.15 + (py - c.y - 0.15) * e, c.z + (pz - c.z) * e);
-          const s = PUFF * (0.8 + 0.4 * h2) * (0.7 + 0.3 * Math.min(1, dens * 1.4)) * (1 + 0.15 * Math.min(1, c.age / 20)) * (0.3 + 0.7 * e); // (spreading a little as it hangs)
+          const sy = first ? c.y + 0.15 : py;
+          pos.set(fx + (px - fx) * e, sy + (py - sy) * e, fz + (pz - fz) * e);
+          const s = PUFF * (0.8 + 0.4 * h2) * (0.7 + 0.3 * Math.min(1, dens * 1.4)) * (1 + 0.15 * Math.min(1, c.age / 20)) * (first ? 0.3 + 0.7 * e : 0.6 + 0.4 * e); // (spreading a little as it hangs)
           qz.setFromAxisAngle(zAx, h1 * 6.283 + c.age * 0.06 * (h3 - 0.5)); sc.set(s, s, s);
           m4.compose(pos, q.clone().multiply(qz), sc); d.mesh.setMatrixAt(n, m4);
-          const l = d.light[k]; col.setRGB(l, l, l); d.mesh.setColorAt(n, col);
+          const l = lightOf(i); col.setRGB(l, l, l); d.mesh.setColorAt(n, col);
           d.alpha.setX(n, ALPHA * Math.min(1, dens) * (j === 2 ? 0.85 : 1));
           n++;
         }
