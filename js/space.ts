@@ -2337,7 +2337,10 @@ export const Space = (() => {
           const a = nearAnchor(), slow = S.V.distanceTo(fieldAt(S.P)) < 80; // (against the field: the rocks and the stars, not the mission's ship)
           if (a) {
             const to = S.kind === 'hub' ? a.i : -1, name = S.kind === 'hub' ? (SD.offers(S.board.seed, S.board.level)[a.i] || { name: '?' }).name : 'home';
-            if (slow) { const p = holdFor('J', K('KeyJ'), dt, 1.2, () => { S.ftl = { st: 'spool', t: 0, to, T: 2.6 }; helmCmd(['j', to]); HUD.toast('JUMP', 'Spooling for ' + name, 2.4); }); if (p >= 0) { out.prog = p; out.label = 'Jump drive'; } lines.push(hint('Hold J', 'to jump to ' + U.esc(name))); }
+            // (the host jumps only to a mission picked on the board and not flown yet: offered anywhere else, the drive spooled and nothing came of it)
+            const notYet = S.kind === 'hub' ? (S.board.gone.includes(a.i) ? 'Already flown' : !S.board.picked.includes(a.i) ? 'Pick ' + U.esc(name) + ' on the missions board to jump to it' : '') : '';
+            if (notYet) lines.push(notYet);
+            else if (slow) { const p = holdFor('J', K('KeyJ'), dt, 1.2, () => { S.ftl = { st: 'spool', t: 0, to, T: 2.6 }; helmCmd(['j', to]); HUD.toast('JUMP', 'Spooling for ' + name, 2.4); }); if (p >= 0) { out.prog = p; out.label = 'Jump drive'; } lines.push(hint('Hold J', 'to jump to ' + U.esc(name))); }
             else lines.push('Slow down to jump <small>(under 80 m/s)</small>');
           }
           if (S.kind !== 'board' && !(S.kind === 'assault' && S.stage !== 'atmo')) {
@@ -2504,6 +2507,7 @@ export const Space = (() => {
       case 'sss': svSss(SpaceNet.decode(m) as SssMsg); return true;
       case 'sev': svSev(SpaceNet.decode(m) as SevMsg); return true;
       case 'board': setBoard(m); return true;
+      case 'jumpNo': if (S.ftl && S.ftl.st !== 'tunnel') { S.ftl = null; HUD.toast('JUMP', U.esc(String(m.why || 'The jump was called off')), 2.4); Audio.deny(); } return true; // (the host wouldn't: the drive's run called off at once, and why)
       case 'fleet': {
         const was = S.fleet.ship; S.fleet = SD.cleanFleet(m.f);
         if (Net.isHost) store().set('fleet', S.fleet);

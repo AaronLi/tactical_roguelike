@@ -20,7 +20,7 @@ import { SpaceNet, SevE } from './spacenet.js';
 
 // a world, with what the server keeps beside it
 // (what the place she's in gives her helm from outside the battle: js/spaceserver.ts battle)
-export type HelmCtx = { fleet: any; board: { seed: number; level: number; picked: number[]; done: number[] }; gone: (i: number) => boolean; raid: number[][]; done: boolean; say: (m: any) => void; jump: (to: number) => void; tboard: (k: number) => void; warm: (k: number, on: boolean) => void; ready: (k: number) => boolean;
+export type HelmCtx = { fleet: any; board: { seed: number; level: number; picked: number[]; done: number[] }; gone: (i: number) => boolean; raid: number[][]; done: boolean; say: (m: any) => void; jump: (to: number) => boolean | void; tboard: (k: number) => void; warm: (k: number, on: boolean) => void; ready: (k: number) => boolean;
   docked: boolean; at: number | null; near: boolean; act: number; site: number[] | null; dock: (on: boolean, at?: number[]) => boolean; shipName: string }; // (dock: done as the host does it; whether she's docked after)
 export interface SvBat {
   W: SimWorld; k: number; map: LvMap | null; ms: SpMission | null; kind: 'board' | 'assault' | 'hub';
@@ -88,7 +88,7 @@ export const SvBattle = (() => {
       rocks: () => rocksL(W), rockList: () => W.rockList as any, boom: () => !!(W.crew && W.crew.boom), done: () => !!(hctx && hctx.done), zreset: () => { HZ.v.set(NaN, 0, 0); },
       zC: () => (W.zone ? W.zone.zC : new T.Vector3()), zoneDir: (k: number) => { const c = W.zone && W.zone.zdef.find((q: any) => q.k === k); if (!c || !B.hzq) return new T.Vector3(0, 0, 1); const z = SD.zonePos(c, B.hzt!); return new T.Vector3(z.d[0], 0, z.d[2]).applyQuaternion(B.hzq); }, ready: (k: number) => HRD.has(k) }, (e: HelmEv) => { // (ready: as the pilot's page has them drawn, its step's rd)
       if (e.k === 'dmg') hurt(e.n);
-      else if (e.k === 'jump' && hctx) hctx.jump(e.to);
+      else if (e.k === 'jump' && hctx) { if (hctx.jump(e.to) === false) HS.ftl = null; } // (refused: her drive's run called off here too, not left waiting six seconds)
       else if (e.k === 'tboard' && hctx) { B.evc.tboard = (B.evc.tboard || 0) + 1; hctx.tboard(e.to); }
       else if (e.k === 'auto' && hctx) { if (e.then.k === 'breach') hctx.dock(true, e.then.at); else if (e.then.k === 'land') hctx.dock(true); }
     });

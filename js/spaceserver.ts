@@ -115,16 +115,25 @@ export const SpaceSv = (() => {
   }
 
   // ---- the jump: to mission i's place, or home (to = -1)
-  function jump(to: number, from: string) {
-    const sv = S();
-    if (sv.leaving || !sv.players.has(from)) return;
+  // (a jump that can't be made is told to whoever spooled it, with why: else their drive spooled, waited six seconds on an answer that
+  // never came, and gave up with nothing said)
+  function jump(to: number, from: string): boolean {
+    const sv = S(), no = (why: string) => { if (sv.players.has(from)) net().sendTo(from, { t: 'jumpNo', to, why }); return false; };
+    if (sv.leaving) return no("The squad's already on its way");
+    if (!sv.players.has(from)) return false;
     if (sv.phase === 'shop' && to >= 0) {
       const ms = offers()[to];
-      if (!ms || !st.board.picked.includes(to) || goneOf(st.board).includes(to) || st.ship.docked) return;
-      sv.overBlack(() => begin(ms), 'ftl', to);
-    } else if (sv.phase === 'level' && to === -1 && st.M && !st.M.docked) {
-      sv.overBlack(() => home(), 'ftl', -1);
+      if (!ms) return no('No such mission');
+      if (goneOf(st.board).includes(to)) return no("That mission's been flown");
+      if (!st.board.picked.includes(to)) return no('Pick that mission on the board first');
+      if (st.ship.docked) return no('Undock first');
+      sv.overBlack(() => begin(ms), 'ftl', to); return true;
+    } else if (sv.phase === 'level' && to === -1) {
+      if (!st.M) return no('Nowhere to jump from');
+      if (st.M.docked) return no('Undock first');
+      sv.overBlack(() => home(), 'ftl', -1); return true;
     }
+    return no(sv.phase === 'level' ? 'Only home from here' : 'Not now');
   }
   function begin(ms: SpMission) {
     Z = { ms, active: 0, main: null, zt: 0, loot: 0 }; // (a new zone: the mission's)
@@ -978,7 +987,7 @@ export const SpaceSv = (() => {
     const docked = kind === 'hub' ? !!st.ship.docked : !!(M && M.docked);
     if (kind === 'hub' && docked) SvBattle.repair(); // (docked at home: her hull made good, as the page has it)
     // (her helm's: the fleet, the board's anchors, the pods on the hull, docking as the pilot's page asked it to: dock)
-    const hc = { fleet: st.fleet, board: st.board, gone: (i: number) => goneOf(st.board).includes(i), raid: (M && M.raid) || [], done: !!(M && M.done), say: (m: any) => net().broadcast(m), jump: (to: number) => { if (st.ship.ctl) jump(to, st.ship.ctl); }, tboard: (k: number) => tboardTo(k), warm: (k: number, on: boolean) => warm(k, on), ready: (k: number) => !!sv.ctxs.get(k),
+    const hc = { fleet: st.fleet, board: st.board, gone: (i: number) => goneOf(st.board).includes(i), raid: (M && M.raid) || [], done: !!(M && M.done), say: (m: any) => net().broadcast(m), jump: (to: number) => (st.ship.ctl ? jump(to, st.ship.ctl) : false), tboard: (k: number) => tboardTo(k), warm: (k: number, on: boolean) => warm(k, on), ready: (k: number) => !!sv.ctxs.get(k),
       docked: kind === 'hub' ? !!st.ship.docked : !!(M && M.docked), at: st.ship.at, near: !!(Z && st.M && (Z.active !== 0 || !!st.M.revisit)), act: Z ? Z.active : 0, site: (M && M.site) || null, dock: (on: boolean, at?: number[]) => { if (st.ship.ctl) dock(on, st.ship.ctl, at); return sv.phase === 'shop' ? !!st.ship.docked : !!(st.M && st.M.docked); }, shipName: (M && M.ms && M.ms.name) || 'THE SHIP' };
     SvBattle.step(bat, dt, sv.stepN, crew, docked, board ? board.Z.zt : 0, (kk) => { const c = sv.ctxs.get(kk); return c ? (c.sv.map as any) || null : null; }, hc); // (a zone ship's level, made: her real hull for the radars)
     SvBattle.out(bat, sv.stepN, board ? board.Z.zt : 0, (m) => net().broadcast(m), (b, ch) => net().fast(null, b, ch));
