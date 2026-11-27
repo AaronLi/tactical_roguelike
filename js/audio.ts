@@ -330,13 +330,13 @@ export const Audio = {
   // has no seam to hear.
   smokeHiss(dist = 0, dur = 6) {
     if (!this.ctx || !this.noise) return;
-    const c = this.ctx, now = c.currentTime, att = 1 / (1 + dist * 0.06), end = now + dur, len = this.noise.duration;
-    this._noise(now, 0.06, 1800, 0.8, 0.35 * att, 'lowpass', 900); // (the pop)
+    const c = this.ctx, now = c.currentTime, att = 1 / (1 + dist * 0.15), end = now + dur, len = this.noise.duration;
+    this._noise(now, 0.06, 1800, 0.8, 0.18 * att, 'lowpass', 900); // (the pop)
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2200; hp.Q.value = 0.5;
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(9000, now); lp.frequency.linearRampToValueAtTime(6500, end); // (duller as the pressure drops)
     const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, now + 0.04); g.gain.exponentialRampToValueAtTime(0.26 * att, now + 0.3);
-    g.gain.setValueAtTime(0.26 * att, end - 2); g.gain.exponentialRampToValueAtTime(0.0005, end + 0.8);
+    g.gain.setValueAtTime(0.0001, now + 0.04); g.gain.exponentialRampToValueAtTime(0.09 * att, now + 0.3);
+    g.gain.setValueAtTime(0.09 * att, end - 2); g.gain.exponentialRampToValueAtTime(0.0005, end + 0.8);
     for (const off of [0, len * 0.47]) { const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true; src.playbackRate.value = off ? 0.93 : 1.07; src.connect(hp); src.start(now + 0.04, off); src.stop(end + 0.9); }
     hp.connect(lp); lp.connect(g); g.connect(this.master);
   },
