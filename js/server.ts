@@ -2025,6 +2025,10 @@ export const Server = {
     if (e.kick) e.kick *= Math.exp(-this.kickBack(e) * dt); // bringing the gun back down
     if (this.injuryTick(e, dt)) return; // bled out
     e.str = this.strength(e);
+    // (too weak to stand: their legs give out, as their body does on every screen (js/rig.ts: below COLLAPSE it folds). Down only once
+    // they'd bled to unconscious (15%), between that and here (about 31%) they lay slumped on your screen and went on aiming and shooting,
+    // and their bleeds that don't stop (a massive one, the gut's, the heart's) put them there often)
+    if (e.str < this.COLLAPSE && !e.def.civ) e.medDown = true;
     // Down (too weak to stand, a spine, a heart that's stopped): down for good. From there it's only bleeding out (or
     // being cuffed: it stops it): no more aiming, shooting, turning, moving or giving up.
     if ((e.medDown || e.spine || e.out) && e.state !== 'cuffed' && !e.down) { e.down = true; this.heatNear(e, 0.6); this.dropEvidence(e); e.armed = false; e.drawn = false; this.downMsg(e); this.incapMsg(e); this.checkClear(); } // (the gun falls from their hand)

@@ -19,7 +19,9 @@ export const BarkSv = (() => {
   const tierOf = (e: any) => (e.doc && Number.isFinite(e.doc.tier) ? Math.max(0, Math.min(3, e.doc.tier)) : 1);
   const able = (e: any) => e && !e.down && e.hp > 0 && e.state !== 'surrender' && e.state !== 'cuffed' && e.state !== 'dead' && !(e.broken && e.fleeT > 0);
   const out = (e: any) => !e || e.hp <= 0 || e.down || e.state === 'cuffed' || e.state === 'surrender';
-  function reset(sv: any) { pick = Barks.picker((Math.random() * 1e9) | 0); prev.clear(); pend = []; mapRef = sv.map; acc = 0; }
+  let nReset = 0;
+  function reset(sv: any) { pick = Barks.picker(0x5eed + ++nReset * 7919); // (its own dice: not the simulation's Math.random, or saying a line would change what everyone does after)
+    prev.clear(); pend = []; mapRef = sv.map; acc = 0; }
   function say(sv: any, e: any, k: string) {
     const fac = facOf(e); if (!fac || !e.def) return;
     const b = pick(sv.clock, e.id, fac === 'pir' ? 0 : 1, fac, tierOf(e), k as any); if (!b) return;
