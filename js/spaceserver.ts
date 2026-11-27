@@ -117,9 +117,10 @@ export const SpaceSv = (() => {
   // ---- the jump: to mission i's place, or home (to = -1)
   // (a jump that can't be made is told to whoever spooled it, with why: else their drive spooled, waited six seconds on an answer that
   // never came, and gave up with nothing said)
+  let jumpTo: number | null = null; // (the jump begun: asked for again while it's under way, it's the same one)
   function jump(to: number, from: string): boolean {
     const sv = S(), no = (why: string) => { if (sv.players.has(from)) net().sendTo(from, { t: 'jumpNo', to, why }); return false; };
-    if (sv.leaving) return no("The squad's already on its way");
+    if (sv.leaving) return jumpTo === to ? true : no("The squad's already on its way"); // (this jump, asked twice (the pilot's page and the server's helm): begun already)
     if (!sv.players.has(from)) return false;
     if (sv.phase === 'shop' && to >= 0) {
       const ms = offers()[to];
@@ -127,11 +128,11 @@ export const SpaceSv = (() => {
       if (goneOf(st.board).includes(to)) return no("That mission's been flown");
       if (!st.board.picked.includes(to)) return no('Pick that mission on the board first');
       if (st.ship.docked) return no('Undock first');
-      sv.overBlack(() => begin(ms), 'ftl', to); return true;
+      jumpTo = to; sv.overBlack(() => begin(ms), 'ftl', to); return true;
     } else if (sv.phase === 'level' && to === -1) {
       if (!st.M) return no('Nowhere to jump from');
       if (st.M.docked) return no('Undock first');
-      sv.overBlack(() => home(), 'ftl', -1); return true;
+      jumpTo = -1; sv.overBlack(() => home(), 'ftl', -1); return true;
     }
     return no(sv.phase === 'level' ? 'Only home from here' : 'Not now');
   }

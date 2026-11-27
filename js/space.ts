@@ -1772,7 +1772,8 @@ export const Space = (() => {
       case 'rebase': rebase(e.b); break;
       case 'through': veilKind('cloud'); Game.veil(true); break; // (the veil down as she goes in: the crossing's her helm's)
       case 'stage': stage(e.to); S.net = null; Game.veilN = Game.VEIL_SMOOTH; break;
-      case 'jump': if (!C2.on) Net.toHost({ t: 'jump', to: e.to }); break; // (spooled: the host asked to jump her; the server, flying her, asks it itself)
+      case 'jumpLost': HUD.toast('JUMP', 'No answer from the host: the jump was called off', 2.4); Audio.deny(); break;
+      case 'jump': Net.toHost({ t: 'jump', to: e.to }); break; // (spooled: the host asked to jump her. The server, flying her, asks it itself too, but its own spool can be reset or lag hers and never ask: asked from here as well, the second of the two a no-op)
       case 'ftlOut': ftlOut(); break;
       case 'tboard': if (!C2.on) Net.toHost({ t: 'tboard', k: e.to }); break; // (the server, flying her, boards her itself)
       case 'auto': {

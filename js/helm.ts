@@ -26,7 +26,7 @@ export type HelmEv =
   | { k: 'toast'; h: string; b: string; t: number } | { k: 'kick'; a: number } | { k: 'pose' }
   | { k: 'plan'; p: any } | { k: 'route'; pts: THREE.Vector3[]; n: THREE.Vector3 }
   | { k: 'dmg'; n: number; why: string } | { k: 'rebase'; b: { x: number; y: number; z: number; yaw: number; pt?: number } }
-  | { k: 'auto'; then: HelmThen } | { k: 'through'; to: 'orbit' | 'atmo' } | { k: 'stage'; to: 'orbit' | 'atmo' } | { k: 'jump'; to: number } | { k: 'ftlOut' } | { k: 'tboard'; to: number }; // (tboard: come up with another of the zone's ships, she's to be the level) // (jump: spooled, the host asked to jump her; ftlOut: out of the tunnel) // (through: the cloud's edge met, the veil down; stage: through it, the other place shown)
+  | { k: 'auto'; then: HelmThen } | { k: 'through'; to: 'orbit' | 'atmo' } | { k: 'stage'; to: 'orbit' | 'atmo' } | { k: 'jump'; to: number } | { k: 'jumpLost' } | { k: 'ftlOut' } | { k: 'tboard'; to: number }; // (tboard: come up with another of the zone's ships, she's to be the level) // (jump: spooled, the host asked to jump her; ftlOut: out of the tunnel) // (through: the cloud's edge met, the veil down; stage: through it, the other place shown)
 // the level's geometry and frame, as the caller has them
 export interface HelmG {
   sites: () => ShSite[]; // (every site she could be breached through now: js/space.ts siteList)
@@ -461,7 +461,7 @@ export function helmOf(S: any, GE: HelmG, ev: (e: HelmEv) => void) {
     const f = S.ftl; if (!f) return;
     f.t += dt;
     if (f.st === 'spool') { S.V.multiplyScalar(Math.exp(-dt * 3)); if (f.t >= f.T) { f.st = 'wait'; ev({ k: 'jump', to: f.to }); } }
-    else if (f.st === 'wait') { if (f.t > f.T + 6) S.ftl = null; } // (the host never answered: back to flying)
+    else if (f.st === 'wait') { if (f.t > f.T + 6) { S.ftl = null; ev({ k: 'jumpLost' }); } } // (the host never answered: back to flying, and said so)
     else if (f.T - f.t <= 0) { S.ftl = null; S.V.copy(fwd(S.Q)).multiplyScalar(45); ev({ k: 'ftlOut' }); }
   }
   // Come up with another of the zone's ships (within ZONE_NOW, or ZONE_TAKE once her level's ready to be the level, and a fifth nearer
