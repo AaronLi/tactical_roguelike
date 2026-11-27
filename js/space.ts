@@ -1808,11 +1808,18 @@ export const Space = (() => {
   }
   let tunUp: { map: LvMap | null; steps: ((ms: number) => boolean)[] } | null = null;
   let hid: THREE.Object3D[] | null = null;
+  // (kept up while it's on for the zone, the place she's going to: what's made in it after it went out of sight (its rock field, a ship
+  // come up) is put out of sight too, a few times a second, and the rock field held hidden whole (its level of detail turns its rocks
+  // on again each frame). Hidden once at the tunnel's start, the asteroids being made for the far end showed through it before she'd
+  // arrived. The rest (her own pod, the stars) is hidden once, as before: other code shows some of it each frame)
+  let unseenT = 0;
+  const hide = (root: THREE.Object3D | null) => { if (root) root.traverse((o: any) => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible) { o.visible = false; hid!.push(o); } }); };
   function unseen(on: boolean) {
-    if (!on) { if (hid) { for (const o of hid) o.visible = true; hid = null; } return; }
-    if (hid) return;
-    hid = [];
-    for (const root of [S.root, S.kind !== 'assault' ? G_R.levelRoot : null]) if (root) root.traverse((o: any) => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible) { o.visible = false; hid!.push(o); } });
+    if (!on) { if (hid) { for (const o of hid) o.visible = true; hid = null; if (ROCKS.obj) ROCKS.obj.visible = true; } return; }
+    if (ROCKS.obj) ROCKS.obj.visible = false;
+    const now = performance.now();
+    if (!hid) { hid = []; unseenT = now; for (const root of [S.root, S.kind !== 'assault' ? G_R.levelRoot : null]) hide(root); return; }
+    if (now - unseenT >= 250) { unseenT = now; hide(S.zone); }
   }
   // out of the tunnel: what's seen (the tunnel put away; the view held veiled over a place not ready to draw yet, else the flash)
   function ftlOut() { if (S.tunnel) S.tunnel.visible = false; if (isCtl() || !S.ctl) sendPose(true); if ((tunUp && tunUp.steps.length) || !G_R.progsReady()) S.veil = { t: 0 }; else SpaceUI.flash(); unseen(false); sky(); }
