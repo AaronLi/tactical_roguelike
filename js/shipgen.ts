@@ -624,6 +624,75 @@ export const ShipGen = (() => {
     if (bent(s)) tunnelSolids(map, s);
     return { cells, walls, wins };
   }
+  // ---- A torpedo's warhead gone off against her (js/spaceserver.ts torpBlast): b = [x, y, z, vx, vy, vz, seed], where in her frame
+  // and how fast it was going relative to her. What the blast itself does, the same on the host and every screen (the shrapnel's
+  // the pages' own: js/player.ts fragBurst, 'torp'): every cell of wall (and window) whose square comes within BLAST.R of it, a
+  // little more or less cell by cell (its seed's: a ragged hole, not a disc), torn out the full height of each deck it reaches;
+  // the windows it touches gone; every piece of furniture with any part within BLAST.PROP of it gone. Where it tore through her
+  // hull, open space past it is shut by an unseen wall (sp.blastSeal, seal), as a breach she's not against is. Returns the cells
+  // it opened ([floor, cell]), the windows, the furniture's boxes (for the screens to clear its picture away), the rooms it
+  // touched and whether it went through her hull; null if it's been applied here already.
+  const BLAST = { R: 3.1, JAG: 0.35, PROP: 3.6 };
+  function blast(map: LvMap, b: number[]) {
+    const sp = map.sp as any; if (!sp || !map.world) return null;
+    const list: number[][] = sp.blasts || (sp.blasts = []);
+    if (list.some((q) => q[6] === b[6])) return null;
+    list.push(b.slice());
+    const TS = Level.TS, W = map.W, H = map.H, w = map.world, Wd = World, WH = Level.WALL_H, px = b[0], py = b[1], pz = b[2], seed = b[6] >>> 0;
+    const jag = (c: number) => { let h = (c * 2654435761 + seed * 40503) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13; return 1 + BLAST.JAG * ((h % 1000) / 500 - 1); };
+    const cells: number[][] = [], wins: number[] = [], rooms = new Set<number>(), seals: number[][] = sp.blastSeal || (sp.blastSeal = []);
+    let hull = false;
+    const NF = map.floors ? map.floors.length : 1;
+    for (let f = 0; f < NF; f++) {
+      const fm = Level.floorMap(map, f) as any, Y = fm.fy || 0, SK = fm.skirt || 0, t = fm.t as Uint8Array;
+      const dy = Math.max(0, Y - py, py - (Y + WH)); if (dy >= BLAST.R * (1 + BLAST.JAG)) continue;
+      const cx0 = Math.max(0, Math.floor((px - BLAST.R * 1.4) / TS)), cx1 = Math.min(W - 1, Math.floor((px + BLAST.R * 1.4) / TS)), cz0 = Math.max(0, Math.floor((pz - BLAST.R * 1.4) / TS)), cz1 = Math.min(H - 1, Math.floor((pz + BLAST.R * 1.4) / TS));
+      const winAt = (fm.winAt || (f === 0 ? map.winAt : null)) as Map<number, { win: LvWin }> | null, mine: number[] = [];
+      for (let z = cz0; z <= cz1; z++) for (let x = cx0; x <= cx1; x++) {
+        const c = z * W + x, wa = winAt && winAt.get(c); if (t[c] !== 1 && !wa) continue;
+        const ddx = Math.max(0, x * TS - px, px - (x + 1) * TS), ddz = Math.max(0, z * TS - pz, pz - (z + 1) * TS), R = BLAST.R * jag(c + f * W * H);
+        if (ddx * ddx + ddz * ddz + dy * dy > R * R) continue;
+        mine.push(c);
+        if (wa && !wins.includes(wa.win.id)) wins.push(wa.win.id);
+      }
+      for (const id of wins) {
+        const win = map.windows[id]; if (!win || (win.fl || 0) !== f) continue;
+        if (!(win as any).gone) { for (const q of win.solids || []) Wd.remove(w, q); win.solids = []; win.broken = true; (win as any).gone = true; }
+        for (const c of win.cells) { if (!mine.includes(c)) mine.push(c); if (winAt) winAt.delete(c); }
+      }
+      const y0 = Y - SK - 0.05, y1 = Y + WH + 0.05;
+      for (const c of mine) {
+        t[c] = 0; cells.push([f, c]);
+        const x = c % W, z = (c / W) | 0, x0 = x * TS, z0 = z * TS, x1 = x0 + TS, z1 = z0 + TS, hit: any[] = [];
+        Wd.query(w, [x0 + 0.01, Y + 0.1, z0 + 0.01], [x1 - 0.01, Y + 2, z1 - 0.01], (q: any) => { if (q.kind === 'wall' && !q.edge && !q.seal) hit.push(q); });
+        for (const q of hit) {
+          const a = q.min as number[], bb = q.max as number[]; Wd.remove(w, q);
+          const add = (m0: number[], m1: number[]) => { if (m1[0] - m0[0] > 1e-3 && m1[1] - m0[1] > 1e-3 && m1[2] - m0[2] > 1e-3) Wd.add(w, Wd.box(m0[0], m0[1], m0[2], m1[0], m1[1], m1[2], { kind: 'wall' })); };
+          const ix0 = Math.max(a[0], x0), ix1 = Math.min(bb[0], x1), iz0 = Math.max(a[2], z0), iz1 = Math.min(bb[2], z1);
+          add([a[0], a[1], a[2]], [ix0, bb[1], bb[2]]); add([ix1, a[1], a[2]], [bb[0], bb[1], bb[2]]);
+          add([ix0, a[1], a[2]], [ix1, bb[1], iz0]); add([ix0, a[1], iz1], [ix1, bb[1], bb[2]]);
+          add([ix0, a[1], iz0], [ix1, Math.max(a[1], y0), iz1]); add([ix0, Math.min(bb[1], y1), iz0], [ix1, bb[1], iz1]);
+        }
+        // (the way out of her where it opened her side: open space past it, shut; what's in on either side of it, touched)
+        for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const qx = x + nx, qz = z + nz, o = qx < 0 || qz < 0 || qx >= W || qz >= H ? -1 : t[qz * W + qx];
+          if (o === 5 || o === -1) { hull = true; if (!seals.some((s) => s[0] === f && s[1] === qx && s[2] === qz)) { seals.push([f, qx, qz]); (sp.seals || (sp.seals = [])).push(Wd.add(w, Wd.box(qx * TS, Y - 0.6, qz * TS, qx * TS + TS, Y + WH, qz * TS + TS, { kind: 'wall', seal: true }))); } }
+          else if (o !== 1) { const ri = roomAt(map, (qx + 0.5) * TS, (qz + 0.5) * TS, f); if (ri >= 0) rooms.add(ri); }
+        }
+      }
+    }
+    // the furniture it caught (as a breach's: out of the world, the grid and the list; where each was kept for the screens)
+    const gone = new Set<LvProp>(), boxes: number[][] = [], P = BLAST.PROP;
+    Wd.query(w, [px - P, py - P, pz - P], [px + P, py + P, pz + P], (q: any) => { if (q.kind !== 'prop' || !q.prop || q.tunnel) return; const a = q.min, c = q.max, dx = Math.max(0, a[0] - px, px - c[0]), ddy = Math.max(0, a[1] - py, py - c[1]), dz = Math.max(0, a[2] - pz, pz - c[2]); if (dx * dx + ddy * ddy + dz * dz < P * P) gone.add(q.prop); });
+    if (gone.size) {
+      for (const q of w.solids.slice()) if (q && (q as any).prop && gone.has((q as any).prop)) { const a = (q as any).min, c = (q as any).max; boxes.push([a[0] - 0.14, a[1] - 0.02, a[2] - 0.14, c[0] + 0.14, c[1] + 0.75, c[2] + 0.14]); Wd.remove(w, q); }
+      for (const [i, p] of [...map.props]) { if (!gone.has(p)) continue; map.props.delete(i); if (i < W * H && (map.t[i] === 2 || map.t[i] === 4)) map.t[i] = 0; }
+      if (map.propList) map.propList = map.propList.filter((p: LvProp) => !gone.has(p));
+      for (const win of map.windows) if (win.prop && gone.has(win.prop) && !win.gone) { for (const q of win.solids || []) Wd.remove(w, q); win.solids = []; win.broken = true; win.gone = true; wins.push(win.id); }
+    }
+    map.doorVer = (map.doorVer || 0) + 1; // (sound gets through it now)
+    return { cells, wins, gone: boxes, rooms: [...rooms], hull };
+  }
   // A site from a cut's record [cell, nx, nz] (what's been cut stays one, whatever the grid round it is now)
   function siteAt(map: LvMap, a: number[]): ShSite {
     const W = map.W, TS = Level.TS, x = a[0] % W, z = (a[0] / W) | 0, ax = a[2] ? 1 : 0, az = a[1] ? 1 : 0;
@@ -636,6 +705,7 @@ export const ShipGen = (() => {
     const Wd = World, w = map.world, W = map.W, TS = Level.TS, H = Level.WALL_H;
     for (const q of sp.seals || []) Wd.remove(w, q);
     sp.seals = [];
+    for (const [f, qx, qz] of sp.blastSeal || []) { const Y = (Level.floorMap(map, f) as any).fy || 0, x = qx * TS, z = qz * TS; sp.seals.push(Wd.add(w, Wd.box(x, Y - 0.6, z, x + TS, Y + H, z + TS, { kind: 'wall', seal: true }))); } // (where a torpedo tore her open: blast)
     for (const c of sp.cuts as number[][]) {
       if (site && c[0] === site[0] && c[1] === site[1] && c[2] === site[2]) continue;
       for (const cell of (sp.cutCells && sp.cutCells[c.slice(0, 3).join(',')]) || siteAt(map, c).cells) {
@@ -645,5 +715,5 @@ export const ShipGen = (() => {
     }
   }
   const NAMES: Record<string, string> = { bridge: 'Bridge', security: 'Security', gunnery: 'Gun control', engine: 'Engine room', reactor: 'Reactor', cargo: 'Hold', quarters: 'Quarters', barracks: 'Barracks', mess: 'Mess', galley: 'Galley', medbay: 'Sick bay', armoury: 'Armoury', magazine: 'Magazine', vault: 'Vault', brig: 'Brig', pods: 'Escape pods', spine: 'Spine', stairs: 'Stairwell', bay: 'Hangar bay', grove: 'Arboretum', works: 'Machinery hall', mall: 'Promenade court', gallery: 'Gallery', passage: 'Cross passage', shelter: 'Shelter' };
-  return { lay, finish, fairings, faired, roomAt, sites, siteOf, siteAt, cut, seal, tunnelPath, bent, cutKey, TUN, NAMES, SPEC, HALLS };
+  return { lay, finish, fairings, faired, roomAt, sites, siteOf, siteAt, cut, seal, blast, BLAST, tunnelPath, bent, cutKey, TUN, NAMES, SPEC, HALLS };
 })();

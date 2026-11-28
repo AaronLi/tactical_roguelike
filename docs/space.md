@@ -345,6 +345,20 @@ with its own noise, so plots can differ between screens.
   (three of three, 31-55 m from her middle, inside her hull).
   A proximity fuse: a hull by her box, a ship within 30 m, anything small within 7 m. On the mission's ship it knocks out
   her guns within 15 m (TORP.blast; at 45 m one hit took all three of a frigate's). It self-destructs after 90 s.
+- **What it does to her** (`js/spaceserver.ts` torpBlast, `js/shipgen.ts` blast, `js/space.ts` blastHere): where it would have
+  struck is found back along its way (the fuse fires anywhere by her box), and it bursts 0.7 m in through her plating. The
+  blast tears out every cell of wall and window within about 3.1 m of it (ragged: each cell's reach its own, from the burst's
+  seed), the full height of each deck it reaches, and every piece of furniture within 3.6 m; the same on the host and every
+  screen, and kept with her (`sp.blasts`: coming back to her, joining). Where it opened her side, open space past it is shut by
+  an unseen wall (`sp.blastSeal`) and every compartment it opened is vented. Her people within 3.6 m of it (nothing between)
+  are killed, out to 11 m stunned; her windows near it go. It's an attack: her alarm goes, and a ship being visited turns on
+  the squad. Its shrapnel (`js/player.ts` fragBurst, `TORP`): 700 hard pieces of about 12 g at some 1,700 m/s plus the
+  torpedo's own speed (thrown forward along its way), each a round of its own through her walls, bodies and armour, and each
+  that goes into a wall takes a hole out of it (160 at most). The page whose pilot fired it flies them into her people, the
+  others' pages into themselves. Outside, her plating's cut away round it in a ragged hole, wreckage is thrown on into her,
+  and the torn ends of her walls are left hot.
+  `node tools/space_shot.mjs "mute&board=medium&seed=3" tools/space_steps/torp_blast.mjs --out <dir> --gpu` sets one off
+  against a breach site (`dbgTblast`) and looks at it from outside and in.
 - **Its return:** 1.5 m². To her own interrogator it answers (`only: 'squad'`), so her radars show it as FRIENDLY, "TORP n"; to anyone else's, nothing. Nothing special-cases it: the enemy's scanners, threat assessment and fire control
   see it as they see anything, and a minigun round passing within 3 m kills it. The pilot's screen flies it and tells everyone
   aboard (`storp`, ten times a second).

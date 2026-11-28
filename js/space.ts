@@ -857,6 +857,62 @@ export const Space = (() => {
     }
     if (bk.children.length) G_R.levelRoot.add(bk);
   }
+  // A torpedo gone off on her (js/spaceserver.ts torpBlast, 'tblast': b [x, y, z, vx, vy, vz, seed], in her frame): the blast's own
+  // on this screen's map (js/shipgen.ts blast), and its picture: each cell of wall it tore out out of sight (its cube, its damage's
+  // tile, its window's glass) and what's drawn of her walls round them carved away, the furniture it took cleared and its wreckage
+  // thrown on along the way it came, a ragged hole through her plating outside (its pieces, cut by a few boxes round the burst, the
+  // seed's: carve), and the hole for what's inside her to be seen through (js/interiorcull.ts). Live (fx): the fireball and the bang,
+  // and its shrapnel (js/player.ts fragBurst 'torp': the page that fired it flies it into her people, everyone else's into
+  // themselves; the walls the same on every screen, from the seed).
+  function blastHere(b: number[], fx: 0 | 1 | 2) {
+    const map = S.map; if (!map || !map.sp) return;
+    const got = ShipGen.blast(map, b); if (!got) return;
+    const TS = Level.TS, W = map.W, zero = new T.Matrix4().makeScale(0, 0, 0), dmg = (map as any).dmg, p = new T.Vector3(b[0], b[1], b[2]), vel = new T.Vector3(b[3], b[4], b[5]), seed = b[6] >>> 0;
+    const byF = new Map<number, number[]>(), hole: number[][] = [];
+    for (const [f, c] of got.cells) { let l = byF.get(f); if (!l) byF.set(f, (l = [])); l.push(c); }
+    for (const [f, cs] of byF) {
+      const fm = Level.floorMap(map, f) as any, wm = fm.wallMesh as THREE.InstancedMesh | undefined, Y = fm.fy || 0;
+      for (const c of cs) {
+        const i = wm && fm.wallIdx ? fm.wallIdx.get(c) : null; if (wm && i != null) { wm.setMatrixAt(i, zero); if (fm.wallBase) fm.wallBase.set(zero.elements, i * 16); fm.wallIdx.delete(c); }
+        const k = (fm.fl || f) + ':' + c, tl = dmg && dmg.tiles && dmg.tiles.get(k); if (tl) { tl.group.removeFromParent(); dmg.tiles.delete(k); }
+        const x = (c % W) * TS, z = ((c / W) | 0) * TS; hole.push([x - 0.06, Y + 0.01, z - 0.06, x + TS + 0.06, Y + Level.WALL_H - 0.01, z + TS + 0.06]);
+      }
+      if (wm) wm.instanceMatrix.needsUpdate = true;
+    }
+    for (const id of got.wins) { const pane = map.winMeshes && map.winMeshes[id]; if (pane) pane.removeFromParent(); }
+    carve(hole);
+    // where the wall it tore stops: a torn end, plates bent out of it and its edge still hot, the seed's
+    { const r = U.rng(seed ^ 0x51ed27), g = new T.Group(), torn = ShipModel.M(0x1a1c1f, { metalness: 0.6, roughness: 0.6 }), hot = ShipModel.lit(0xff6a14), WH = Level.WALL_H;
+      for (const [f, cs] of byF) {
+        const fm = Level.floorMap(map, f) as any, Y = fm.fy || 0, t = fm.t as Uint8Array;
+        for (const c of cs) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const x = c % W + dx, z = ((c / W) | 0) + dz, q = z * W + x; if (x < 0 || z < 0 || x >= W || z >= map.H || t[q] !== 1) continue;
+          const fx = (c % W + 0.5 + dx / 2) * TS, fz = (((c / W) | 0) + 0.5 + dz / 2) * TS; // (the face between them)
+          for (let k = 0; k < 3; k++) {
+            const h = WH * (0.35 + 0.6 * r()), y0 = r() * WH * 0.5, m = new T.Mesh(new T.BoxGeometry(dx ? 0.05 : TS * (0.3 + 0.5 * r()), h, dz ? 0.05 : TS * (0.3 + 0.5 * r())), k ? torn : hot);
+            if (!k) m.scale.set(dx ? 0.6 : 1, 1, dz ? 0.6 : 1);
+            m.position.set(fx - dx * (k ? 0.08 + 0.12 * r() : 0.02), Y + y0 + h / 2, fz - dz * (k ? 0.08 + 0.12 * r() : 0.02));
+            m.rotation.set((r() - 0.5) * 0.5, (r() - 0.5) * 0.9, (r() - 0.5) * 0.5); g.add(m);
+          }
+        }
+      }
+      if (g.children.length) G_R.levelRoot.add(g); }
+    const hz = Math.hypot(vel.x, vel.z) > 1 ? vel : new T.Vector3(1, 0, 0), ax = Math.abs(hz.x) >= Math.abs(hz.z), nx = ax ? -Math.sign(hz.x) : 0, nz = ax ? 0 : -Math.sign(hz.z);
+    if (got.gone.length) wreck(got.gone, { x: p.x + nx * TS / 2, z: p.z + nz * TS / 2, nx, nz });
+    if (S.hull) {
+      const r = U.rng(seed ^ 0x9e3779b9), R = ShipGen.BLAST.R, bx: number[][] = [], cube = (cx: number, cy: number, cz: number, h: number) => bx.push([cx - h, cy - h, cz - h, cx + h, cy + h, cz + h]);
+      cube(p.x, p.y, p.z, R * 0.62);
+      for (let i = 0; i < 9; i++) { const a = r() * 6.283, c = 2 * r() - 1, s0 = Math.sqrt(1 - c * c), d = R * (0.45 + 0.4 * r()); cube(p.x + Math.cos(a) * s0 * d, p.y + c * d, p.z + Math.sin(a) * s0 * d, R * (0.22 + 0.22 * r())); } // (ragged: a few more round it)
+      carve(bx, S.hull.group);
+      S.hull.holes.push([p.x, p.z, nx, nz]);
+    }
+    if (!fx) return;
+    G_R.explosion(p, 7); G_R.explosion(p.clone().addScaledVector(vel.clone().normalize(), 2.5), 5);
+    G_R.particles(p.clone(), 40, 0x9a8f80, 9, 1.4, 6, 1.2);
+    Audio.boom(G_R.camera.position.distanceTo(p) * 0.5);
+    const mine = fx === 2, near = !mine && !!Game.map && Me.pos && Math.hypot(Me.pos.x - p.x, Me.pos.y - p.y, Me.pos.z - p.z) < Me.TORP.RANGE;
+    Me.fragBurst(p, undefined, seed, !mine && !near, 'torp', { vel, who: mine ? 'en' : 'me' });
+  }
   // ---- The debrief: what the mission was, what it cost (the hostiles killed, put down, taken; the civilians dead, by whose hand,
   // and safe; the squad's own), what it paid (its fee, the bonus, the salvage) and the XP. Told as the squad heads home ('mdone':
   // js/spaceserver.ts home), shown once you're back at the base (js/game.ts enterShop), until you close it.
@@ -913,9 +969,10 @@ export const Space = (() => {
   // drawing (its walls' faces, their trim, a window's frame and sill: merged meshes, not the wall's own cubes, which cutHere
   // hides) that reaches into one is split along the box's faces, and only what's outside it kept, every attribute carried
   // across the split (its position, normal, uv, colour). Her hull's drawing and the squad's ship are not hers to carve.
-  function carve(hole: number[][]) {
+  // (root: her hull's drawing instead, bar her guns: a torpedo's hole in her plating, blastHere)
+  function carve(hole: number[][], root?: THREE.Object3D) {
     if (!hole.length) return;
-    const skip = new Set<THREE.Object3D>(); if (S.hull) S.hull.group.traverse((o) => skip.add(o)); if (S.model) S.model.group.traverse((o) => skip.add(o));
+    const skip = new Set<THREE.Object3D>(); if (root) { if (S.hull) for (const g of S.hull.guns) (g as any).obj.traverse((o: THREE.Object3D) => skip.add(o)); } else { if (S.hull) S.hull.group.traverse((o) => skip.add(o)); if (S.model) S.model.group.traverse((o) => skip.add(o)); }
     G_R.levelRoot.updateMatrixWorld(true);
     const inv = new T.Matrix4().copy(G_R.levelRoot.matrixWorld).invert(), M = new T.Matrix4(), E = 1e-5;
     type Vx = { p: number[]; a: number[][] };
@@ -930,7 +987,7 @@ export const Space = (() => {
       }
       return [o.length >= 3 ? o : null, r.length >= 3 ? r : null];
     };
-    G_R.levelRoot.traverse((o: any) => {
+    (root || G_R.levelRoot).traverse((o: any) => {
       if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || skip.has(o) || !o.geometry.attributes.position) return;
       let g = o.geometry as THREE.BufferGeometry;
       if (!g.boundingBox) g.computeBoundingBox();
@@ -941,6 +998,8 @@ export const Space = (() => {
       const names = Object.keys(g.attributes), atts = names.map((n) => g.attributes[n] as THREE.BufferAttribute), out: number[][] = names.map(() => []), pos = g.attributes.position as THREE.BufferAttribute, P = new T.Vector3();
       let changed = false;
       for (let i = 0; i + 2 < pos.count; i += 3) {
+        { let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9; for (let k = 0; k < 3; k++) { P.fromBufferAttribute(pos, i + k).applyMatrix4(M); x0 = Math.min(x0, P.x); x1 = Math.max(x1, P.x); y0 = Math.min(y0, P.y); y1 = Math.max(y1, P.y); z0 = Math.min(z0, P.z); z1 = Math.max(z1, P.z); }
+          if (!near.some((b) => x1 > b[0] + E && x0 < b[3] - E && y1 > b[1] + E && y0 < b[4] - E && z1 > b[2] + E && z0 < b[5] - E)) { for (let k = 0; k < 3; k++) atts.forEach((at, j) => { for (let c = 0; c < at.itemSize; c++) out[j].push(at.getComponent(i + k, c)); }); continue; } } // (nowhere near the hole: as it was)
         const tri: Vx[] = [0, 1, 2].map((k) => { P.fromBufferAttribute(pos, i + k).applyMatrix4(M); return { p: [P.x, P.y, P.z], a: atts.map((at) => Array.from({ length: at.itemSize }, (_, c) => at.getComponent(i + k, c))) }; });
         let pieces: Vx[][] = [tri];
         for (const b of near) {
@@ -2544,6 +2603,7 @@ export const Space = (() => {
         return true;
       }
       case 'locked': HUD.toast('LOCKED', m.k === 'bridge' ? 'It needs the bridge keycard: one of her officers has it' : 'It needs the armoury keycard: one of her crew has it', 2.4); Audio.deny(); return true;
+      case 'tblast': if (S.kind === 'board' && Array.isArray(m.b) && m.b.length === 7) blastHere(m.b, m.by === Net.myId ? 2 : 1); return true;
       case 'vent': { const role = S.map && S.map.sp ? S.map.sp.roles[m.r] : null; HUD.feed(`<span class="bad">${(role && ShipGen.NAMES[role]) || 'A compartment'} is open to space</span>`); return true; }
       case 'pod': {
         // out in a pod, and picked up: aboard your own ship
@@ -2592,7 +2652,7 @@ export const Space = (() => {
     setup(map, sp.ms.kind === 'board' ? 'board' : 'assault', sp);
     cards(); SpaceUI.objDraw();
     // (joined late: the holes already in her, and the ship where she's against one)
-    if (sp.state && S.kind === 'board') { for (const c of sp.state.cuts || []) cutHere(c); if (sp.state.site) rebase(berthAt(siteAt(sp.state.site))); if (map.sp) ShipGen.seal(map, sp.state.docked ? sp.state.site : null); for (const i of sp.state.unlocked || []) unlocked(i); }
+    if (sp.state && S.kind === 'board') { for (const c of sp.state.cuts || []) cutHere(c); for (const b of sp.state.blasts || []) blastHere(b, 0); if (sp.state.site) rebase(berthAt(siteAt(sp.state.site))); if (map.sp) ShipGen.seal(map, sp.state.docked ? sp.state.site : null); for (const i of sp.state.unlocked || []) unlocked(i); }
     if (sp.state) raidPods(sp.state.raid);
     if (sp.state && sp.state.docked) dockLocal(true);
     // (come up with another of the zone's ships: the frame she's taken in is drawn as the one before it was, so nothing jumps. The

@@ -2078,13 +2078,20 @@ export const Me = {
   // out to 20 m and through plasterboard, plywood and a car door, where a frag chip stops in soft armour at any range. Rifle plates (III
   // steel or polyethylene) still stop them. The rest of a burst's sums are the frag's (FRAG).
   STICKY: { FUSE: Sim.STICKY.FUSE, MAX_FLY: Sim.STICKY.MAX_FLY, N: 220, V0: 1200, M_MED: 0.0011, M_SD: 0.12, FLAKE: 1.0, CORE: 'hard', CAP: 14 },
-  fragSpec(kind?: string): Record<string, any> { return kind === 'sticky' ? Object.assign({}, this.FRAG, { N: this.STICKY.N, V0: this.STICKY.V0, M_MED: this.STICKY.M_MED, M_SD: this.STICKY.M_SD, FLAKE: this.STICKY.FLAKE, CAP: this.STICKY.CAP, CORE: this.STICKY.CORE }) : this.FRAG; },
+  // A torpedo's warhead against a ship (js/space.ts blastHere): its case and its liner come apart into big, hard pieces (grams, not a
+  // frag coil's milligrams) at some 1,700 m/s, and the torpedo was coming in at hundreds of metres a second more, so they're thrown
+  // forward, along the way it came, more than back (fragBurst's vel: each piece's speed its own plus the torpedo's). Every one that
+  // goes into a wall takes a hole out of it (js/damage.ts: HOLES of them at most), and goes on through what it can.
+  TORP: { N: 700, V0: 1700, M_MED: 0.012, M_SD: 0.55, FLAKE: 1.4, CORE: 'hard', CAP: 10, RANGE: 120, HOLES: 160, MIN_PER_FRAME: 12 },
+  fragSpec(kind?: string): Record<string, any> { if (kind === 'torp') return Object.assign({}, this.FRAG, this.TORP); return kind === 'sticky' ? Object.assign({}, this.FRAG, { N: this.STICKY.N, V0: this.STICKY.V0, M_MED: this.STICKY.M_MED, M_SD: this.STICKY.M_SD, FLAKE: this.STICKY.FLAKE, CAP: this.STICKY.CAP, CORE: this.STICKY.CORE }) : this.FRAG; },
   fragQ: null as null | any[],
   fragLogs: [] as any[],
   // p: where it went off. enemy: a suspect's (id): it is you it is meant for, and no one else it hurts here. seed: the
   // burst's (the same on every screen: the chips' directions, masses and speeds all come from it). marksOnly: someone
   // else's grenade, flown only against the walls, to leave the same pocks (no bodies, no streaks, no wounds)
-  fragBurst(p: THREE.Vector3, enemy?: number, seed?: number, marksOnly?: boolean, kind?: string) {
+  // o.vel: the burst's own way (a torpedo's: its pieces thrown forward with it); o.who: whose bodies it's flown into here ('en': her
+  // people only, the page that fired it; 'me': yours only, everyone else's in its reach)
+  fragBurst(p: THREE.Vector3, enemy?: number, seed?: number, marksOnly?: boolean, kind?: string, o?: { vel?: THREE.Vector3; who?: 'en' | 'me' }) {
     const F = this.fragSpec(kind), n = F.N, dir = new Float32Array(n * 3), m = new Float32Array(n), v = new Float32Array(n);
     const rnd = seed ? U.rng(seed) : Math.random;
     this.scorchAt(p, rnd);
@@ -2096,9 +2103,10 @@ export const Me = {
     for (let i = 0; i < n; i++) {
       const c = 2 * rnd() - 1, r = Math.sqrt(1 - c * c), a = rnd() * 6.283; // (uniform over the sphere: the height uniform, the angle round uniform)
       u.set(Math.cos(a) * r, c, Math.sin(a) * r);
-      dir[i * 3] = u.x; dir[i * 3 + 1] = u.y; dir[i * 3 + 2] = u.z;
       m[i] = U.clamp(F.M_MED * Math.exp(F.M_SD * norm()), F.M_MED * 0.4, F.M_MED * 2.5); // (the coil's notches make them much of a size)
       v[i] = F.V0 * (0.85 + 0.3 * rnd()) * Math.pow(F.M_MED / m[i], 0.12);
+      if (o && o.vel) { u.multiplyScalar(v[i]).add(o.vel); v[i] = u.length(); u.divideScalar(v[i] || 1); } // (and the burst's own way with it)
+      dir[i * 3] = u.x; dir[i * 3 + 1] = u.y; dir[i * 3 + 2] = u.z;
     }
     const pos = marksOnly ? null : new Float32Array(n * 6), geo = new THREE.BufferGeometry();
     let line: THREE.LineSegments | null = null;
@@ -2107,7 +2115,7 @@ export const Me = {
       line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
       line.frustumCulled = false; G_R.dynRoot.add(line);
     }
-    const q = { F, p: p.clone(), crater, enemy, seed: seed || 0, marksOnly: !!marksOnly, n, i: 0, dir, m, v, pos, line, geo, shot: { sid: 0, ff: new Map(), f: 0, enemy: enemy || undefined } as any, per: new Map<string, any>(),
+    const q = { F, p: p.clone(), crater, enemy, seed: seed || 0, marksOnly: !!marksOnly, who: (o && o.who) || null, holes: 0, n, i: 0, dir, m, v, pos, line, geo, shot: { sid: 0, ff: new Map(), f: 0, enemy: enemy || undefined } as any, per: new Map<string, any>(),
       ms: 0, maxMs: 0, frames: 0, walls: 0, mats: {} as Record<string, number[]>, escaped: 0, puffs: 0, blood: 0, fade: -1 };
     (this.fragQ = this.fragQ || []).push(q);
   },
@@ -2168,6 +2176,7 @@ export const Me = {
     legs: for (let leg = 0; leg < 10 && rest > 1e-3 && v > F.VMIN; leg++) {
       const wall = L.raycast(map, o.x, o.y, o.z, d.x, d.y, d.z, rest, { bars: true }), hitWall = !!wall.solid && wall.t < rest - 1e-4, wallT = Math.min(wall.t, rest);
       if (!q.marksOnly) for (const h of this.roundHits(b, o, d, wallT)) {
+        if (q.who === 'en' ? !h.ev : q.who === 'me' ? !!(h.ev || h.mate) : false) continue; // (not this page's to fly it into)
         const k = key(h), rec = q.per.get(k) || { tests: 0, hits: 0, stopped: 0, through: 0, armourStopped: 0, capped: 0 };
         q.per.set(k, rec);
         if (rec.tests >= F.CAP) { rec.capped++; continue; } // (a body's full: the rest of the burst passes it by)
@@ -2209,9 +2218,11 @@ export const Me = {
         continue legs;
       }
       if (!hitWall) { adv(rest); break; }
+      if (F.HOLES && wall.solid && (wall.solid.edge || wall.solid.seal)) { adv(wall.t); break; } // (a torpedo's piece out through her side into space: nothing out there to mark)
       adv(wall.t);
       q.walls++;
       const vIn = v, r = B.crossSolid(map, proj, v, wall, o, d);
+      if (F.HOLES && q.holes < F.HOLES && wall.solid) { const cut = Damage.hit(map as unknown as Parameters<typeof Damage.hit>[0], wall.solid, o.clone(), d, wall.n, r, o.clone(), 0.5 * proj.m * vIn * vIn, proj.d * 1000); if (cut && Damage.apply(map as unknown as Parameters<typeof Damage.apply>[0], cut.rec)) q.holes++; } // (a torpedo's piece: a hole where it went in)
       // its pock on the face it struck (whether it stopped, went through or glanced off), turned to face the way it came; none
       // in the crater under the burst, which stands for them all (craterAt)
       const C = q.crater;

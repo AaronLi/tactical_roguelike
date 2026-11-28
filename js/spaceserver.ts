@@ -29,7 +29,7 @@ interface SvMission {
   hvt: number | null; hvtSt: 0 | 1 | 2; hvtAt?: { x: number; y: number; z: number; yaw: number; wear: any } | null; // (0 at large, 1 dead, 2 in restraints; hvtAt: where he was left so)
   gunners?: number[]; gn?: number; // (her gun crew, the ids of those posted in her gun control; how many of them are still at it, last told)
   arm: number | null; boom: boolean; cleared: boolean; unlocked?: number[];
-  alarm?: boolean; camOp?: number | null; camOn?: boolean; belief?: { x: number; y: number; z: number; room: number } | null; beliefAt?: number; searchTo?: Map<number, { ri: number; at: number }>; searching?: boolean; sweepAt?: number; respT?: number; safe?: number; shutDoors?: Set<number>; zt: number; leftSaid?: number; revisit?: boolean; cutsWas?: number[][]; keep?: SvKeep | null; breached?: boolean; // (zt: the zone's clock, seconds since the squad came out of the jump: where everything that's under way out there is)
+  alarm?: boolean; camOp?: number | null; camOn?: boolean; belief?: { x: number; y: number; z: number; room: number } | null; beliefAt?: number; searchTo?: Map<number, { ri: number; at: number }>; searching?: boolean; sweepAt?: number; respT?: number; safe?: number; shutDoors?: Set<number>; zt: number; leftSaid?: number; revisit?: boolean; cutsWas?: number[][]; blastsWas?: number[][]; keep?: SvKeep | null; breached?: boolean; // (zt: the zone's clock, seconds since the squad came out of the jump: where everything that's under way out there is)
   staff?: string[]; // (holding a liner: her security with the squad, by rank and name)
   def?: { on: boolean; lead: number; t: number; pods: number; lost: boolean; said: number; doors?: Record<string, number> } | null; // (holding a liner, obj defend: begun, seconds left, pods come, all of her passengers dead, what was last told)
   site: number[] | null; raid: number[][]; hold: number; told?: boolean; // (raid: where the pirates' pods are in her hull, as sites; hold: the room their hostages are in)
@@ -79,7 +79,7 @@ export const SpaceSv = (() => {
   function msMsg() {
     const M = st.M; if (!M) return null;
     return { t: 'ms', i: M.ms.i, docked: M.docked ? 1 : 0, done: M.done ? 1 : 0, keys: Object.keys(M.keys).filter((k) => M.keys[k]), cards: M.cards.filter((c) => c.st === 1).map((c) => [c.key, c.x, c.z, c.y]),
-      art: M.art, artBy: M.artBy, artAt: M.meta && M.meta.artifact ? [M.meta.artifact.x, M.meta.artifact.z] : null, cuts: M.meta ? M.meta.cuts : [], site: M.site, unlocked: M.unlocked || [], salv: M.salv, hvt: M.hvtSt, hvtId: M.hvt, arm: M.arm == null ? null : Math.ceil(M.arm), boom: M.boom ? 1 : 0, vac: [...M.vac], cleared: M.cleared ? 1 : 0, raid: M.raid, hold: M.hold, zt: Z ? Math.round(Z.zt * 10) / 10 : 0, hostile: M.ms.obj === 'defend' ? 0 : M.ms.obj !== 'visit' || M.breached ? 1 : 0, gn: gunnersLeft(), left: M.ms.obj === 'hostage' || M.ms.obj === 'defend' ? S().remaining(false) : 0, def: M.def ? { on: M.def.on ? 1 : 0, lead: Math.ceil(M.def.lead), t: Math.ceil(M.def.t), pods: M.def.pods, lost: M.def.lost ? 1 : 0, civ: civUp() } : null };
+      art: M.art, artBy: M.artBy, artAt: M.meta && M.meta.artifact ? [M.meta.artifact.x, M.meta.artifact.z] : null, cuts: M.meta ? M.meta.cuts : [], blasts: M.meta && M.meta.blasts && M.meta.blasts.length ? M.meta.blasts : undefined, site: M.site, unlocked: M.unlocked || [], salv: M.salv, hvt: M.hvtSt, hvtId: M.hvt, arm: M.arm == null ? null : Math.ceil(M.arm), boom: M.boom ? 1 : 0, vac: [...M.vac], cleared: M.cleared ? 1 : 0, raid: M.raid, hold: M.hold, zt: Z ? Math.round(Z.zt * 10) / 10 : 0, hostile: M.ms.obj === 'defend' ? 0 : M.ms.obj !== 'visit' || M.breached ? 1 : 0, gn: gunnersLeft(), left: M.ms.obj === 'hostage' || M.ms.obj === 'defend' ? S().remaining(false) : 0, def: M.def ? { on: M.def.on ? 1 : 0, lead: Math.ceil(M.def.lead), t: Math.ceil(M.def.t), pods: M.def.pods, lost: M.def.lost ? 1 : 0, civ: civUp() } : null };
   }
   const levelMsg = () => (st.M ? { zone: Z ? { ms: { seed: Z.ms.seed, size: Z.ms.size, th: Z.ms.th, wing: !!Z.ms.wing, name: Z.ms.name, obj: Z.ms.obj, other: Z.ms.other || null, diff: Z.ms.diff, night: !!Z.ms.night }, act: Z.active, near: Z.active !== 0 || !!st.M.revisit } : null, ms: st.M.ms, gen: genOf(st.M.ms), state: msMsg(), fleet: st.fleet, seats: st.seats, ship: shipMsg(), board: boardMsg() } : null);
   const genOf = (ms: SpMission): SpGen | null => (ms.kind === 'board' ? { size: ms.size!, obj: ms.obj, ship: st.fleet.ship, other: ms.other || null, wing: !!ms.wing } : null);
@@ -499,6 +499,8 @@ export const SpaceSv = (() => {
     // (come back to: the holes the squad left in her are still there)
     for (const q of M.cutsWas || []) ShipGen.cut(map, ShipGen.siteAt(map, q));
     M.cutsWas = undefined;
+    for (const b of M.blastsWas || []) ShipGen.blast(map, b); // (and the torpedoes' holes: torpBlast)
+    M.blastsWas = undefined;
     ShipGen.seal(map, null);
     // the pirates' own pods, still in her hull where they came through: two or three, apart from each other (nobody else can come in there)
     if (M.ms.obj === 'hostage' && !M.raid.length) {
@@ -763,6 +765,51 @@ export const SpaceSv = (() => {
     }
     return (M.doorRooms = out);
   }
+  // ---- A torpedo gone off on the mission's ship (js/svbattle.ts, from the battle's torpEnd: at, v in her frame). Its proximity fuse
+  // fires anywhere by her box (js/spacesim.ts torpFuse), so first where it would have struck: back along its way and forward
+  // to the first of her it meets (past the map's edge and the unseen seals); a hand's breadth in through her plating is where it
+  // bursts (a delay fuse: in through the skin, then off). None of her in its way (it passed by): where it was. Then the blast
+  // (js/shipgen.ts blast: her walls torn out round it, her furniture, her windows) here and on every screen ('tblast': and its
+  // shrapnel, js/player.ts fragBurst 'torp', flown on the pages), what it opened to space vented, her people in it: killed
+  // close in (TB.KILL, where it reaches them), knocked senseless further (TB.DAZE). Kept with her (sp.blasts) for coming back
+  // to her and for whoever joins.
+  const TB = { KILL: 3.6, DAZE: 11, IN: 0.7, BACK: 40 };
+  function torpBlast(at: number[], v: number[]) {
+    const M = st.M, sv = S(), map = sv.map;
+    if (!M || !M.meta || !map || sv.phase !== 'level' || !at.every(Number.isFinite) || !v.every(Number.isFinite)) return 'not now: ' + [!!M, !!(M && M.meta), !!map, sv.phase].join(',');
+    const T = THREE, P = new T.Vector3(at[0], at[1], at[2]), V = new T.Vector3(v[0], v[1], v[2]), d = V.lengthSq() > 1 ? V.clone().normalize() : new T.Vector3(0, -1, 0);
+    let o = P.clone().addScaledVector(d, -TB.BACK), left = TB.BACK * 2, hit: THREE.Vector3 | null = null;
+    for (let i = 0; i < 8 && left > 0; i++) {
+      const r = Level.raycast(map, o.x, o.y, o.z, d.x, d.y, d.z, left) as any; if (!r || !r.solid || !(r.t < left)) break;
+      const s = r.solid; o = o.clone().addScaledVector(d, r.t + 0.01); left -= r.t + 0.01;
+      if (s.edge || s.seal) continue;
+      hit = o; break;
+    }
+    const p = hit ? hit.clone().addScaledVector(d, TB.IN) : P, r2 = (x: number) => Math.round(x * 100) / 100;
+    const b = [r2(p.x), r2(p.y), r2(p.z), r2(V.x), r2(V.y), r2(V.z), ((Math.random() * 4294967295) >>> 0) + 1];
+    const got = ShipGen.blast(map, b); if (!got) return 'already';
+    const by = st.ship.ctl || null, fl = Level.floorAt(map, p.x, p.y, p.z);
+    sv.hear(p.x, p.z, 80, p.y);
+    net().broadcast({ t: 'tblast', b, by });
+    // (it's an attack, whoever she is: as a breach is, her crew come for the squad and her alarm goes)
+    if (!M.breached) { M.breached = true; if (M.ms.obj === 'visit') say(`${M.ms.name} has been torpedoed: her crew are coming for you.`); }
+    alarm(p.x, p.z);
+    // the air: where it went through her hull, every compartment it opened onto
+    if (got.hull) { const at0 = ShipGen.roomAt(map, p.x, p.z, fl); if (at0 >= 0 && !got.rooms.includes(at0)) got.rooms.push(at0); for (const ri of got.rooms) vent(ri, 'a torpedo hit'); }
+    // her windows near it (their own way: js/server.ts breakGlass, the air out through a hull pane with it)
+    if (map.windows) { const ids = (map.windows as any[]).filter((w: any) => !w.broken && Math.hypot(w.x - p.x, w.z - p.z) < TB.DAZE * 0.6 && Math.abs((w.fy || 0) + 1.3 - p.y) < 4).map((w: any) => w.id as number); if (ids.length) sv.breakGlass(ids, [p.x, p.y, p.z]); }
+    // her people: in reach of it (nothing between: its walls are gone now), killed close in, senseless further out
+    for (const e of [...sv.enemies.values()]) {
+      if (e.state === 'dead' || e.state === 'cuffed' || e.hp <= 0) continue;
+      const ey = (e.y || 0) + 1, dd = Math.hypot(e.x - p.x, ey - p.y, e.z - p.z); if (dd > TB.DAZE) continue;
+      if (dd > 1.5 && !Level.los(map, p.x, p.y, p.z, e.x, ey, e.z)) continue;
+      if (dd < TB.KILL) { e.lastHit = by; e.dieOf = 'blast'; sv.applyHit({ e: e.id, bo: 1, cz: 'blast' }, by); continue; }
+      const k = 1 - (dd - TB.KILL) / (TB.DAZE - TB.KILL), B = sv.BLAST;
+      sv.stun(e, k, (B.STUN[0] + (B.STUN[1] - B.STUN[0]) * k) * 1.5, (B.REC[0] + (B.REC[1] - B.REC[0]) * k) * 1.5, 0, null);
+    }
+    sync();
+    return JSON.stringify({ hit: !!hit, p: b.slice(0, 3), cells: got.cells.length, rooms: got.rooms, hull: got.hull, gone: got.gone.length });
+  }
   function vent(ri: number, why?: string) {
     const M = st.M, sv = S(); if (!M || !M.meta || ri < 0 || M.vac.has(ri) || !sv.map) return;
     if (['mall', 'gallery', 'shelter'].includes(M.meta.roles[ri] || '')) return; // (a liner's court, its mezzanine and her shelter: armoured, and never without air)
@@ -917,6 +964,7 @@ export const SpaceSv = (() => {
         net().broadcast({ t: 'fleet', f: st.fleet, by: from });
         break;
       }
+      case 'dbgTblast': if (from === net().myId && Array.isArray(m.at) && Array.isArray(m.v) && m.at.length === 3 && m.v.length === 3) net().sendTo(from, { t: 'dbgTb', r: torpBlast(m.at, m.v) }); break; // (a torpedo's blast where asked: the host's own page only, for tests: tools/space_steps/torp_blast.mjs)
       // a debug start's (js/debugstart.ts ?board, ?assault): straight to a mission made up for it
       case 'dbgMs': {
         if (from !== net().myId || sv.phase !== 'shop' || !m.ms) break;
@@ -942,6 +990,7 @@ export const SpaceSv = (() => {
     const M = st.M, sv = S(); if (!M || !Z) return;
     const k = Z.active;
     if (M.meta) M.cutsWas = M.meta.cuts.map((q) => q.slice());
+    if (M.meta) M.blastsWas = (M.meta.blasts || []).map((q) => q.slice());
     M.keep = keepOf();
     if (M.ms.obj === 'visit') (Z.kept = Z.kept || new Map()).set(k, M); else Z.main = M;
     sv.ctxs.delete(k);
@@ -989,7 +1038,7 @@ export const SpaceSv = (() => {
     if (kind === 'hub' && docked) SvBattle.repair(); // (docked at home: her hull made good, as the page has it)
     // (her helm's: the fleet, the board's anchors, the pods on the hull, docking as the pilot's page asked it to: dock)
     const hc = { fleet: st.fleet, board: st.board, gone: (i: number) => goneOf(st.board).includes(i), raid: (M && M.raid) || [], done: !!(M && M.done), say: (m: any) => net().broadcast(m), jump: (to: number) => (st.ship.ctl ? jump(to, st.ship.ctl) : false), tboard: (k: number) => tboardTo(k), warm: (k: number, on: boolean) => warm(k, on), ready: (k: number) => !!sv.ctxs.get(k),
-      docked: kind === 'hub' ? !!st.ship.docked : !!(M && M.docked), at: st.ship.at, near: !!(Z && st.M && (Z.active !== 0 || !!st.M.revisit)), act: Z ? Z.active : 0, site: (M && M.site) || null, dock: (on: boolean, at?: number[]) => { if (st.ship.ctl) dock(on, st.ship.ctl, at); return sv.phase === 'shop' ? !!st.ship.docked : !!(st.M && st.M.docked); }, shipName: (M && M.ms && M.ms.name) || 'THE SHIP' };
+      docked: kind === 'hub' ? !!st.ship.docked : !!(M && M.docked), at: st.ship.at, near: !!(Z && st.M && (Z.active !== 0 || !!st.M.revisit)), act: Z ? Z.active : 0, site: (M && M.site) || null, dock: (on: boolean, at?: number[]) => { if (st.ship.ctl) dock(on, st.ship.ctl, at); return sv.phase === 'shop' ? !!st.ship.docked : !!(st.M && st.M.docked); }, shipName: (M && M.ms && M.ms.name) || 'THE SHIP', blast: (at: number[], v: number[]) => torpBlast(at, v) };
     SvBattle.step(bat, dt, sv.stepN, crew, docked, board ? board.Z.zt : 0, (kk) => { const c = sv.ctxs.get(kk); return c ? (c.sv.map as any) || null : null; }, hc); // (a zone ship's level, made: her real hull for the radars)
     SvBattle.out(bat, sv.stepN, board ? board.Z.zt : 0, (m) => net().broadcast(m), (b, ch) => net().fast(null, b, ch));
     // (her hull gone, by the server's count: the drive jumps her home by itself, as the pilot's page did (js/space.ts damage))

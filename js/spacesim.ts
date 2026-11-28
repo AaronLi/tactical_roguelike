@@ -45,7 +45,7 @@ export type SimEvent =
   | { k: 'damage'; dmg: number; why?: string; hits: number } // (she was hit: rounds, a missile)
   | { k: 'missile'; m: SimMissile } // (one of her guns launched a missile)
   | { k: 'missileEnd'; id: number; hit: boolean } // (a missile reached her, or is spent)
-  | { k: 'torpEnd'; id: number; how: 1 | 2 | 3; on?: string } // (a torpedo's done: 1 shot down, 2 hit something (on: what), 3 run out)
+  | { k: 'torpEnd'; id: number; how: 1 | 2 | 3; on?: string; at?: number[]; v?: number[] } // (a torpedo's done: 1 shot down, 2 hit something (on: what), 3 run out; at, v: where it went off on the mission's ship, in her frame, and how fast it was going against her)
   | { k: 'burst'; p: THREE.Vector3 } | { k: 'rockHit'; p: THREE.Vector3 } // (a round destroyed itself; one hit a rock)
   | { k: 'gunHit'; i: number; hp: number }; // (one of her hull guns damaged)
 // A zone ship out there as the battle has her: her contact in the zone (c), her radar return and size (shape: from js/hullshape.ts, or
@@ -534,7 +534,7 @@ export const SpaceSim = (() => {
     for (const tp of W.torps.slice()) {
       const r = torpStep(Z, tp, dt, { tg, fix: tp.mine ? o.fix(tp) : null, shipP: W.ship.P, shipQ: W.ship.Q, hb: W.hb, R: W.rocks, toL: L.toL });
       if (!tp.mine) continue;
-      if (r && r !== 'spent') { W.torps.splice(W.torps.indexOf(tp), 1); W.out.push({ k: 'torpEnd', id: tp.id, how: 2, on: r.id }); if (r.id === 'hull') W.guns.forEach((gn, i) => { if (gn.hp > 0 && new T.Vector3(gn.x, gn.y, gn.z).distanceTo(L.toL(tp.p)) < TORP.blast) { gn.hp = 0; W.out.push({ k: 'gunHit', i, hp: 0 }); } }); }
+      if (r && r !== 'spent') { W.torps.splice(W.torps.indexOf(tp), 1); const pl = r.id === 'hull' ? L.toL(tp.p, new T.Vector3()) : null, vl = pl ? L.vToL(pl, tp.v, new T.Vector3()) : null; W.out.push(pl && vl ? { k: 'torpEnd', id: tp.id, how: 2, on: r.id, at: pl.toArray(), v: vl.toArray() } : { k: 'torpEnd', id: tp.id, how: 2, on: r.id }); if (r.id === 'hull') W.guns.forEach((gn, i) => { if (gn.hp > 0 && new T.Vector3(gn.x, gn.y, gn.z).distanceTo(L.toL(tp.p)) < TORP.blast) { gn.hp = 0; W.out.push({ k: 'gunHit', i, hp: 0 }); } }); }
       else if (r === 'spent') { W.torps.splice(W.torps.indexOf(tp), 1); W.out.push({ k: 'torpEnd', id: tp.id, how: 3 }); }
     }
     { const r = roundsStep(Z, W.rounds, W.ship, W.rocks, W.rockList, dt, W.torps.length ? (a, b) => { const tp = roundMeetsTorp(W.torps, a, b, dt); if (tp) { W.torps.splice(W.torps.indexOf(tp), 1); W.out.push({ k: 'torpEnd', id: tp.id, how: 1 }); } return !!tp; } : null);

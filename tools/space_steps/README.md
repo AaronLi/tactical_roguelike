@@ -19,6 +19,7 @@ Steps for tools/space_shot.mjs (a headless Chromium driving the game: `node serv
 | breach_fp.mjs | `mute&board=small&seed=3` | the breach flown from a set start 150 m out (W held): pose and modes every 30 steps, the step and berth she docked at; the server's docking and acks after |
 | descent_server.mjs | `mute&assault` | down through the cloud on the server: the stage on page and server, acks, corrections, states |
 | tboard_server.mjs | `mute&board=small&seed=3` | coming up with zone ship t1 from 450 m: made the level by the server, carried across, the acks after the arrival |
+| torp_blast.mjs | `mute&board=medium&seed=3`, env `SITE` | a torpedo's blast on her (js/spaceserver.ts torpBlast, set off straight: dbgTblast) at a breach site: cells torn out, rooms vented, her people killed, the shrapnel's holes; views from outside before, during and after, and from inside |
 | helm_geo.mjs | `mute&board=small&seed=3`, `mute&fly`, `mute&assault` | js/helm.ts's places as data against the page's: waypoints, boxes, the ground |
 
 

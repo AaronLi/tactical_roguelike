@@ -21,7 +21,7 @@ import { SpaceNet, SevE } from './spacenet.js';
 // a world, with what the server keeps beside it
 // (what the place she's in gives her helm from outside the battle: js/spaceserver.ts battle)
 export type HelmCtx = { fleet: any; board: { seed: number; level: number; picked: number[]; done: number[] }; gone: (i: number) => boolean; raid: number[][]; done: boolean; say: (m: any) => void; jump: (to: number) => boolean | void; tboard: (k: number) => void; warm: (k: number, on: boolean) => void; ready: (k: number) => boolean;
-  docked: boolean; at: number | null; near: boolean; act: number; site: number[] | null; dock: (on: boolean, at?: number[]) => boolean; shipName: string }; // (dock: done as the host does it; whether she's docked after)
+  docked: boolean; at: number | null; near: boolean; act: number; site: number[] | null; dock: (on: boolean, at?: number[]) => boolean; shipName: string; blast?: (at: number[], v: number[]) => void }; // (blast: a torpedo's gone off on the mission's ship, js/spaceserver.ts torpBlast) // (dock: done as the host does it; whether she's docked after)
 export interface SvBat {
   W: SimWorld; k: number; map: LvMap | null; ms: SpMission | null; kind: 'board' | 'assault' | 'hub';
   wait?: boolean; arrived?: boolean; chaffLeft?: number; hzt?: number; Hz?: SimZone; hzp?: THREE.Vector3; hzq?: THREE.Quaternion; hzm?: THREE.Matrix4; hm?: ReturnType<typeof helmOf>; siteAt?: (a: number[]) => any; clear?: ClearPrep; out0?: THREE.Vector3; // (her helm in this world, its hull's clearance, the anchor's place in the zone)
@@ -286,7 +286,7 @@ export const SvBattle = (() => {
     SpaceSim.worldStep(W, dt, { ship, kindAff: (c: any) => (c.k === 0 ? missionAff(B.ms) : c.kind === 'navy' || c.kind === 'wing' ? 'navy' : c.kind === 'pirate' ? 'pirate' : 'civ'), fix: (tp) => fixOf(W, tp), fire });
     for (const [i, f] of fired) B.ev.push(SpaceNet.fireOf(n, i, f.aim, f.err, f.s, f.c));
     SpaceNet.sevOf(W.out, n, B.ev, W.L);
-    for (const e of W.out) { B.evc[e.k] = (B.evc[e.k] || 0) + 1; if (e.k === 'damage') { B.dm += e.dmg; hurt(e.dmg); } if (e.k === 'torpEnd') B.ended.add(e.id); if (e.k === 'torpEnd') mark(B, e.id, e.how === 1 ? 'shot down' : e.how === 2 ? 'hit ' + (e.on || '') : 'spent'); }
+    for (const e of W.out) { B.evc[e.k] = (B.evc[e.k] || 0) + 1; if (e.k === 'damage') { B.dm += e.dmg; hurt(e.dmg); } if (e.k === 'torpEnd') B.ended.add(e.id); if (e.k === 'torpEnd' && e.at && e.v && hctx && hctx.blast) hctx.blast(e.at, e.v); if (e.k === 'torpEnd') mark(B, e.id, e.how === 1 ? 'shot down' : e.how === 2 ? 'hit ' + (e.on || '') : 'spent'); }
     if (fired.size) B.evc.fire = (B.evc.fire || 0) + fired.size;
     watch(B); rt = W.t;
     const took = performance.now() - t0, P = B.prof; P.n++; P.ms += took; if (took > P.max) P.max = took;
