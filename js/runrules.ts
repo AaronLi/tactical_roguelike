@@ -13,7 +13,7 @@ export interface RunRules {
   begin(sv: any): void;
   // what a kill, an arrest, evidence or a body pays as it's done (cr: what it's worth; negative: a fine)
   pay(sv: any, cr: number): number;
-  // the credits off for a civilian killed (none in either for now: it's to cost reputation, still to come; the killing's counted in the report)
+  // the credits off for a civilian killed, to whoever killed them (on the ground; in space none: it's to cost reputation, still to come; counted in the report either way)
   civCost(level: number): number;
   // what a player joining is told of the run besides the server's own (welcome's sp), and what the shop's phase carries
   joinMsg(sv: any): any;
@@ -32,7 +32,7 @@ const classic: RunRules = {
     sv.toRoute();
   },
   pay: (_sv, cr) => cr,
-  civCost: () => 0,
+  civCost: (level) => 400 + 50 * level,
   joinMsg: () => undefined,
   shopReport: (sv) => sv.report,
   shopSp: () => undefined,

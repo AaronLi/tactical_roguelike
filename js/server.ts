@@ -1836,7 +1836,7 @@ export const Server = {
       for (const o of this.enemies.values()) if (!o.def.civ && o.state === 'normal' && Math.hypot(o.x - e.x, o.z - e.z) < 15) o.morale -= 0.2 * (o.def.steady || 1);
       let cr = 0, why = null;
       const inc = !e.def.civ && !!e.incap; // (counted already: incapacitated when they went down)
-      if (e.def.civ) { cr = -this.run.mode.civCost(this.level); why = 'civ'; this.report.civKilled++; } // (no credits off for it: what a civilian's death costs is reputation, to come; counted here for it)
+      if (e.def.civ) { cr = -this.run.mode.civCost(this.level); why = 'civ'; this.report.civKilled++; } // (what it costs is the game's: js/runrules.ts civCost; counted here either way)
       else if (inc) { if (m.bo) { this.report.bleedouts++; const by = e.incap!.by; if (by) this.report.bleedBy[by] = (this.report.bleedBy[by] || 0) + 1; } } // (bled out: kept, by who put them down)
       else ({ cr, why } = this.incapacitate(e, from, m.bo ? e.hitState || e.state : e.state));
       // and what makes it one for the highlights (js/highlights.ts): taken by surprise, would have given up if told to,

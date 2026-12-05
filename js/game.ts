@@ -1195,11 +1195,11 @@ export const Game = {
     const kc = m.by === Net.myId ? '#ffd24a' : this.roster[m.by] ? U.hex(this.roster[m.by].color) : '#fff';
     HUD.feed(`<b style="color:${kc}">${U.esc(killer)}</b> ${m.h ? '<span class="hs">⌖</span>' : '✕'} ${m.nm || (def ? def.name : 'hostile')}`);
     if (m.why) {
-      // a civilian, or someone who had already surrendered: someone who'd given up costs whoever pulled the trigger; a civilian
-      // costs no credits (it'll be reputation: counted, in the career's tally, for that)
+      // a civilian, or someone who had already surrendered: either costs whoever pulled the trigger what the host says (a civilian
+      // nothing in space: it'll be reputation; js/runrules.ts civCost)
       HUD.feed(`<span class="bad">${m.why === 'civ' ? 'CIVILIAN KILLED' : 'UNAUTHORISED FORCE'}</span>`);
       if (m.by === Net.myId) {
-        const cr = m.why === 'civ' ? 0 : m.cr || 0;
+        const cr = m.cr || 0;
         Me.credits = Math.max(0, Me.credits + cr);
         Career.ev(m.why === 'civ' ? 'civ' : 'unauth', cr);
         if (cr) HUD.feed(`<span class="bad">-¢${-cr}</span>`);
@@ -1893,7 +1893,7 @@ export const Game = {
     let paid = 0;
     this.lastBonus = 0;
     if (G_Me.pos && this.run.mode.extractBonus) { // (in space a mission's fee is what's paid, when it's done: js/space.ts mdone)
-      const clean = report && report.unauth === 0; // (a civilian killed no longer costs the clean bonus: it'll cost reputation)
+      const clean = report && report.civKilled === 0 && report.unauth === 0; // (only on the ground: run.mode.extractBonus)
       const bonus = Math.round((250 + 75 * level + (clean ? 200 : 0) + (report && report.allRescued ? 150 + 50 * level : 0) + (report && report.stronghold ? Route.strongholdPay(level) : 0)));
       G_Me.credits += bonus;
       this.lastBonus = bonus; paid = bonus;
