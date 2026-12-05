@@ -86,6 +86,10 @@ export const SpaceSv = (() => {
   const say = (m: string) => net().broadcast({ t: 'chat', id: null, m });
   const sync = () => { const m = msMsg(); if (m) net().broadcast(m); };
 
+  // ---- a run on the ground begins (js/server.ts startRun, terrestrial ops): whatever mission a run in space was left in (a game
+  // over or the lobby mid-mission leaves it) let go, or it would go on answering for the new run (no pay for a kill: js/server.ts
+  // pay; no vote to leave; her crew's doors)
+  function endRun() { st.M = null; Z = null; st.ship.docked = true; st.ship.pose = null; st.ship.ctl = null; st.seats = {}; }
   // ---- a run begins: the hangar, the ship on its pad, a fresh board
   function startRun(fleet?: unknown, dbg?: boolean) {
     const sv = S();
@@ -1064,5 +1068,5 @@ export const SpaceSv = (() => {
   const battleSum = () => SvBattle.summary(bat);
   function ctxSave() { return { M: st.M, active: Z ? Z.active : 0, hostShip, breachedOf }; }
   function ctxLoad(c: any) { if (!c) return; st.M = c.M; if (Z) Z.active = c.active; hostShip = c.hostShip; breachedOf = c.breachedOf; }
-  return { battle, battleSum, putAway, ctxSave, ctxLoad, st, offLimits, startRun, populate, crew, restore, tick, handle, left, glass, mayOpen, crewMayOpen, shopMsg, levelMsg, genOf, msMsg, vent };
+  return { endRun, battle, battleSum, putAway, ctxSave, ctxLoad, st, offLimits, startRun, populate, crew, restore, tick, handle, left, glass, mayOpen, crewMayOpen, shopMsg, levelMsg, genOf, msMsg, vent };
 })();

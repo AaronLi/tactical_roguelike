@@ -501,6 +501,7 @@ export const Server = {
     SpaceData.setOn(this.runMode !== 'classic'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
     // (the game in space: the hangar first, missions off its board, js/spaceserver.ts; a debug start's ?play still goes the old way)
     if (SpaceData.ON && !(this.dbgNext && this.dbgNext.classic)) { const dbg = !!this.dbgNext, f = this.dbgNext && this.dbgNext.fleet; this.dbgNext = null; SpaceSv.startRun(f, dbg); return; } // (a debug start: no sidearm picker, js/debugstart.ts)
+    SpaceSv.endRun(); // (a run in space left mid-mission: nothing of it carried into this one)
     this.level = 1;
     this.team = { ver: 0, items: [] };
     this.arms = {}; // (the sidearms picked: each player's own)
