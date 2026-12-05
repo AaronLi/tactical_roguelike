@@ -117,3 +117,4 @@ import { Zip } from './zip.js';
   ServerLink, SmokeFx, Net, Career, CloudConfig, Handling, Loot, Casings, Range, Course, GunsmithUI, Hangar, ZeroUI, ShopUI, InvUI, Touch, Pad, Landing, Prep,
   ShipModel, InteriorCull, SpaceUI, Radar, RadarView, SuiteView, Space, Me, Cloud, MenuShow, Prof, Game, Glare, Views, ShotLog, HUD, Loadout, Demo, DebugStart,
 };
+Object.defineProperty((window as any).G, 'SpaceSv', { get: () => SpaceSv, configurable: true, enumerable: true }); // (made anew each run: js/spaceserver.ts freshSpaceSv)

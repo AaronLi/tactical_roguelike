@@ -18,7 +18,8 @@ import { Stickers } from './stickers.js';
 import { U as G_U } from './util.js';
 import { World } from './world.js';
 import { ServerHost } from './serverhost.js';
-import { SpaceSv } from './spaceserver.js';
+import { SpaceSv, freshSpaceSv } from './spaceserver.js';
+import { Runs, RunRules } from './runrules.js';
 import { SpaceNet } from './spacenet.js';
 import { SnapDelta } from './snapdelta.js';
 import { CombatLab } from './combatlab.js';
@@ -206,8 +207,8 @@ export const Server = {
         // anon: signed in to the cloud saves as a guest (js/cloud.ts; optional: an older client sends nothing, and shows nothing)
         (this.allPlayers || this.players).set(from, { id: from, name, color, animal, look: Sim.cleanLook(m.look), ready: false, st: null, anon: m.anon === 1 ? 1 : 0 });
         SvNet.sendTo(from, {
-          t: 'welcome', id: from, roster: this.roster(), phase: this.phase, level: this.level, spOn: SpaceData.ON ? 1 : 0,
-          sp: !SpaceData.ON ? undefined : this.phase === 'shop' ? SpaceSv.shopMsg() : this.phase === 'level' ? SpaceSv.levelMsg() : undefined, // (the game in space: js/spaceserver.ts)
+          t: 'welcome', id: from, roster: this.roster(), phase: this.phase, level: this.level, spOn: this.run.kind === 'space' ? 1 : 0,
+          sp: this.run.joinMsg(this), // (the game in space: js/spaceserver.ts)
           seed: this.seed, shopSeed: this.shopSeed, th: this.theme, night: this.night ? 1 : 0, route: this.routeMsg(), stock: this.phase === 'shop' ? this.stock : null,
           doors: this.map && this.phase === 'level' ? this.map.doors.map((d: Door) => (d.open ? 1 : 0)) : null,
           holes: this.phase === 'level' ? this.holes || null : null, fallen: this.phase === 'level' ? this.fallen || null : null,
@@ -497,16 +498,20 @@ export const Server = {
 
   // --------------------------------------------------------------- phases
   runMode: 'space' as 'space' | 'classic', // (which game this run is: maritime security, in space, or terrestrial ops; the lobby's pick)
+  run: Runs.space as RunRules, // (that game's rules, js/runrules.ts: wherever the two differ, it's asked)
+  // A run begins, whichever game: the space side made anew (js/spaceserver.ts freshSpaceSv: nothing of the last run's mission, zone
+  // or battle left over, whatever it was left in), and the run's own state here (runFresh); then the game's own first steps.
   startRun() {
-    SpaceData.setOn(this.runMode !== 'classic'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
-    // (the game in space: the hangar first, missions off its board, js/spaceserver.ts; a debug start's ?play still goes the old way)
-    if (SpaceData.ON && !(this.dbgNext && this.dbgNext.classic)) { const dbg = !!this.dbgNext, f = this.dbgNext && this.dbgNext.fleet; this.dbgNext = null; SpaceSv.startRun(f, dbg); return; } // (a debug start: no sidearm picker, js/debugstart.ts)
-    SpaceSv.endRun(); // (a run in space left mid-mission: nothing of it carried into this one)
-    this.level = 1;
-    this.team = { ver: 0, items: [] };
-    this.arms = {}; // (the sidearms picked: each player's own)
-    SvNet.broadcast({ t: 'newrun' });
-    this.toRoute();
+    freshSpaceSv(); this.runFresh();
+    this.run = this.runMode === 'classic' ? Runs.classic : Runs.space;
+    SpaceData.setOn(this.run.kind === 'space'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
+    this.run.begin(this);
+  },
+  // What a run keeps here that a level doesn't put right as it starts (LVL_KEYS are the level's, set in startLevel): put back
+  // as it is when a run starts. (The space side's is made new instead: freshSpaceSv.)
+  runFresh() {
+    this.ctxs.clear(); this.enemies.clear(); this.cleared.clear(); this.doorUse.clear(); this.contacts.clear(); this.bores.clear();
+    this.extract = { active: false, votes: new Set() }; this.route = null; this.routeMap = null; this.theme = null; this.liftT = null;
   },
   // ---------------------------------------------------------------- the route map
   // Before each level the squad picks where to go on the act's map (a new map every ten levels, the last
@@ -527,7 +532,7 @@ export const Server = {
   // The game in space: a run starts on the sidearm picker alone (js/spaceserver.ts startRun), and goes to the base once all the
   // squad have picked theirs.
   checkArms() {
-    if (!SpaceData.ON || this.phase !== 'route' || this.route || !this.players.size || this.leaving) return;
+    if (!this.run.armsFirst || this.phase !== 'route' || this.route || !this.players.size || this.leaving) return;
     for (const id of this.players.keys()) if (!(this.arms && this.arms[id])) return;
     this.overBlack(() => this.toShop());
   },
@@ -819,7 +824,7 @@ export const Server = {
     this.stock = Shop.scaleStock(Shop.baseStock(this.level, this.shopSeed), this.players.size); // (as many of each as there are of you)
     this.liftT = null; this.snapT = 0;
     for (const p of this.players.values()) p.ready = false;
-    SvNet.broadcast({ t: 'phase', phase: 'shop', level: this.level, shopSeed: this.shopSeed, report: SpaceData.ON ? null : this.report, stock: this.stock, sp: SpaceData.ON ? SpaceSv.shopMsg() : undefined });
+    SvNet.broadcast({ t: 'phase', phase: 'shop', level: this.level, shopSeed: this.shopSeed, report: this.run.shopReport(this), stock: this.stock, sp: this.run.shopSp() });
     SvNet.broadcast(this.teamMsg());
     this.sendRoster();
   },
@@ -995,7 +1000,7 @@ export const Server = {
       if (d >= bd || Math.hypot(o.x - st.p[0], o.z - st.p[2]) < Math.min(4, de - 2)) continue;
       let n = 0; for (const b of this.enemies.values()) if (b !== e && b.shieldBy === o.id && this.able(b)) n++;
       if (n >= 2 || !L.los(map, e.x, ey, e.z, o.x, (o.y || 0) + 1, o.z)) continue;
-      if (SpaceData.ON && SpaceSv.offLimits(e, o.x, o.z)) continue;
+      if (this.run.offLimits(e, o.x, o.z)) continue;
       best = o; bd = d;
     }
     return best;
@@ -1282,7 +1287,7 @@ export const Server = {
     const L = Level, map = this.map!, TS = L.TS;
     let best: HideSpot | null = null, bs = 1e9;
     const taken = (x: number, z: number) => { for (const o of this.enemies.values()) if (o !== e && ((o.hide && Math.hypot(o.hide.x - x, o.hide.z - z) < 1.1) || (o.cover && Math.hypot(o.cover.x - x, o.cover.z - z) < 1.1))) return true; return false; };
-    const ey = e.y || 0, fy = from.y || 0, here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - ey) < 1.5 && !(SpaceData.ON && SpaceSv.offLimits(e, q.x, q.z)); // (a spot on their own floor; not in the room a ship's people are sheltering in, unless they're one of them: js/spaceserver.ts)
+    const ey = e.y || 0, fy = from.y || 0, here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - ey) < 1.5 && !(this.run.offLimits(e, q.x, q.z)); // (a spot on their own floor; not in the room a ship's people are sheltering in, unless they're one of them: js/spaceserver.ts)
     for (const c of map.cover as FlPt[]) {
       const d = Math.hypot(c.x - e.x, c.z - e.z);
       if (d > 14 || !here(c)) continue;
@@ -1833,7 +1838,7 @@ export const Server = {
       for (const o of this.enemies.values()) if (!o.def.civ && o.state === 'normal' && Math.hypot(o.x - e.x, o.z - e.z) < 15) o.morale -= 0.2 * (o.def.steady || 1);
       let cr = 0, why = null;
       const inc = !e.def.civ && !!e.incap; // (counted already: incapacitated when they went down)
-      if (e.def.civ) { why = 'civ'; this.report.civKilled++; } // (no credits off for it: what a civilian's death costs is reputation, to come; counted here for it)
+      if (e.def.civ) { cr = -this.run.civCost(this.level); why = 'civ'; this.report.civKilled++; } // (no credits off for it: what a civilian's death costs is reputation, to come; counted here for it)
       else if (inc) { if (m.bo) { this.report.bleedouts++; const by = e.incap!.by; if (by) this.report.bleedBy[by] = (this.report.bleedBy[by] || 0) + 1; } } // (bled out: kept, by who put them down)
       else ({ cr, why } = this.incapacitate(e, from, m.bo ? e.hitState || e.state : e.state));
       // and what makes it one for the highlights (js/highlights.ts): taken by surprise, would have given up if told to,
@@ -1861,7 +1866,7 @@ export const Server = {
   // doing when shot). Lethal force pays least. If they bleed out afterwards, that's kept (report.bleedouts, and
   // bleedBy: by the officer who put them down), not counted again.
   // what's paid on the spot: nothing on a mission (its fee is paid when it's done, js/spaceserver.ts); what a wrong costs still is
-  pay(cr: number) { return SpaceSv.st.M && cr > 0 ? 0 : cr; },
+  pay(cr: number) { return this.run.pay(cr); },
   incapacitate(e: Enemy, by: string | null, st: string) {
     e.incap = { by: by || null, t: this.clock || 0 };
     if (st !== 'normal') { this.report.unauth++; return { cr: -Math.round(e.def.cr * 2), why: 'unauth' }; }
@@ -3605,7 +3610,7 @@ export const Server = {
     const L = Level, map = this.map!, def = e.def, ground = this.ground(), now = Math.hypot(e.x - st.p[0], e.z - st.p[2]); // (now: how far off the police are)
     let best: EnemyCover | null = null, bs = 1e9;
     const rch = e.doc && e.doc.sk.reach && !e.order ? this.effOf(e) * 0.7 : 0;
-    const here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - (e.y || 0)) < 1.5 && !(SpaceData.ON && SpaceSv.offLimits(e, q.x, q.z)); // (on their own floor; not in a ship's shelter unless they're of it)
+    const here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - (e.y || 0)) < 1.5 && !(this.run.offLimits(e, q.x, q.z)); // (on their own floor; not in a ship's shelter unless they're of it)
     for (const c of map.cover as FlPt[]) {
       const d = Math.hypot(c.x - e.x, c.z - e.z);
       if (d > far || !here(c)) continue;
@@ -4220,7 +4225,7 @@ export const Server = {
     let fa: number | null = null;
     if (e.doc && e.doc.sk.flank && e.id % 2 && now > 6) { const ms = this.mates(e, 25); if (ms.length) { let mx = 0, mz = 0; for (const o of ms) { mx += o.x; mz += o.z; } fa = Math.atan2(mx / ms.length - tp[0], mz / ms.length - tp[2]); } }
     for (const c of map.cover as FlPt[]) {
-      if (Math.abs((c.y || 0) - (e.y || 0)) > 1.5 || (SpaceData.ON && SpaceSv.offLimits(e, c.x, c.z))) continue;
+      if (Math.abs((c.y || 0) - (e.y || 0)) > 1.5 || (this.run.offLimits(e, c.x, c.z))) continue;
       const d = Math.hypot(c.x - e.x, c.z - e.z); if (d < 1.5 || d > 9) continue;
       const dt = Math.hypot(c.x - tp[0], c.z - tp[2]); if (dt > now - 2.5 || dt < 2.5) continue;
       const score = Math.abs(d - 5) + dt * 0.5 - (fa == null ? 0 : 3 * Math.min(1.2, Math.abs(G_U.angDiff(fa, Math.atan2(c.x - tp[0], c.z - tp[2])))));

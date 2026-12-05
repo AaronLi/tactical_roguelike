@@ -37,11 +37,14 @@ interface SvMission {
   resp: Map<number, number>; salv: number[]; // (resp: the breach response squads' people, and the hull each is aboard; salv: the salvage taken, by its number)
   vac: Set<number>; sealT: Map<number, number>; doorRooms: Map<number, number[]> | null; vacT: number; armSay: number;
 }
-export const SpaceSv = (() => {
+// A run in space's side of the server, made fresh for every run (freshSpaceSv, from js/server.ts startRun, whichever game the run
+// is): everything it keeps (the board, the ship, the mission, the zone, the battle, what's cached) is made with it, so nothing of
+// one run's is left to answer for the next's, whatever it was left in. Only the squad's ships (the host's fleet) are carried over.
+function makeSpaceSv(carry?: { fleet?: any }) {
   const SD = SpaceData;
   const st = {
     board: { seed: 1, level: 1, picked: [] as number[], done: [] as number[], gone: [] as number[] }, // (gone: flown, done or not: off the board)
-    fleet: SD.fleet0(),
+    fleet: carry && carry.fleet ? carry.fleet : SD.fleet0(),
     seats: {} as Record<string, number>,
     ship: { docked: true, at: null as number | null, ctl: null as string | null, pose: null as any, hatch: true }, // (hatch: her inner door open; a breach shuts it, its button opens it)
     M: null as SvMission | null,
@@ -86,10 +89,6 @@ export const SpaceSv = (() => {
   const say = (m: string) => net().broadcast({ t: 'chat', id: null, m });
   const sync = () => { const m = msMsg(); if (m) net().broadcast(m); };
 
-  // ---- a run on the ground begins (js/server.ts startRun, terrestrial ops): whatever mission a run in space was left in (a game
-  // over or the lobby mid-mission leaves it) let go, or it would go on answering for the new run (no pay for a kill: js/server.ts
-  // pay; no vote to leave; her crew's doors)
-  function endRun() { st.M = null; Z = null; st.ship.docked = true; st.ship.pose = null; st.ship.ctl = null; st.seats = {}; }
   // ---- a run begins: the hangar, the ship on its pad, a fresh board
   function startRun(fleet?: unknown, dbg?: boolean) {
     const sv = S();
@@ -1033,7 +1032,7 @@ export const SpaceSv = (() => {
   function battle(dt: number) {
     const sv = S(), M = st.M, map = sv.map;
     // (wherever she is in space: the hub (no level of the server's: the page's own), a boarding zone's level, a base's)
-    const kind = !SD.ON ? null : sv.phase === 'shop' ? 'hub' : sv.phase === 'level' && Z && M && map ? (Z.ms.kind === 'board' ? (M.meta && map.sp && map.sp.hull ? 'board' : null) : 'assault') : null;
+    const kind = (sv as any).run.kind !== 'space' ? null : sv.phase === 'shop' ? 'hub' : sv.phase === 'level' && Z && M && map ? (Z.ms.kind === 'board' ? (M.meta && map.sp && map.sp.hull ? 'board' : null) : 'assault') : null;
     if (!kind) { bat = null; SvBattle.hullReset(); return; } // (her hull: the pilot's page's word again in the next battle)
     const board = kind === 'board' && Z && M ? { Z, M } : null, k = board ? board.Z.active : 0, bmap = kind === 'hub' ? null : map;
     if (!bat || bat.kind !== kind || bat.map !== bmap || bat.k !== k) bat = SvBattle.make(bmap, board ? board.Z.ms : null, k, M ? M.ms : null, st.fleet, bat, kind);
@@ -1068,5 +1067,7 @@ export const SpaceSv = (() => {
   const battleSum = () => SvBattle.summary(bat);
   function ctxSave() { return { M: st.M, active: Z ? Z.active : 0, hostShip, breachedOf }; }
   function ctxLoad(c: any) { if (!c) return; st.M = c.M; if (Z) Z.active = c.active; hostShip = c.hostShip; breachedOf = c.breachedOf; }
-  return { endRun, battle, battleSum, putAway, ctxSave, ctxLoad, st, offLimits, startRun, populate, crew, restore, tick, handle, left, glass, mayOpen, crewMayOpen, shopMsg, levelMsg, genOf, msMsg, vent };
-})();
+  return { battle, battleSum, putAway, ctxSave, ctxLoad, st, offLimits, startRun, populate, crew, restore, tick, handle, left, glass, mayOpen, crewMayOpen, shopMsg, levelMsg, genOf, msMsg, vent };
+}
+export let SpaceSv = makeSpaceSv();
+export function freshSpaceSv() { SpaceSv = makeSpaceSv({ fleet: SpaceSv.st.fleet }); return SpaceSv; }
