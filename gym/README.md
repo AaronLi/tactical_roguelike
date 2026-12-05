@@ -410,6 +410,29 @@ have given up (hands up, behind the back, kneeling, cowering), and civilians. Bo
 taken down) keep the animation. Without the flag, everything is as before. `node gym/demo/record.js --render --query "reel=mjl"` renders the
 killhouse with it (`&mjw=` picks the weights).
 
+## The walker (`bodygym/walkgpu.py`, `bodygym/walkppo.py`)
+
+A walking controller trained with no reference motion (the design: [WALK_DESIGN.md](WALK_DESIGN.md)). The body is
+`mujoco/walker.xml` (`MjBody.WALKER`: human-scale torques, a heel and a toe hinge). The action is an absolute PD target
+for each joint around the neutral standing pose (a hinge's -1..1 to the ends of its range, a ball's to a turn up to its
+cone), plus a stiffness of 0.2 to 1 for each of five groups (each leg, the trunk, each arm), low-pass filtered (30 ms).
+The torques are clamped to each joint's limit. There's no gravity compensation, so the motors hold the body up
+themselves. The walker sees its height, gravity in its pelvis frame, its velocity and spin in the heading frame, every
+joint (balls as 6 rotation features), its last action and filtered command, the command (forward, side, turn), a
+fixed gait clock and a stand-still flag. The reward is speed and turn tracking, staying up, the chest upright, the
+clock (feet down in stance, still on the ground, up in swing), no slipping, forefoot clearance in swing, smoothness,
+and joint limits. A fall (the head under 0.75 m or the chest past 72°) ends the episode at -10.
+
+`walkppo.py` is PPO with the mirror-symmetry loss (weight 4) and the critic also trained on the mirrored data. It runs
+the curriculum's stages 0-2: standing with the assist, walking with the assist and a forward pull eased off, then
+walking alone over the full command range with the motors' gains and limits randomized.
+
+```bash
+python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
+python test/walkmirror.py                                    # the env's mirror maps against its physics
+python -m bodygym.walkvideo runs/walk/latest.pt --assist 0 --stage 2 --speeds 0.4,0.8,1.2,1.8   # side views, side by side (an mp4)
+```
+
 ## Tests
 
 - `tools/rig_parity_steps.mjs` (at the root, through the game in a headless browser): the game's rig and physics
@@ -428,6 +451,9 @@ killhouse with it (`&mjw=` picks the weights).
 - `python test/mirror.py`: the walker's mirror maps (`bodygym/mirror.py`) on its MuJoCo model: each undone by itself, a
   mirrored pose the mirror image body for body, and mirrored dynamics (a mirrored state under mirrored joint forces)
   the mirror image a second later.
+- `python test/walkmirror.py`: the walking gym's mirror maps against its own physics: mirrored states observed as the
+  mirrored observation (and the critic's extras), and a step with mirrored actions giving the same rewards and
+  mirror-image worlds.
 - `python test/mjparity.py [unarmed]`: the GPU gym's observation against the game's, on the same states (armed, or
   unarmed going from hands up to hands behind the back).
 

@@ -13,7 +13,7 @@ Two hard requirements shape the design:
   build, for several suspects at once at 60 Hz. Anything the policy sees must be cheap to compute there, and
   computed the same way in training and in the game (§10).
 
-Status: design only. Nothing here is built yet.
+Status: milestone 1 done; milestone 2 in progress (`bodygym/walkgpu.py`, `bodygym/walkppo.py`: see §11).
 
 ## What counts as a prior
 
@@ -361,6 +361,14 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
 1. `walker.xml`, its warp throughput, and `mirror.py` with its tests. (Done: `walker.xml`, `mirror.py`, `test/mirror.py`,
    and `mujoco/warp_terrain.py`: about 2.1M physics steps/s on the full tile set, §8.)
 2. `walkgpu.py` stages 0–2 with the fixed clock and plain torque clamps: a policy that walks at all commanded speeds.
+   (In progress. `walkgpu.py`, `walkppo.py`, `walkvideo.py` and `test/walkmirror.py` are built. Run `walk2`, 1.4B steps,
+   about 1.5 h at 230k policy steps/s: stage 0 passed in 2 minutes, stage 1 at 0.73B steps, and on stage 2 the walkers
+   go alone at every speed, 98–99% of 20 s episodes without a fall, the speed error 0.24 m/s against the gate's 0.15 and
+   still falling. Not like the design yet: the speed and turn rewards are exp(−err²/0.25) and exp(−err²/0.5), legged_gym's
+   widths, because at the design's 0.25 m/s a standing walker told 0.8 m/s gets nothing to climb (run `walk1` stood
+   still for 25 minutes). The pull is 8·m per m/s capped at 0.6·m·g, and stage 1 eases the assist while the speed
+   error is under 0.35. Mass and friction randomization, action latency, and the head and angular-momentum terms are
+   still to add. The arms now hang a little forward and the head is bowed.)
 3. `gaitstats.py` with scorecards and contact sheets.
 4. The energy ramp and the MTG (stage 3): the first scorecard compared with the human ranges.
 5. The ablations, especially the learned clock and no clock.

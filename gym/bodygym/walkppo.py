@@ -1,0 +1,256 @@
+"""PPO for the walker (bodygym/walkgpu.py), on the GPU, with the mirror-symmetry loss (gym/WALK_DESIGN.md §5, §8).
+
+The curriculum (§6), stages 0-2:
+  0 stand      still; the assist (the pelvis held up and upright) at full. Passed when 95% of episodes last 10 s.
+  1 walk       0.4-1.2 m/s ahead; the assist and a pull toward the commanded velocity, eased off as the walkers manage
+               (the assist steps down while falls are rare and the speed is tracked, up again if they fall). Passed when
+               the assist is under 0.3 and the speed error is under 0.15 m/s.
+  2 alone      no help; 0-1.8 m/s, sideways ±0.3 m/s, turning ±1 rad/s, 10% told to stand; the motors randomized.
+               Passed (milestone 2 done) when 90% of episodes last the full 20 s and the speed error is under 0.15 m/s.
+
+    python -m bodygym.walkppo --name walk --minutes 120
+    python -m bodygym.walkppo --name walk --resume --minutes 60
+
+Writes runs/<name>/: latest.pt (and one per stage passed: stage<k>.pt), metrics.csv."""
+import argparse
+import csv
+import math
+import os
+import time
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from .walkgpu import WalkGpuEnv, STAGES, EP_LEN, DT
+from .ppo_mj import TorchNorm
+
+RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
+
+
+def mlp(i, hidden, o):
+    layers, d = [], i
+    for h in hidden: layers += [nn.Linear(d, h), nn.ELU()]; d = h
+    layers.append(nn.Linear(d, o))
+    return nn.Sequential(*layers)
+
+
+class Agent(nn.Module):
+    def __init__(self, obs, act, priv, hidden, critic_hidden, std0):
+        super().__init__()
+        self.obs, self.act, self.priv, self.hidden, self.critic_hidden = obs, act, priv, hidden, critic_hidden
+        self.actor = mlp(obs, hidden, act)
+        self.critic = mlp(obs + priv, critic_hidden, 1)
+        self.log_std = nn.Parameter(torch.full((act,), math.log(std0)))
+        with torch.no_grad():
+            self.actor[-1].weight.mul_(0.01); self.actor[-1].bias.zero_()  # (starts at the neutral pose, mid stiffness)
+
+    def dist(self, o):
+        return torch.distributions.Normal(self.actor(o), self.log_std.exp().expand(o.shape[0], -1))
+
+
+class Episodes:
+    """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd')
+
+    def __init__(self, keep=4000):
+        self.keep, self.d = keep, {k: [] for k in self.KEYS}
+
+    def add(self, ep):
+        for k in self.KEYS:
+            self.d[k].extend(ep[k].float().cpu().tolist()); self.d[k] = self.d[k][-self.keep:]
+
+    def clear(self): self.d = {k: [] for k in self.KEYS}
+
+    def summary(self):
+        if not self.d['len']: return None
+        L = np.array(self.d['len']); F = np.array(self.d['fell']); walk = np.array(self.d['still']) < 0.5
+        cot = np.array(self.d['cot'])[walk & (np.array(self.d['vcmd']) > 0.3)]
+        return dict(n=len(L), len_s=float(L.mean() * DT), fall=float(F.mean()), surv10=float(np.mean((F < 0.5) | (L * DT >= 10))),
+                    surv20=float(np.mean(L >= EP_LEN)), verr=float(np.mean(self.d['verr'])), werr=float(np.mean(self.d['werr'])),
+                    ret=float(np.mean(self.d['ret'])), cot=float(np.median(cot)) if len(cot) else float('nan'))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--name', default='walk')
+    ap.add_argument('--envs', type=int, default=16384)
+    ap.add_argument('--steps', type=int, default=32, help='decisions per env per rollout')
+    ap.add_argument('--minutes', type=float, default=120)
+    ap.add_argument('--updates', type=int, default=0, help='stop after this many updates (0: by the clock)')
+    ap.add_argument('--hidden', default='512,256,128')
+    ap.add_argument('--critic-hidden', default='768,384,192')
+    ap.add_argument('--lr', type=float, default=3e-4)
+    ap.add_argument('--target-kl', type=float, default=0.01, help='the learning rate adapts to keep the KL near this')
+    ap.add_argument('--epochs', type=int, default=5)
+    ap.add_argument('--minibatches', type=int, default=4)
+    ap.add_argument('--gamma', type=float, default=0.995)
+    ap.add_argument('--lam', type=float, default=0.95)
+    ap.add_argument('--clip', type=float, default=0.2)
+    ap.add_argument('--vf', type=float, default=1.0)
+    ap.add_argument('--sym', type=float, default=4.0, help='the mirror-symmetry loss weight (§5); 0: none')
+    ap.add_argument('--std0', type=float, default=0.3)
+    ap.add_argument('--std-min', type=float, default=0.05)
+    ap.add_argument('--stage', type=int, default=-1, help='hold the curriculum at this stage')
+    ap.add_argument('--from-stage', type=int, default=0)
+    ap.add_argument('--gate-updates', type=int, default=40, help='updates a stage runs at least before its gate is checked')
+    ap.add_argument('--save', type=int, default=25)
+    ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--seed', type=int, default=1)
+    a = ap.parse_args()
+
+    out = os.path.join(RUNS, a.name); os.makedirs(out, exist_ok=True)
+    torch.manual_seed(a.seed)
+    stage = a.stage if a.stage >= 0 else a.from_stage
+    env = WalkGpuEnv(n=a.envs, seed=a.seed, stage=stage)
+    dev = env.dev
+    agent = Agent(env.OBS, env.ACT, env.PRIV, [int(h) for h in a.hidden.split(',')], [int(h) for h in a.critic_hidden.split(',')], a.std0).to(dev)
+    opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
+    norm, pnorm, ret_var = TorchNorm(env.OBS, dev), TorchNorm(env.PRIV, dev), TorchNorm(1, dev)
+    lr, update, total, in_stage = a.lr, 0, 0, 0
+    assist = 1.0
+    ck = os.path.join(out, 'latest.pt')
+    if a.resume and os.path.exists(ck):
+        s = torch.load(ck, map_location=dev, weights_only=False)
+        agent.load_state_dict(s['agent']); opt.load_state_dict(s['opt']); norm.load(s['norm']); pnorm.load(s['pnorm']); ret_var.load(s['ret'])
+        update, total, lr, assist = s['update'], s['total'], s['lr'], s['assist']
+        stage = s['stage'] if a.stage < 0 else a.stage
+        print(f'resumed {ck}: update {update}, {total:,} steps, stage {stage}, assist {assist:.2f}', flush=True)
+    if stage >= 2: assist = 0.0
+    env.set_stage(stage, assist)
+
+    def save(path):
+        torch.save({'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'pnorm': pnorm.state(), 'ret': ret_var.state(),
+                    'update': update, 'total': total, 'lr': lr, 'stage': stage, 'assist': assist, 'obs': env.OBS, 'act': env.ACT, 'priv': env.PRIV,
+                    'hidden': agent.hidden, 'critic_hidden': agent.critic_hidden}, path)
+
+    N, S = env.n, a.steps
+    obs_b = torch.zeros((S, N, env.OBS), device=dev); priv_b = torch.zeros((S, N, env.PRIV), device=dev); act_b = torch.zeros((S, N, env.ACT), device=dev)
+    logp_b, rew_b, done_b, val_b = (torch.zeros((S, N), device=dev) for _ in range(4))
+    obs = env.reset(); priv = env.priv
+    norm.update(torch.cat([obs, env.obs_mirror(obs)])); pnorm.update(torch.cat([priv, env.priv_mirror(priv)]))
+    disc = torch.zeros(N, device=dev)
+    eps = Episodes()
+    newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
+    log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
+    cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock']
+    if newlog: w.writerow(cols)
+    t0 = time.time()
+    print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
+    while True:
+        mins = (time.time() - t0) / 60
+        if (a.updates and update >= a.updates) or (not a.updates and mins >= a.minutes): break
+        tu = time.time()
+        rv, rc = 0.0, 0.0
+        # ---------------- rollout
+        with torch.no_grad():
+            for t in range(S):
+                on = norm(obs)
+                dist = agent.dist(on)
+                act = dist.sample()
+                v = agent.critic(torch.cat([on, pnorm(priv)], -1)).squeeze(-1)
+                obs_b[t] = obs; priv_b[t] = priv; act_b[t] = act; logp_b[t] = dist.log_prob(act).sum(-1); val_b[t] = v
+                obs2, rew, done, info = env.step(act)
+                priv2 = env.priv
+                r = rew.clone()
+                if info['trunc'].any():  # (a timeout isn't an end: the value of where it got to, as if it went on)
+                    tr = info['trunc']
+                    vf = agent.critic(torch.cat([norm(info['final_obs']), pnorm(priv2)], -1)).squeeze(-1)  # (priv after the reset: close enough for the bootstrap)
+                    r = torch.where(tr, r + a.gamma * vf * ret_var.var.float().sqrt().squeeze(), r)
+                disc = disc * a.gamma * (~done).float() + rew
+                ret_var.update(disc[:, None])
+                rew_b[t] = r / ret_var.var.float().sqrt().clamp_min(1e-3).squeeze(); done_b[t] = done.float()
+                if 'ep' in info: eps.add(info['ep'])
+                rv += float(info['r_vel']); rc += float(info['r_clock'])
+                obs, priv = obs2, priv2
+            last_v = agent.critic(torch.cat([norm(obs), pnorm(priv)], -1)).squeeze(-1)
+            # GAE
+            adv = torch.zeros_like(rew_b); g = torch.zeros(N, device=dev)
+            for t in reversed(range(S)):
+                nv = last_v if t == S - 1 else val_b[t + 1]
+                nd = 1 - done_b[t]
+                delta = rew_b[t] + a.gamma * nv * nd - val_b[t]
+                g = delta + a.gamma * a.lam * nd * g
+                adv[t] = g
+            ret = adv + val_b
+        total += N * S
+        # ---------------- update (the normalizers fixed during it; updated after, with the mirrored data too)
+        B = N * S
+        fo, fp, fa = obs_b.reshape(B, -1), priv_b.reshape(B, -1), act_b.reshape(B, -1)
+        flp, fadv, fret = logp_b.reshape(B), adv.reshape(B), ret.reshape(B)
+        fadv = (fadv - fadv.mean()) / (fadv.std() + 1e-8)
+        mb = B // a.minibatches
+        kls, vls, sls = [], [], []
+        for ep in range(a.epochs):
+            perm = torch.randperm(B, device=dev)
+            for k in range(a.minibatches):
+                ix = perm[k * mb:(k + 1) * mb]
+                o, p = fo[ix], fp[ix]
+                on = norm(o)
+                dist = agent.dist(on)
+                lp = dist.log_prob(fa[ix]).sum(-1)
+                ratio = (lp - flp[ix]).exp()
+                pg = -torch.min(ratio * fadv[ix], ratio.clamp(1 - a.clip, 1 + a.clip) * fadv[ix]).mean()
+                # the critic on the data and on its mirror image (the same returns: the mirrored world goes the same)
+                ci = torch.cat([torch.cat([on, pnorm(p)], -1), torch.cat([norm(env.obs_mirror(o)), pnorm(env.priv_mirror(p))], -1)])
+                vl = ((agent.critic(ci).squeeze(-1) - fret[ix].repeat(2)) ** 2).mean()
+                # the mirror-symmetry loss (§5): the action for the mirrored state, mirrored back, is the action
+                sl = torch.zeros((), device=dev)
+                if a.sym > 0:
+                    mu = dist.mean
+                    mu_m = agent.actor(norm(env.obs_mirror(o)))
+                    sl = ((mu - env.act_mirror(mu_m)) ** 2).mean()
+                loss = pg + a.vf * vl + a.sym * sl
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(agent.parameters(), 1.0)
+                opt.step()
+                with torch.no_grad():
+                    agent.log_std.clamp_(min=math.log(a.std_min))
+                    kl = ((ratio - 1) - (lp - flp[ix])).mean()
+                kls.append(float(kl)); vls.append(float(vl.detach())); sls.append(float(sl.detach()))
+            # the learning rate, to the KL (rsl_rl's rule)
+            km = float(np.mean(kls[-a.minibatches:]))
+            if km > a.target_kl * 2: lr = max(1e-5, lr / 1.5)
+            elif km < a.target_kl / 2: lr = min(1e-2, lr * 1.5)
+            for gp in opt.param_groups: gp['lr'] = lr
+        with torch.no_grad():
+            norm.update(torch.cat([fo, env.obs_mirror(fo)])); pnorm.update(torch.cat([fp, env.priv_mirror(fp)]))
+        update += 1; in_stage += 1
+        sps = N * S / (time.time() - tu)
+        # ---------------- the curriculum
+        sm = eps.summary()
+        note = ''
+        if sm and a.stage < 0:
+            if stage == 1:  # (the help eased off while it's managed without; back a little if they fall)
+                if sm['fall'] < 0.1 and sm['verr'] < 0.35: assist = max(0.0, assist - 0.01)
+                elif sm['fall'] > 0.3: assist = min(1.0, assist + 0.01)
+                env.set_stage(stage, assist)
+            passed = in_stage >= a.gate_updates and sm['n'] >= 1000 and (
+                (stage == 0 and sm['surv10'] >= 0.95) or (stage == 1 and assist < 0.3 and sm['verr'] < 0.15) or (stage == 2 and sm['surv20'] >= 0.9 and sm['verr'] < 0.15))
+            if passed:
+                save(os.path.join(out, f'stage{stage}.pt'))
+                note = f'  << stage {stage} ({STAGES[stage]["name"]}) passed'
+                if stage < 2:
+                    stage += 1; in_stage = 0; assist = 1.0 if stage == 1 else 0.0
+                    env.set_stage(stage, assist); eps.clear()
+                    obs = env.reset(); priv = env.priv
+                else:
+                    print(f'update {update}: milestone 2 gate passed (90% last 20 s, speed error {sm["verr"]:.3f} m/s)', flush=True)
+        std = float(agent.log_std.detach().exp().mean())
+        row = [update, total, round(mins, 2), stage, round(assist, 3), int(sps)]
+        row += ([sm['n'], round(sm['len_s'], 2), round(sm['fall'], 3), round(sm['surv10'], 3), round(sm['surv20'], 3), round(sm['verr'], 3), round(sm['werr'], 3), round(sm['ret'], 1), round(sm['cot'], 3)]
+                if sm else [0] + [''] * 8)
+        row += [round(std, 3), round(float(np.mean(kls)), 4), f'{lr:.1e}', round(float(np.mean(vls)), 3), round(float(np.mean(sls)), 4), round(rv / S, 3), round(rc / S, 3)]
+        w.writerow(row); log.flush()
+        if update % 5 == 0 or note:
+            print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
+                  (f'ep {sm["len_s"]:.1f}s fall {sm["fall"]:.2f} surv10 {sm["surv10"]:.2f} surv20 {sm["surv20"]:.2f} verr {sm["verr"]:.2f} werr {sm["werr"]:.2f} cot {sm["cot"]:.2f} | ' if sm else '') +
+                  f'std {std:.2f} kl {np.mean(kls):.4f} lr {lr:.1e} sym {np.mean(sls):.4f} r_vel {rv / S:.2f} r_clock {rc / S:.2f}{note}', flush=True)
+        if update % a.save == 0: save(ck)
+    save(ck)
+    print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)
+
+
+if __name__ == '__main__':
+    main()
