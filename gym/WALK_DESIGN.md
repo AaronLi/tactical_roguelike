@@ -1,0 +1,366 @@
+# Walking gym without motion priors (design)
+
+A GPU gym that trains a humanlike walking controller for the suspect's MuJoCo body **without any reference motion**:
+no mocap, no animation clips, no adversarial style reward. Natural motion is expected to come from four things:
+the body (its mass, joint limits and actuator limits), a cost of moving (energy), symmetry, and a rhythm. Biomechanics
+numbers from the literature are used **only to evaluate** the result, never as rewards.
+
+Two hard requirements shape the design:
+
+- **Terrain awareness.** The walker sees the ground ahead (a height scan) and has to handle what the game's levels
+  contain: steps, stairs, curbs, furniture edges, uneven clutter (§4.4, §6.1).
+- **The web game is the final target.** The trained controller runs in the browser, in JS, on MuJoCo's WebAssembly
+  build, for several suspects at once at 60 Hz. Anything the policy sees must be cheap to compute there, and
+  computed the same way in training and in the game (§10).
+
+Status: design only. Nothing here is built yet.
+
+## What counts as a prior
+
+| Allowed (physics and simple structure) | Not allowed (motion priors) |
+|---|---|
+| The body: masses, joint ranges, torque limits, muscle-like torque curves | Mocap, the rig's animation (`gym/js/clips.js`), poses from any clip |
+| Energy and effort costs, angular momentum | AMP or other discriminator style rewards |
+| Left/right mirror symmetry | Joint-angle or foot-trajectory targets |
+| A gait clock (a phase, not a trajectory) | A hand-written "nominal gait" to track |
+| Contact rules: no slipping, feet clear the ground in swing | |
+
+The one hand-set number that comes close is the **duty factor** in the clock reward (§4.3). It is a single scalar,
+and the ablation in §8 trains without it.
+
+## 1. Where it fits
+
+It reuses the existing stack: MuJoCo Warp for physics, torch on the GPU for everything else, CUDA graph capture,
+`ppo_mj.py`, and the export, distillation (`tfm.py`) and parity path to the game's JS. It differs from `mjgpu.py` in
+one basic way. `mjgpu.py` has the controller move joint targets **off the animation's**. Here the targets are
+**absolute**: the action is a joint-space PD target around one fixed neutral standing pose, and nothing else.
+
+```
+bodygym/walkgpu.py     the env: MjGpuEnv's physics and graph capture, a new action, observation, reward and curriculum
+bodygym/mtg.py         muscle-like joint torque generators (§3), in torch
+bodygym/mirror.py      the mirror maps for observations and actions (§5), plus their unit tests
+bodygym/gaitstats.py   the naturalness metrics (§7), from rollouts, on the GPU
+bodygym/terrain.py     terrain tiles made of boxes (§6.1) and the height scan (§4.4), in torch
+js/heightscan.js       the same height scan in the game's JS, over the level's boxes (§10)
+mujoco/walker.xml      suspect.xml with a heel and a forefoot (§2)
+ppo_mj.py              new flags: --env walk, --sym <weight>, --energy-ramp, --clock {fixed,learned,none}
+```
+
+## 2. The body (`walker.xml`)
+
+Start from `suspect.xml` (about 70 kg, ball hips, shoulders and spine, hinge knees and ankles). Two changes:
+
+- **A two-part foot.** A heel box and a forefoot box joined by a toe hinge (range about -10° to 50°, a weak spring,
+  no motor). A one-box foot can't roll from heel to toe, and that roll is a large part of what reads as a human step.
+  Without it, policies tend to walk on their toes or slap the whole foot down flat. Give the heel a rounded bottom
+  (a capsule) so contact moves forward smoothly.
+- **Human-scale torque limits** for a 70 kg adult, roughly: hip 150, knee 150, ankle 120, spine and chest 100,
+  shoulder 60, elbow 40, neck 20 N·m. Weak arms and a weak neck matter: with a strong neck the head stays locked
+  stiff, and strong arms let the policy use them for balance tricks.
+
+Keep the timestep at 4 ms (240 Hz) and the policy at 60 Hz, as in the latest commit: 4 physics steps per decision.
+
+## 3. Actuation
+
+The policy outputs, for each joint, a PD target **and a stiffness scale**:
+
+- Targets: hinges as angles, ball joints as rotation vectors in the parent frame, scaled from -1..1 to each joint's range.
+- Stiffness: s ∈ [0.2, 1] per joint group (legs L/R, trunk, arms L/R), multiplying kp; kd is tied to kp at critical damping.
+  This is what lets a swing leg go loose and a stance leg go firm. Constant high gains are the main reason learned
+  gaits look robotic.
+- The existing low-pass filter on the commands is kept.
+
+The torque is then limited by a **muscle-like torque generator** (`mtg.py`, after Jiang, Van Wouwe, De Groote & Liu,
+SIGGRAPH 2019, "Synthesis of biologically realistic human motion using joint torque actuation"):
+
+```
+τ_cmd  = kp·s·(q* − q) − kd·√s·q̇
+a      ← a + (|τ_cmd|/τ_iso − a)·dt/T     T = 15 ms rising, 50 ms falling (activation dynamics)
+τ_max  = τ_iso · f_angle(q) · f_vel(q̇·sign(τ_cmd))
+τ      = clamp(τ_cmd, ±a·τ_max)
+```
+
+`f_angle` is a smooth bell over the joint's range, peaking near mid-range, so a joint is weak at the ends of its range.
+`f_vel` is a Hill curve: force drops toward 0 at the maximum shortening speed and rises to about 1.4× when the joint is
+being stretched. Both are generic per-joint curves, not gait data. Phase 1 can ship without the MTG (plain clamp)
+and turn it on as phase 2.
+
+Because the motors are already computed in torch (`_sub` writes `qfrc`), all of this is a few batched tensor ops
+inside the captured graph.
+
+## 4. Observation and reward
+
+### 4.1 Observation (actor)
+
+- Root height; gravity in the pelvis frame; root linear and angular velocity in the heading frame.
+- Joint positions (ball joints as 6-D rotation features) and velocities; the toe hinge.
+- The previous action and filter state; the current activations `a`.
+- The command: forward speed, side speed and turn rate in the heading frame. Forward speed is sampled from 0–1.8 m/s,
+  side speed from ±0.3 m/s, turn rate from ±1 rad/s, with 10% "stand still" commands.
+- The clock: sin and cos of φ for each leg (φ_R = φ_L + 0.5).
+- The height scan (§4.4).
+- History: the last H steps, using the existing `--hist` and Transformer path.
+
+The **critic** additionally gets privileged state: friction, mass and strength scales, contact forces, push timers and
+the true center-of-mass velocity.
+
+### 4.2 Reward terms
+
+All terms are per policy step. Starting weights are in brackets.
+
+| Term | Formula (sketch) | Why |
+|---|---|---|
+| Velocity tracking [1.0] | exp(−‖v_xz − v_cmd‖² / 0.25²) | the task |
+| Turn tracking [0.5] | exp(−(ω_y − ω_cmd)² / 0.5²) | the task |
+| Alive [0.2] | constant | survival early on |
+| **Energy** [0.0 → 0.6, ramped] | Σ_j max(τ_j·q̇_j, 0) + 0.3·Σ_j a_j² , divided by (m·g·max(v_cmd, 0.5)) | the main "naturalness" term: positive mechanical work plus an activation cost, normalized to a cost of transport |
+| **Vertical angular momentum** [0.1] | (L_y of the whole body about its CoM)² | arm swing that counters the legs appears to cut this (Collins et al. 2009) |
+| Head stability [0.1] | ‖head linear acceleration‖² + head pitch/roll rate² | a steady gaze, as human walking keeps |
+| Torso upright [0.2] | 1 − angle(chest up, world up)/π | no forward hunch |
+| Foot slip [0.3] | Σ_feet contact·‖v_foot,xz‖² | no skating |
+| Swing clearance [0.2] | in swing, penalty if the forefoot is below 4 cm | no shuffling |
+| Impact [0.05] | max(F_contact − 1.5·m·g, 0)² | soft heel strikes, not slaps |
+| Smoothness [0.05] | ‖Δaction‖² + ‖q̈‖²·1e-4 | no jitter |
+| Joint limits [0.1] | soft penalty in the last 10% of a joint's range | keeps joints off their stops |
+| Foot support [0.2] | the fraction of a stance sole that is over nothing (hanging off an edge) | feet land fully on a step, not half on |
+| Stumble [0.3] | horizontal contact force on a foot or shin against a riser or box side | lifts the foot over edges instead of kicking them |
+| Fall [−10, terminal] | head under 0.75 m (measured from the ground under the pelvis), or the chest down | as now, but relative to the terrain |
+
+What is deliberately **missing**: no target pelvis height, no knee angle, no stride length, no step frequency, no arm
+pose. Crouching or stiff-kneed gaits should be ruled out by the energy term, because a bent stance knee costs torque.
+Stride length and frequency should settle at the energy minimum for each speed. If they don't, that is a sign the
+body or the energy model is wrong, and that is what gets fixed, not a reward for the right answer.
+
+### 4.3 The clock
+
+Three settings (`--clock`), in the order to try:
+
+1. **fixed**: φ advances at a frequency that rises with the commanded speed (the only coupling is f = f0 + k·v). A
+   periodic reward in the style of Siekmann et al. (2021): with a smooth indicator I_stance(φ) (von Mises edges,
+   duty factor 0.6 for walking), penalize foot force in swing and foot speed in stance. This is the most reliable
+   start and gives a clean left/right alternation.
+2. **learned**: the policy also outputs Δφ, the clock rate, bounded to 1.2–2.6 Hz. Frequency is then chosen by the
+   energy term rather than set by hand.
+3. **none**: no clock input and no periodic reward. Alternation has to come from symmetry and energy alone, as in
+   Yu, Turk & Liu (2018). This is the purest version and the ablation.
+
+### 4.4 Terrain perception (the height scan)
+
+The game's collision world is a list of axis-aligned boxes (`{cx, cz, hx, hz, y0, h}`, as `js/mjbody.js` takes them).
+So the walker's terrain sense is a **height scan computed analytically from boxes**, not from ray casts or depth
+images. This is cheap in both torch and JS, and it gives exactly the same answer in both:
+
+```
+height(x, z) = max(floor, max over boxes b containing (x, z) with b.h ≤ pelvis_y + 0.3 of b.h)
+```
+
+(A box higher than that is a wall or overhead, and is reported as a wall at that cell.)
+
+- **Pattern**: a grid in the heading frame, from 0.3 m behind the pelvis to 1.2 m ahead and 0.4 m to each side, with
+  10 cm spacing near the feet and 20 cm further out. About 90 points, plus 5 points under each foot (heel, forefoot,
+  inner and outer edges, centre) for placement. Heights are relative to the pelvis, clipped to ±1 m.
+- **Noise in training**: per-point noise of ±2 cm, a whole-scan offset of ±3 cm, the scan shifted by up to 3 cm, and
+  1% of points dropped. This stops the policy depending on perfect edges, and covers the small differences between
+  the game's boxes and its rendered geometry.
+- **Encoder**: a small CNN or MLP (90 → 64 → 32) inside the actor, trained end to end. Its output joins the
+  proprioceptive features.
+- **Teacher and student**: the teacher (in training only) also gets the exact scan and the true contact state. The
+  deployed student gets only the noisy scan and history, and is distilled from the teacher (DAgger), as the current
+  MLP-to-Transformer distillation works.
+
+The ground under the feet changes the meaning of "upright" and "fallen", so the fall check and the torso and head
+terms measure height above the ground under the body, not above y = 0.
+
+## 5. Symmetry (`mirror.py`)
+
+Mirror across the sagittal plane. The body is Y-up, with left and right on X:
+
+- Positions and linear velocities: (x, y, z) → (−x, y, z).
+- Angular quantities (angular velocities, rotation vectors, ball-joint targets): (x, y, z) → (x, −y, −z).
+- Hinges about X (knees, `foot_x`, `farm_x`, `hand_x`, toes): keep the value, swap the sides.
+- Hinges about Z (`foot_z`, `hand_z`): negate and swap the sides.
+- The command: side speed and turn rate negate. The clock: swap φ_L and φ_R.
+- The height scan: flip its columns left to right, and swap the two feet's points.
+
+These are used two ways:
+
+- **Mirror-symmetry loss** (Yu et al. 2018), added to the PPO loss: w_sym·‖π(s) − M_a(π(M_s(s)))‖², with w_sym ≈ 4.
+- **Mirrored data augmentation**: each minibatch is doubled with mirrored transitions, for the critic as well.
+
+Unit-test the maps: mirroring twice must give back the input, and a mirrored physics rollout of a mirrored action
+sequence must match the original to within float error.
+
+## 6. Curriculum and randomization
+
+Stages advance on gates (as `--gate`/`--gate-lag` do now), measured over the last 20M steps:
+
+| Stage | What changes | Gate to advance |
+|---|---|---|
+| 0 Stand | v_cmd = 0; assist force (upward and upright, as `_helpers`) at full | 95% survive 10 s |
+| 1 Walk, helped | v_cmd 0.4–1.2 m/s; assist plus a forward "pull" spring on the pelvis, both decaying with success (Yu 2018) | tracking error < 0.15 m/s at assist < 0.3 |
+| 2 Walk, alone | assist 0; full command range; turning | 90% survive 20 s; tracking < 0.15 m/s |
+| 3 Efficient | energy weight ramps 0 → 0.6 over 300M steps; the MTG turns on | the gait metrics (§7) stop improving |
+| 4 Terrain | terrain tiles (§6.1), difficulty rising per env as it succeeds | 90% cross their tile at difficulty ≥ 0.8 |
+| 5 Robust | pushes, gear loads (vest, helmet, gun), strength tiers as in `mjgpu.py`, all on terrain | push survival > 90% |
+
+Stage 4 comes after stage 3 on purpose: learning an efficient flat gait first, then terrain, keeps the flat walk
+natural. Training on terrain from the start tends to give a high-stepping, cautious gait everywhere.
+
+The energy weight starts low on purpose. If energy is costly from the start, the cheapest solution is to fall over
+immediately or to stand still.
+
+**Domain randomization** from stage 2: friction 0.5–1.2, link masses ±10%, torque limits ±15%, kp ±20%,
+action latency of 0–1 policy step, observation noise. This also stops the policy from exploiting the contact solver,
+which is a common source of strange-looking gaits.
+
+### 6.1 Terrain (`terrain.py`)
+
+All terrain is **axis-aligned boxes**, because that is all the game's levels contain. Anything trained on can then be
+built in a level, and anything in a level was in training. The layout follows the legged_gym pattern (Rudin et al.
+2022): one shared world, a grid of 8 m × 8 m tiles, kinds in columns and difficulty d ∈ [0, 1] in rows. Each env
+spawns on a tile and walks across it. An env that crosses its tile moves up a row; one that fails moves down.
+
+| Tile kind | At difficulty d |
+|---|---|
+| Flat (kept at 20% of envs) | a plain floor, so the flat gait isn't forgotten |
+| Single steps and curbs | up or down, height 5 + 25·d cm |
+| Stairs, up and down | risers 8 + 12·d cm, treads 35 − 10·d cm, straight runs and landings |
+| Clutter | random low boxes 2–(4 + 16·d) cm high, like debris and floor clutter |
+| Stepping gaps | gaps of 10 + 30·d cm between platforms |
+| Furniture edges | boxes at table and crate heights placed as obstacles to walk around, never to climb |
+
+**Limits** the game's navigation must respect: up to 20 cm per step at walking speed, 30 cm as the hardest curb.
+Anything taller is an obstacle. Ramps and slopes are not in the game's levels (boxes only); if they are added, add a
+sloped tile kind and extend the height scan to sloped surfaces.
+
+**GPU notes**: every world shares one model, so the tiles are geoms in that one model and each env is moved to its
+tile. Contacts then come only from the boxes near each body (MuJoCo Warp's broadphase handles this). `nconmax` needs
+raising from the flat setting. Check throughput again with `warp_spike.py` and the full tile set. If the box count
+makes broadphase the bottleneck, give each env a few nearby boxes from a small, fixed pool instead (the game already
+passes only the boxes near a suspect).
+
+## 7. Measuring "natural" without mocap
+
+`gaitstats.py` computes summary statistics from rollouts over a sweep of commanded speeds and compares them with the
+range reported for healthy adult walking. These numbers are for validation only.
+
+| Metric | Human reference (roughly) |
+|---|---|
+| Cadence at 1.3 m/s | about 1.8–2.0 steps/s |
+| Stride length vs speed | rises roughly linearly; about 1.3–1.5 m at 1.3 m/s |
+| Duty factor (stance / stride) | about 0.6 walking; under 0.5 running |
+| Double support | about 20% of the stride |
+| Walk-to-run transition | Froude number v²/(g·leg) about 0.5 (≈ 2 m/s) |
+| Cost of transport vs speed | U-shaped; minimum near 1.2–1.4 m/s |
+| CoM vertical excursion | about 3–5 cm per step |
+| Stance knee | nearly straight in mid-stance (about 10–20° flexion at loading) |
+| Swing knee peak flexion | about 60° |
+| Arm swing | out of phase with the leg on the same side |
+| Left/right symmetry | phase difference 0.5 ± 0.02; step lengths equal within 3% |
+| Heel-to-toe | first contact at the heel, last at the forefoot |
+
+On terrain, the scorecard also records: success rate per tile kind and difficulty; the share of stance steps with
+the whole sole supported; toe clearance over risers; and whether the gait goes back to the flat-ground numbers within
+two strides after leaving rough ground.
+
+`gaitstats.py` writes one scorecard per checkpoint (numbers plus a cadence-vs-speed and CoT-vs-speed plot) and a
+side-view contact sheet: frames of one stride at 0.8, 1.3 and 1.8 m/s rendered headless. Comparing scorecards is the
+main way to compare runs.
+
+## 8. Training setup
+
+- **PPO** (`ppo_mj.py`): 16,384 envs × 32 steps per rollout, 4 minibatches, 5 epochs, γ = 0.995 at 60 Hz (a horizon
+  of about 3 s, a few strides), λ = 0.95, an adaptive learning rate on the KL divergence, clip 0.2, entropy 0.
+  The existing per-joint noise floor applies.
+- **Networks**: an MLP actor (512-256-128, ELU) and a larger asymmetric critic. Once training ends, distill to the
+  Transformer actor (`tfm.py`) for the game, as now.
+- **Throughput**: measure with `mujoco/warp_spike.py` on `walker.xml`. At 4 physics steps per decision, every
+  1M physics steps per second gives 250k policy steps per second, so 1B policy steps takes a little over an hour.
+  Expect stages 0–2 to need a few hundred million steps, and stage 3 more.
+- **Ablations** (each one is a training run plus a scorecard): clock fixed / learned / none; MTG on / off;
+  stiffness action on / off; angular-momentum term on / off; symmetry loss on / off.
+
+## 9. Common failures and what to change
+
+| Looks like | Usual cause | Change |
+|---|---|---|
+| Crouched, bent-knee gait | torques too cheap; strong knee | raise the energy weight; check the knee τ_iso and f_angle |
+| Walking on the toes | strong ankle, no heel | the two-part foot; a lower ankle plantarflexion limit |
+| Shuffling, tiny fast steps | energy too low; clearance too weak | energy ramp; swing clearance; learned clock |
+| Hopping or a flight phase while walking | the clock is off, or no stance reward | fixed clock with duty factor 0.6 until stable |
+| Rigid arms | arms too strong; no momentum cost | weaker shoulders; the angular-momentum term; low arm stiffness |
+| Leaning forward | using gravity to move forward | torso upright term; check pelvis mass and CoM |
+| Jitter | gains too high; no smoothing | stiffness action; low-pass filter; Δaction cost |
+| Limping | asymmetry | the symmetry loss; check the mirror tests |
+
+## 10. Deployment: the web game
+
+The final controller runs in the browser. The physics there is MuJoCo's WebAssembly build (`js/mjbody.js`,
+`js/mjsuspect.js`), stepped per suspect, and the policy runs in plain JS. The design follows from that.
+
+### 10.1 Everything the policy sees must exist in the game
+
+- **Proprioception** comes from the wasm `MjData`, exactly as `js/mjpolicy.js` reads it now.
+- **The height scan** is computed by `js/heightscan.js` from the level's boxes near the suspect: the same list
+  `mjbody.js` already receives. It is the same formula as `terrain.py`, so it needs no ray casts and no renderer.
+  A suspect's nearby boxes are refreshed when it moves more than 1 m.
+- **The command** (speed, side speed, turn rate) comes from the host's script, which already decides where suspects
+  go. Its path-follower turns the next waypoint into a command, and its navigation mesh must keep within the step
+  limits in §6.1.
+- No privileged state, no contact forces and no ground-truth velocity: the student policy is the one that ships.
+
+### 10.2 Budget per suspect
+
+| Piece | Cost (rough) |
+|---|---|
+| Physics | 4 wasm steps per 60 Hz decision, as now |
+| Height scan | about 100 points × the nearby boxes (tens): a few thousand comparisons per decision |
+| Policy | actor at or under about 200k multiply-adds: the scan encoder (90→64→32) plus an MLP (≈ 256-256) or the current Transformer size |
+| MTG, clock, filter | a few hundred flops |
+
+At 60 Hz and 10 suspects, a 200k-MAC policy is about 120M multiply-adds a second: well within single-threaded JS
+using `Float32Array` loops. A wasm-SIMD matmul is an option if more suspects are needed. A suspect far from the
+player, or out of view, can drop to 30 Hz decisions with the filter holding the command between them.
+
+### 10.3 Keeping the trained and shipped controllers the same
+
+- **One source of truth** for the observation layout, the scan pattern, the mirror maps, the MTG curves and the action
+  scaling: a JSON spec written by the trainer and read by both `walkgpu.py` and the JS, as `bodypolicy.json` is now.
+- **A fixed step**: decisions at exactly 60 Hz with physics at 240 Hz, from a time accumulator, whatever the game's
+  frame rate (as `js/body.js` already does).
+- **A parity test** (`test/walkparity.py`, like `test/mjparity.py`): the same seeded episode on a terrain tile in torch
+  and in the wasm build in Node. Observations, including the scan, must match within float32 tolerance; actions must
+  match; the trajectories must stay close for several seconds.
+- **Fine-tuning on wasm**: a short PPO run on the Node/wasm env (`gym/js/mjenv.js`) closes any gap from MuJoCo Warp's
+  contact approximations, as the current controller does.
+- **In-game checks**: the walker on a test level with each tile kind built from boxes (stairs, curbs, clutter), opened
+  through the debug-start URL, with a frame-time readout of its per-suspect cost.
+
+### 10.4 With the existing controller
+
+The animation-tracking controller (`mjgpu.py`) can then use this walker as its lower body. Walking, stepping and
+balance on terrain come from physics, and the upper body follows the game's poses (aiming, hands up). The two are
+trained together in a last stage, so the walker learns to carry a gun and an aiming upper body.
+
+## 11. Milestones
+
+1. `walker.xml`, its warp throughput, and `mirror.py` with its tests.
+2. `walkgpu.py` stages 0–2 with the fixed clock and plain torque clamps: a policy that walks at all commanded speeds.
+3. `gaitstats.py` with scorecards and contact sheets.
+4. The energy ramp and the MTG (stage 3): the first scorecard compared with the human ranges.
+5. The ablations, especially the learned clock and no clock.
+6. `terrain.py`, the height scan, and stage 4: stairs and curbs, with per-kind success in the scorecard.
+7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
+8. Stage 5 robustness; teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
+
+## References
+
+- Yu, Turk & Liu (2018), *Learning Symmetric and Low-Energy Locomotion*. Mirror loss, energy, assist curriculum; no mocap.
+- Siekmann, Godse, Fern & Hurst (2021), *Sim-to-Real Learning of All Common Bipedal Gaits via Periodic Reward Composition*.
+- Jiang, Van Wouwe, De Groote & Liu (2019), *Synthesis of Biologically Realistic Human Motion Using Joint Torque Actuation*.
+- Geijtenbeek, van de Panne & van der Stappen (2013), *Flexible Muscle-Based Locomotion for Bipedal Creatures*.
+- Collins, Adamczyk & Kuo (2009), *Dynamic arm swinging in human walking*.
+- Rudin et al. (2022), *Learning to Walk in Minutes Using Massively Parallel Deep RL*. GPU-scale PPO settings and the
+  terrain-tile curriculum.
+- Miki et al. (2022), *Learning robust perceptive locomotion for quadrupedal robots in the wild*. A height-scan
+  encoder with a teacher-student setup and scan noise.

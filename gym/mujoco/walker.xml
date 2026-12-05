@@ -1,0 +1,70 @@
+<mujoco model="suspect">
+  <compiler angle="degree" autolimits="true"/>
+  <option timestep="0.004" integrator="implicitfast" gravity="0 -9.81 0"/>
+  <default><joint damping="1" armature="0.02"/><geom condim="3" friction="0.9 0.02 0.002" solref="0.008 1" contype="2" conaffinity="1"/></default>
+  <worldbody>
+    <geom name="floor" type="plane" size="60 60 0.1" zaxis="0 1 0" contype="1" conaffinity="2"/>
+    
+    <body name="pelvis" pos="0 0.95 0"><freejoint name="root"/>
+      <geom type="capsule" fromto="-0.1 0 0 0.1 0 0" size="0.1" mass="11"/>
+      <body name="spine" pos="0 0.08 0"><joint name="spine" type="ball" range="0 45"/>
+        <geom type="capsule" fromto="0 0 0 0 0.17 0" size="0.12" mass="6"/>
+        <body name="chest" pos="0 0.19 0"><joint name="chest" type="ball" range="0 50"/>
+          <geom type="capsule" fromto="0 0.06 0 0 0.24 0" size="0.15" mass="14"/>
+          <body name="neck" pos="0 0.3 0"><joint name="neck" type="ball" range="0 75"/>
+            <geom type="sphere" pos="0 0.19 0" size="0.11" mass="5"/>
+          </body>
+          <body name="uarmL" pos="-0.2 0.26 0"><joint name="uarmL" type="ball" range="0 175"/>
+          <geom type="capsule" fromto="0 0 0 0 -0.29 0" size="0.05" mass="2.2"/>
+          <body name="farmL" pos="0 -0.29 0"><joint name="farmL_x" axis="1 0 0" range="-160 5"/>
+            <geom type="capsule" fromto="0 0 0 0 -0.27 0" size="0.042" mass="1.3"/>
+            <body name="handL" pos="0 -0.27 0"><joint name="handL_x" axis="1 0 0" range="-60 60"/><joint name="handL_z" axis="0 0 1" range="-30 30"/>
+              <geom type="box" pos="0 -0.05 0" size="0.034 0.05 0.018" mass="0.5"/>
+              <site name="palmL" pos="0 -0.035 0"/>
+              
+            </body>
+          </body>
+        </body>
+          <body name="uarmR" pos="0.2 0.26 0"><joint name="uarmR" type="ball" range="0 175"/>
+          <geom type="capsule" fromto="0 0 0 0 -0.29 0" size="0.05" mass="2.2"/>
+          <body name="farmR" pos="0 -0.29 0"><joint name="farmR_x" axis="1 0 0" range="-160 5"/>
+            <geom type="capsule" fromto="0 0 0 0 -0.27 0" size="0.042" mass="1.3"/>
+            <body name="handR" pos="0 -0.27 0"><joint name="handR_x" axis="1 0 0" range="-60 60"/><joint name="handR_z" axis="0 0 1" range="-30 30"/>
+              <geom type="box" pos="0 -0.05 0" size="0.034 0.05 0.018" mass="0.5"/>
+              <site name="palmR" pos="0 -0.035 0"/>
+              
+            </body>
+          </body>
+        </body>
+        </body>
+      </body>
+      <body name="thighL" pos="-0.1 -0.03 0"><joint name="thighL" type="ball" range="0 125"/>
+          <geom type="capsule" fromto="0 0 0 0 -0.44 0" size="0.07" mass="8"/>
+          <body name="shinL" pos="0 -0.44 0"><joint name="shinL_x" axis="1 0 0" range="-150 0"/>
+            <geom type="capsule" fromto="0 0 0 0 -0.36 0" size="0.052" mass="4"/>
+            <body name="footL" pos="0 -0.44 0"><joint name="footL_x" axis="1 0 0" range="-45 25"/><joint name="footL_z" axis="0 0 1" range="-20 20"/>
+              <geom name="heelL" type="capsule" fromto="-0.035 0 0.04 0.035 0 0.04" size="0.035" mass="0.38" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              <geom name="soleL" type="box" pos="0 -0.005 -0.03" size="0.05 0.03 0.07" mass="0.57" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              <body name="toeL" pos="0 0 -0.1"><joint name="toeL_x" axis="1 0 0" range="-10 50" stiffness="8" damping="0.3"/>
+                <geom name="foreL" type="box" pos="0 -0.005 -0.035" size="0.05 0.03 0.035" mass="0.25" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      <body name="thighR" pos="0.1 -0.03 0"><joint name="thighR" type="ball" range="0 125"/>
+          <geom type="capsule" fromto="0 0 0 0 -0.44 0" size="0.07" mass="8"/>
+          <body name="shinR" pos="0 -0.44 0"><joint name="shinR_x" axis="1 0 0" range="-150 0"/>
+            <geom type="capsule" fromto="0 0 0 0 -0.36 0" size="0.052" mass="4"/>
+            <body name="footR" pos="0 -0.44 0"><joint name="footR_x" axis="1 0 0" range="-45 25"/><joint name="footR_z" axis="0 0 1" range="-20 20"/>
+              <geom name="heelR" type="capsule" fromto="-0.035 0 0.04 0.035 0 0.04" size="0.035" mass="0.38" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              <geom name="soleR" type="box" pos="0 -0.005 -0.03" size="0.05 0.03 0.07" mass="0.57" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              <body name="toeR" pos="0 0 -0.1"><joint name="toeR_x" axis="1 0 0" range="-10 50" stiffness="8" damping="0.3"/>
+                <geom name="foreR" type="box" pos="0 -0.005 -0.035" size="0.05 0.03 0.035" mass="0.25" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              </body>
+            </body>
+          </body>
+        </body>
+    </body>
+  </worldbody>
+  
+</mujoco>
