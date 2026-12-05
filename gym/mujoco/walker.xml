@@ -43,10 +43,10 @@
           <body name="shinL" pos="0 -0.44 0"><joint name="shinL_x" axis="1 0 0" range="-150 0"/>
             <geom type="capsule" fromto="0 0 0 0 -0.36 0" size="0.052" mass="4"/>
             <body name="footL" pos="0 -0.44 0"><joint name="footL_x" axis="1 0 0" range="-45 25"/><joint name="footL_z" axis="0 0 1" range="-20 20"/>
-              <geom name="heelL" type="capsule" fromto="-0.035 0 0.04 0.035 0 0.04" size="0.035" mass="0.38" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
-              <geom name="soleL" type="box" pos="0 -0.005 -0.03" size="0.05 0.03 0.07" mass="0.57" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              <geom name="heelL" type="capsule" fromto="-0.035 0 0.04 0.035 0 0.04" size="0.035" mass="0.38" friction="1.0 0.02 0.002"/>
+              <geom name="soleL" type="box" pos="0 -0.005 -0.03" size="0.05 0.03 0.07" mass="0.57" friction="1.0 0.02 0.002"/>
               <body name="toeL" pos="0 0 -0.1"><joint name="toeL_x" axis="1 0 0" range="-10 50" stiffness="8" damping="0.3"/>
-                <geom name="foreL" type="box" pos="0 -0.005 -0.035" size="0.05 0.03 0.035" mass="0.25" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+                <geom name="foreL" type="box" pos="0 -0.005 -0.035" size="0.05 0.03 0.035" mass="0.25" friction="1.0 0.02 0.002"/>
               </body>
             </body>
           </body>
@@ -56,10 +56,10 @@
           <body name="shinR" pos="0 -0.44 0"><joint name="shinR_x" axis="1 0 0" range="-150 0"/>
             <geom type="capsule" fromto="0 0 0 0 -0.36 0" size="0.052" mass="4"/>
             <body name="footR" pos="0 -0.44 0"><joint name="footR_x" axis="1 0 0" range="-45 25"/><joint name="footR_z" axis="0 0 1" range="-20 20"/>
-              <geom name="heelR" type="capsule" fromto="-0.035 0 0.04 0.035 0 0.04" size="0.035" mass="0.38" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
-              <geom name="soleR" type="box" pos="0 -0.005 -0.03" size="0.05 0.03 0.07" mass="0.57" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+              <geom name="heelR" type="capsule" fromto="-0.035 0 0.04 0.035 0 0.04" size="0.035" mass="0.38" friction="1.0 0.02 0.002"/>
+              <geom name="soleR" type="box" pos="0 -0.005 -0.03" size="0.05 0.03 0.07" mass="0.57" friction="1.0 0.02 0.002"/>
               <body name="toeR" pos="0 0 -0.1"><joint name="toeR_x" axis="1 0 0" range="-10 50" stiffness="8" damping="0.3"/>
-                <geom name="foreR" type="box" pos="0 -0.005 -0.035" size="0.05 0.03 0.035" mass="0.25" friction="1.0 0.02 0.002" margin="0.004" gap="0.002"/>
+                <geom name="foreR" type="box" pos="0 -0.005 -0.035" size="0.05 0.03 0.035" mass="0.25" friction="1.0 0.02 0.002"/>
               </body>
             </body>
           </body>

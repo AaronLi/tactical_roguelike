@@ -233,7 +233,9 @@ spawns on a tile and walks across it. An env that crosses its tile moves up a ro
 Anything taller is an obstacle. Ramps and slopes are not in the game's levels (boxes only); if they are added, add a
 sloped tile kind and extend the height scan to sloped surfaces.
 
-**GPU notes**: every world shares one model, so the tiles are geoms in that one model and each env is moved to its
+**GPU notes**: the feet can't have a contact margin. MuJoCo Warp has no box-on-box contact with one (with
+multi-point contact on, the default, or off), so `walker.xml`'s heel, sole and forefoot have none.
+Every world shares one model, so the tiles are geoms in that one model and each env is moved to its
 tile. Contacts then come only from the boxes near each body (MuJoCo Warp's broadphase handles this). `nconmax` needs
 raising from the flat setting. Check throughput again with `warp_spike.py` and the full tile set. If the box count
 makes broadphase the bottleneck, give each env a few nearby boxes from a small, fixed pool instead (the game already
@@ -274,9 +276,21 @@ main way to compare runs.
   The existing per-joint noise floor applies.
 - **Networks**: an MLP actor (512-256-128, ELU) and a larger asymmetric critic. Once training ends, distill to the
   Transformer actor (`tfm.py`) for the game, as now.
-- **Throughput**: measure with `mujoco/warp_spike.py` on `walker.xml`. At 4 physics steps per decision, every
+- **Throughput**: measure with `mujoco/warp_terrain.py` on `walker.xml`. At 4 physics steps per decision, every
   1M physics steps per second gives 250k policy steps per second, so 1B policy steps takes a little over an hour.
   Expect stages 0–2 to need a few hundred million steps, and stage 3 more.
+  Measured (RTX 5080, MuJoCo 3.15, warp 1.18; the unpowered walker sent at 1.3 m/s into the full tile set, 6 kinds × 10
+  difficulties, 460 boxes; NXN broadphase):
+
+  | Worlds | Flat | Terrain |
+  |---|---|---|
+  | 4,096 | 1.8M physics steps/s | 1.7M |
+  | 16,384 | 2.8M (700k policy steps/s) | 2.1M (525k policy steps/s) |
+  | 32,768 | 2.8M | 2.1M |
+
+  So 16,384 worlds saturates the GPU, terrain costs about a quarter, and 1B policy steps on terrain takes about 32
+  minutes, before the policy's own cost. NXN beats both SAP broadphases at this size (SAP tile: 1.1M on terrain). A
+  world has 9–15 contacts, so `nconmax` 24 and `njmax` 128 are enough; the nearby-box pool isn't needed.
 - **Ablations** (each one is a training run plus a scorecard): clock fixed / learned / none; MTG on / off;
   stiffness action on / off; angular-momentum term on / off; symmetry loss on / off.
 
@@ -344,8 +358,8 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
 
 ## 11. Milestones
 
-1. `walker.xml`, its warp throughput, and `mirror.py` with its tests. (Done: `walker.xml`, `mirror.py`, `test/mirror.py`.
-   Left: the warp throughput with terrain boxes.)
+1. `walker.xml`, its warp throughput, and `mirror.py` with its tests. (Done: `walker.xml`, `mirror.py`, `test/mirror.py`,
+   and `mujoco/warp_terrain.py`: about 2.1M physics steps/s on the full tile set, §8.)
 2. `walkgpu.py` stages 0–2 with the fixed clock and plain torque clamps: a policy that walks at all commanded speeds.
 3. `gaitstats.py` with scorecards and contact sheets.
 4. The energy ramp and the MTG (stage 3): the first scorecard compared with the human ranges.

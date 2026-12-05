@@ -99,7 +99,8 @@ export const MjBody = (() => {
     };
     // the two-part foot (o.toes): the same outline as the one-box sole (0.07 m behind the ankle to 0.17 m in front,
     // forward -z; 0.035 m below it), split at the ball of the foot (TOE.at), with a rounded heel so a heel strike rolls
-    const SOLE = 'friction="1.0 0.02 0.002" margin="0.004" gap="0.002"';
+    // (no contact margin: MuJoCo Warp has no box-on-box contact with one, and the walker's terrain is boxes: gym/mujoco/warp_terrain.py)
+    const SOLE = 'friction="1.0 0.02 0.002"';
     const toes = (sd: string) => {
       const rear = KG.foot - TOE.kg, back = 0.04, front = TOE.at;
       return `<geom name="heel${sd}" type="capsule" fromto="${v3(-0.035, 0, back)} ${v3(0.035, 0, back)}" size="${n(0.035)}" mass="${+(rear * 0.4).toFixed(3)}" ${SOLE}/>

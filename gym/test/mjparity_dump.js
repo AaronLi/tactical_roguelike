@@ -1,6 +1,7 @@
 'use strict';
 // For gym/test/mjparity.py: a MuJoCo suspect (the WebAssembly build) mid-action, its state dumped with the observation
-// js/mjpolicy.js makes of it, so the GPU gym's observation can be checked against it.
+// js/mjpolicy.js makes of it, so the GPU gym's observation can be checked against it. With each state, what
+// follow() had put in the model then (the gun moves in the hand as the rig's arms move): the test sets it per world.
 // (unarmed: no gun, hands up then behind the back)
 //   node gym/test/mjparity_dump.js [unarmed] > states.json
 const { loadMujoco } = require('../js/load.js');
@@ -30,6 +31,11 @@ const { loadMujoco } = require('../js/load.js');
       kg: rig.load.gun, recoil: rig.wpn.recoil, vest: rig.load.vest, helmet: rig.load.helmet, assist: rig.assist,
       hist: (s.hist || []).map((h) => Array.from(h)), phase: [Math.sin(rig.phase), Math.cos(rig.phase)],
       obs: Array.from(P.observe(rig, s)),
+      // (what js/mjsuspect.ts follow() put in the model this step: the shoulders, the gun in the hand, the off hand's palm)
+      model: (() => { const m = s.model, at = (a, i, k) => Array.from(a.slice(i * k, i * k + k)), o = { uarmL: at(m.body_pos, s.id.uarmL, 3), uarmR: at(m.body_pos, s.id.uarmR, 3) };
+        if (s.id.gun != null) { o.gunPos = at(m.body_pos, s.id.gun, 3); o.gunQuat = at(m.body_quat, s.id.gun, 4); }
+        if (s.palmL >= 0) o.palmL = at(m.site_pos, s.palmL, 3);
+        return o; })(),
       trail: (() => { const tr = s.trail, now = tr[tr.length - 1]; let th = null; for (const e of tr) if (now.t - e.t >= 1 / 30 - 1e-6) th = e; return { now: [now.x, now.z, now.y, now.h.x, now.h.y, now.h.z], then: [th.x, th.z, th.y, th.h.x, th.h.y, th.h.z] }; })(),
     });
   }

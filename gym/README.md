@@ -284,7 +284,8 @@ The observation has 209 numbers, in the body's yaw frame or a body's own frame:
 
 The action has 37 numbers: 33 joint-target offsets (a ball joint's as a turn of up to 0.35 rad, a hinge's up to 0.35
 rad) and 4 muscle-group stiffnesses (0.5× to 2× the spring, never past the torque limit). It's the spec the GPU gym
-mirrors; `python test/mjparity.py` checks they agree (to about 2e-7).
+mirrors; `python test/mjparity.py` checks they agree (to about 1e-6). The game moves the gun, the shoulders and the off
+hand's palm in its model every step (`js/mjsuspect.ts` follow()); the test sets each state's copy of those per world.
 
 ### Training on the GPU (`bodygym/mjgpu.py`, `bodygym/ppo_mj.py`)
 
@@ -386,6 +387,7 @@ python -m bodygym.clips --episodes 2000                      # pose clips (runs/
 python -m bodygym.ppo_mj --name mj --minutes 120             # GPU training (runs/mj/)
 python -m bodygym.ppo_mj --name mjpose --phase balance --init runs/mjfull/latest.pt --hidden 1024,512 --lr 1e-4
 python test/mjparity.py                                      # GPU observation == JS
+python mujoco/warp_terrain.py 16384 --bp nxn                 # the walker's throughput, flat and on the terrain tiles
 python test/mjreplay.py runs/mjpose/mjpolicy.json 5           # a real-build episode replayed on the GPU
 ```
 

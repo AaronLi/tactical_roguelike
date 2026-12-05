@@ -26,6 +26,20 @@ b = env.batches[0]
 dv = env.dev
 T = lambda x: torch.tensor(np.array(x, dtype=np.float32), device=dv)
 b.qpos[:] = T([s['qpos'] for s in S]); b.qvel[:] = T([s['qvel'] for s in S])
+# the model as follow() (js/mjsuspect.ts) had it at each state: per world (MuJoCo Warp's model fields take a world axis)
+import warp as wp  # noqa: E402
+def per_world(field, rows, ids):
+    a = np.repeat(getattr(b.m, field).numpy(), n, axis=0)
+    for i, r in enumerate(rows):
+        for j, v in zip(ids, r):
+            if v is not None: a[i, j] = v
+    setattr(b.m, field, wp.array(a, dtype=getattr(b.m, field).dtype, device=getattr(b.m, field).device))
+M = [s['model'] for s in S]
+per_world('body_pos', [[m['uarmL'], m['uarmR'], m.get('gunPos')] for m in M], [b.id['uarmL'], b.id['uarmR'], b.id.get('gun', 0)])
+if not UNARMED: per_world('body_quat', [[m['gunQuat']] for m in M], [b.id['gun']])
+if M[0].get('palmL'):
+    import mujoco  # noqa: E402
+    per_world('site_pos', [[m['palmL']] for m in M], [mujoco.mj_name2id(b.mjm, mujoco.mjtObj.mjOBJ_SITE, 'palmL')])
 mjw.forward(b.m, b.d)
 b.target = T([s['target'] for s in S]).reshape(n, env.NJ, 4)
 b.limbs[:] = T([s['limbs'] for s in S]); b.kg[:] = T([s['kg'] for s in S]); b.recoil[:] = T([s['recoil'] for s in S])
