@@ -39,7 +39,7 @@ FILT = 0.03             # the action's low-pass filter, its time constant (s)
 GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
 # the reward's weights (§4.2). energy: its full weight, reached as env.energy_k goes 0 to 1 (the trainer's ramp)
-W = dict(height=0.5, vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, fall=10.0)
+W = dict(height=1.0, vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, fall=10.0)
 # the stance (crouching): the pelvis's height above the ground under it, told as a depth 0 (walking height) to 1 (deep)
 H_WALK, H_DEEP, H_BAND = 0.90, 0.38, 0.03   # (target = H_WALK - H_DEEP x depth; within ±H_BAND counts as on it)
 EFFORT = 0.3            # the energy term's activation part: 0.3 x the mean over joints of (torque / its limit)^2
@@ -458,7 +458,7 @@ class WalkGpuEnv:
         hq = qp[:, self.Ho_qa]; mid = (self.ho_lo + self.ho_hi) / 2; half = (self.ho_hi - self.ho_lo) / 2
         p_lim = ((((hq - mid).abs() / half) - 0.9).clamp_min(0) / 0.1).sum(-1)
         cot = S['work'] / DT / (self.mass * G * torch.clamp(self.cmd[:, 0].abs(), min=0.5))
-        p_energy = cot + EFFORT * S['effort']
+        p_energy = cot + EFFORT * S['effort']  # (weighed less the deeper the crouch: a crouch needs the torque, and at full weight it isn't worth holding)
         # the head steady (§4.2): its acceleration, and its pitching and rolling, in the heading frame
         hb = self.bid['neck']
         hp, hq = self.xpos[:, hb], self.xquat[:, hb]
@@ -483,9 +483,9 @@ class WalkGpuEnv:
         fell = (head < 0.75) | (chest_up < 0.3)
         # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
         herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND).clamp_min(0)
-        r_height = 0.5 * torch.exp(-herr ** 2 / 0.01) + 0.5 * (1 - herr / 0.4).clamp_min(0)
+        r_height = 0.5 * torch.exp(-herr ** 2 / 0.01) + (1 - herr / 0.4).clamp_min(0)
         rew = (W['height'] * r_height + W['vel'] * r_vel + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
-               - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * p_energy
+               - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - 0.6 * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support)
         self.fresh.zero_()
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)

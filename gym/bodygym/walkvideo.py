@@ -26,6 +26,7 @@ ap.add_argument('--assist', type=float, default=-1)
 ap.add_argument('--stage', type=int, default=-1)
 ap.add_argument('--out', default=None)
 ap.add_argument('--tiles', default='')
+ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -36,7 +37,9 @@ assist = s['assist'] if a.assist < 0 else a.assist
 speeds = [float(x) for x in a.speeds.split(',')]
 tiles = [(KINDS.index(t.split(':')[0]), int(t.split(':')[1])) for t in a.tiles.split(',')] if a.tiles else []
 if tiles: stage = 3; speeds = [speeds[0]] * len(tiles)
-K = len(speeds)
+depths = [float(x) for x in a.depths.split(',')] if a.depths else []
+K = max(len(speeds), len(depths))
+if depths and len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage)
 env.set_stage(stage, assist)
 if tiles:
@@ -48,18 +51,19 @@ obs = env.reset()
 # (facing -z, the camera's right; told a fixed speed, no turning)
 env.qpos[:, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda')
 if not tiles: env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
-env.cmd[:] = torch.tensor([[v, 0.0, 0.0] for v in speeds], device='cuda'); env.still.zero_()
+env.cmd[:] = torch.tensor([[v, 0.0, 0.0] for v in speeds], device='cuda'); env.still[:] = (env.cmd[:, 0] == 0).float()
 env.freq[:] = 0.75 + 0.2 * env.cmd[:, 0]; env.tcmd[:] = 10 ** 6
 obs = env._observe(noise=False)
 T = int(a.seconds / DT)
 qs, falls = [], [0] * K
 with torch.no_grad():
     for t in range(T):
+        if depths: env.depth[:] = torch.tensor(depths, device='cuda')
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
         if done.any():
             for i in done.nonzero().squeeze(-1).tolist():
                 if bool(info['fell'][i]): falls[i] += 1
-            env.qpos[done, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda'); env.cmd[:] = torch.tensor([[v, 0.0, 0.0] for v in speeds], device='cuda'); env.still.zero_()
+            env.qpos[done, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda'); env.cmd[:] = torch.tensor([[v, 0.0, 0.0] for v in speeds], device='cuda'); env.still[:] = (env.cmd[:, 0] == 0).float()
             env.freq[:] = 0.75 + 0.2 * env.cmd[:, 0]; env.tcmd[:] = 10 ** 6
             obs = env._observe(noise=False)
         if t % 2 == 0: qs.append(env.qpos.cpu().numpy().copy())
@@ -82,6 +86,7 @@ W = a.w * K
 FONT = 'C\:/Windows/Fonts/arial.ttf' if os.name == 'nt' else '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 help_ = f'assist {assist:.2f}' if assist > 0 else 'no help'
 sub = [f'{KINDS[k]} level {l}' for k, l in tiles] if tiles else [help_] * K
+if depths: sub = [f'{x}, crouch {d:.1f}' for x, d in zip(sub, depths)]
 vf = ','.join(f"drawtext=fontfile='{FONT}':text='told {v:.1f} m/s':x={i * a.w + 10}:y=8:fontsize=20:fontcolor=white,"
               f"drawtext=fontfile='{FONT}':text='{sub[i]}':x={i * a.w + 10}:y=34:fontsize=15:fontcolor=0xd0d0c8" for i, v in enumerate(speeds))
 ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{a.h}', '-r', '30', '-i', '-',

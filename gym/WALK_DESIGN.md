@@ -411,6 +411,17 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    Kept as `runs/walk4_m4a/` and the tag `walker-m4a`. A world on stairs can need 133 constraint rows; `njmax` is 192
    on terrain since (rows past it are dropped). Still to do: furniture edges, the wall cells, the scan's shift and
    dropped points.)
+6b. Crouching (`walkgpu.py` stage 4, on the terrain): a crouch depth 0–1 appended to the observation (a slider: the
+   pelvis told 0.90 − 0.38·depth m above the ground under it, ±3 cm counting as on it; reward weight 1, half of it a
+   slope out to 0.4 m off). Half the commands carry a depth (uniform), redrawn with each command, so the transitions
+   are practised; the top speed halves at full depth; the energy term is weighed 1 − 0.6·depth (at full weight a deep
+   crouch's knee torque wasn't worth the reward and the walkers barely bent). Started from `walker-m4a` with the action
+   noise reset to 0.15 (`--init-std`; at the checkpoint's 0.06 nothing new was tried). Run `walk5`, 1.05B steps in
+   3 h: in deep crouches (depth > 0.5) the pelvis ends 5 cm outside its band (from 19), 2–4% of episodes fall. Held
+   depths, flat, 0.6 m/s: pelvis 0.89 / 0.71 / 0.58 m for depth 0 / 0.5 / 1 (told 0.90 / 0.71 / 0.52). **Standing
+   still** it bends too little (0.84 / 0.64 m at depth 0.5 / 1): a crouch while still was only ~5% of the commands.
+   Terrain kept (stairs level 9: 54% cross, 8% fall). Kept as `runs/walk5_m5a/` and the tag `walker-m5a`. Kneeling
+   (one knee down) is not on this slider: it needs its own command.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. Stage 5 robustness; teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

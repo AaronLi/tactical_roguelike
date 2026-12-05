@@ -102,6 +102,7 @@ def main():
     ap.add_argument('--gate-updates', type=int, default=40, help='updates a stage runs at least before its gate is checked')
     ap.add_argument('--save', type=int, default=25)
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--init-std', type=float, default=0, help='with --init: reset the action noise to this (0: as the checkpoint had it)')
     ap.add_argument('--init', default='', help="start from another run's checkpoint (weights and norms; the critic padded if the extras grew)")
     ap.add_argument('--energy-ramp', type=float, default=300e6, help='steps over which the energy term comes in, from its stage-2 start (0: at once)')
     ap.add_argument('--seed', type=int, default=1)
@@ -133,6 +134,7 @@ def main():
         wc0 = sd['critic.0.weight']; wc = torch.zeros(wc0.shape[0], env.OBS + env.PRIV, device=dev)
         wc[:, :o0] = wc0[:, :o0]; wc[:, env.OBS:env.OBS + p0] = wc0[:, o0:]; sd['critic.0.weight'] = wc
         agent.load_state_dict(sd); ret_var.load(s['ret'])
+        if a.init_std > 0: agent.log_std.data.fill_(math.log(a.init_std))  # (more exploring for a new skill)
         for nm_, tn, k0, guess in ((norm, s['norm'], o0, (-0.95, 0.09)), (pnorm, s['pnorm'], p0, (0.0, 1.0))):
             nm_.mean[:] = guess[0]; nm_.var[:] = guess[1]
             nm_.mean[:k0] = torch.as_tensor(tn['mean'], device=dev); nm_.var[:k0] = torch.as_tensor(tn['var'], device=dev)

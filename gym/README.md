@@ -438,8 +438,9 @@ clutter, gaps), 10 levels of difficulty each, in one shared world. The walker al
 of and around it, and 3 under each foot) computed from the same boxes, so the game can compute it the same way without
 ray casts. Heights and falls are measured from the ground under the body. Each walker's level rises when it crosses
 its tile and drops when it falls; a steering command keeps it heading across. Snapshots: `runs/walk2_m2a/`
-(`walker-m2a`) `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy) and `runs/walk4_m4a/` (`walker-m4a`, terrain: stairs up
-to 20 cm risers).
+(`walker-m2a`) `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy) `runs/walk4_m4a/` (`walker-m4a`, terrain: stairs up
+to 20 cm risers) and `runs/walk5_m5a/` (`walker-m5a`, crouching). Stage 4 adds a crouch depth, 0 (walking height)
+to 1 (pelvis 0.52 m), to the commands: a slider the policy follows at any value.
 
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
@@ -451,6 +452,8 @@ python -m bodygym.walkppo --name walk4 --init runs/walk3_m3a/model.pt --stage 3 
 python test/walkmirror.py --terrain                         # the mirror maps on stairs tiles
 python -m bodygym.walkcross runs/walk4/latest.pt --levels 0,3,6,9        # crossed / fell on each kind at fixed levels
 python -m bodygym.walkvideo runs/walk4/latest.pt --tiles stairs:0,stairs:9,gaps:9 --speeds 1.0   # terrain panels
+python -m bodygym.walkppo --name walk5 --init runs/walk4_m4a/model.pt --init-std 0.15 --stage 4 --minutes 180  # crouching
+python -m bodygym.walkvideo runs/walk5/latest.pt --stage 2 --speeds 0.6,0.6,0.6,0 --depths 0,0.5,1,1   # crouch panels
 ```
 
 ## Tests
