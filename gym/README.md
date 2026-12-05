@@ -438,7 +438,8 @@ clutter, gaps), 10 levels of difficulty each, in one shared world. The walker al
 of and around it, and 3 under each foot) computed from the same boxes, so the game can compute it the same way without
 ray casts. Heights and falls are measured from the ground under the body. Each walker's level rises when it crosses
 its tile and drops when it falls; a steering command keeps it heading across. Snapshots: `runs/walk2_m2a/`
-(`walker-m2a`) and `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy).
+(`walker-m2a`) `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy) and `runs/walk4_m4a/` (`walker-m4a`, terrain: stairs up
+to 20 cm risers).
 
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
@@ -448,6 +449,8 @@ python -m bodygym.walkppo --name walk3 --init runs/walk2_m2a/model.pt --stage 2 
 python -m bodygym.walkload runs/walk/latest.pt --speeds 0.8,1.2   # each joint's torque against its limit, time at it, work share
 python -m bodygym.walkppo --name walk4 --init runs/walk3_m3a/model.pt --stage 3 --minutes 180  # terrain
 python test/walkmirror.py --terrain                         # the mirror maps on stairs tiles
+python -m bodygym.walkcross runs/walk4/latest.pt --levels 0,3,6,9        # crossed / fell on each kind at fixed levels
+python -m bodygym.walkvideo runs/walk4/latest.pt --tiles stairs:0,stairs:9,gaps:9 --speeds 1.0   # terrain panels
 ```
 
 ## Tests

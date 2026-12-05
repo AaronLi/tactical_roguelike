@@ -1,7 +1,9 @@
 """A video of a walker checkpoint (bodygym/walkppo.py): walkers told fixed speeds, rolled out on the GPU with the
 policy's mean action, replayed through MuJoCo's own renderer from the side, side by side, captioned.
     python -m bodygym.walkvideo runs/walk2/latest.pt [--speeds 0.4,0.8,1.2] [--seconds 10] [--assist 0.41] [--stage 1] [--out x.mp4]
---assist -1 (the default): the checkpoint's own. A walker that falls starts again (the env resets it)."""
+--assist -1 (the default): the checkpoint's own. A walker that falls starts again (the env resets it).
+On terrain (stage 3): --tiles stairs:0,stairs:9,gaps:9 (a panel a kind:level, each told the first of --speeds and
+steered across its tile as in training)."""
 import argparse
 import math
 import os
@@ -12,6 +14,7 @@ import numpy as np
 import torch
 
 from .walkgpu import WalkGpuEnv, DT
+from .terrain import KINDS
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
 
@@ -22,6 +25,7 @@ ap.add_argument('--seconds', type=float, default=10)
 ap.add_argument('--assist', type=float, default=-1)
 ap.add_argument('--stage', type=int, default=-1)
 ap.add_argument('--out', default=None)
+ap.add_argument('--tiles', default='')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -30,14 +34,20 @@ s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
 stage = s['stage'] if a.stage < 0 else a.stage
 assist = s['assist'] if a.assist < 0 else a.assist
 speeds = [float(x) for x in a.speeds.split(',')]
+tiles = [(KINDS.index(t.split(':')[0]), int(t.split(':')[1])) for t in a.tiles.split(',')] if a.tiles else []
+if tiles: stage = 3; speeds = [speeds[0]] * len(tiles)
 K = len(speeds)
 env = WalkGpuEnv(n=K, graphs=False, stage=stage)
 env.set_stage(stage, assist)
+if tiles:
+    env.hold = True
+    env.kind[:] = torch.tensor([k for k, _ in tiles], device='cuda'); env.level[:] = torch.tensor([l for _, l in tiles], device='cuda')
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 obs = env.reset()
 # (facing -z, the camera's right; told a fixed speed, no turning)
-env.qpos[:, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda'); env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
+env.qpos[:, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda')
+if not tiles: env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
 env.cmd[:] = torch.tensor([[v, 0.0, 0.0] for v in speeds], device='cuda'); env.still.zero_()
 env.freq[:] = 0.75 + 0.2 * env.cmd[:, 0]; env.tcmd[:] = 10 ** 6
 obs = env._observe(noise=False)
@@ -56,6 +66,7 @@ with torch.no_grad():
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
 xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker.xml')).read()
+if tiles: xml = env.T.xml(xml)
 xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builtin="checker" rgb1=".32 .34 .37" rgb2=".24 .25 .28" width="512" height="512"/>
 <material name="grid" texture="grid" texrepeat="60 60" reflectance="0.05"/></asset>
 <visual><headlight ambient=".45 .45 .45" diffuse=".6 .6 .6"/></visual>
@@ -70,8 +81,9 @@ W = a.w * K
 # (the captions: ffmpeg's drawtext, a tile each)
 FONT = 'C\:/Windows/Fonts/arial.ttf' if os.name == 'nt' else '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 help_ = f'assist {assist:.2f}' if assist > 0 else 'no help'
+sub = [f'{KINDS[k]} level {l}' for k, l in tiles] if tiles else [help_] * K
 vf = ','.join(f"drawtext=fontfile='{FONT}':text='told {v:.1f} m/s':x={i * a.w + 10}:y=8:fontsize=20:fontcolor=white,"
-              f"drawtext=fontfile='{FONT}':text='{help_}':x={i * a.w + 10}:y=34:fontsize=15:fontcolor=0xd0d0c8" for i, v in enumerate(speeds))
+              f"drawtext=fontfile='{FONT}':text='{sub[i]}':x={i * a.w + 10}:y=34:fontsize=15:fontcolor=0xd0d0c8" for i, v in enumerate(speeds))
 ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{a.h}', '-r', '30', '-i', '-',
                        '-vf', vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', out], stdin=subprocess.PIPE)
 for f, q in enumerate(qs):

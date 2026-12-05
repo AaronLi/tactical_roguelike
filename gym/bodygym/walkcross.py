@@ -1,0 +1,51 @@
+"""How a terrain walker checkpoint does on each tile kind at fixed difficulty levels: walkers held on a kind and level,
+the policy's mean action, the env's own commands; each walker's first episode counts (crossed, fell, or neither in
+20 s). Also the most constraint rows any world needed (MuJoCo Warp drops rows past njmax).
+    python -m bodygym.walkcross runs/walk4/latest.pt [--levels 0,3,6,9] [--n 256]"""
+import argparse
+
+import torch
+
+from .walkgpu import WalkGpuEnv, EP_LEN
+from .walkppo import Agent
+from .ppo_mj import TorchNorm
+from .terrain import KINDS, LEVELS
+
+ap = argparse.ArgumentParser()
+ap.add_argument('ckpt')
+ap.add_argument('--levels', default='0,3,6,9')
+ap.add_argument('--n', type=int, default=256)
+a = ap.parse_args()
+s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
+levels = [int(x) for x in a.levels.split(',')]
+cells = [(k, l) for k in range(1, len(KINDS)) for l in levels]
+N = a.n * len(cells)
+env = WalkGpuEnv(n=N, graphs=False, stage=3)
+env.set_stage(3, 0.0); env.hold = True
+agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
+norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
+env.kind[:] = torch.tensor([k for k, _ in cells], device='cuda').repeat_interleave(a.n)
+env.level[:] = torch.tensor([l for _, l in cells], device='cuda').repeat_interleave(a.n)
+obs = env.reset()
+cell = torch.arange(len(cells), device='cuda').repeat_interleave(a.n)
+open_ = torch.ones(N, dtype=torch.bool, device='cuda')
+crossed, fell = torch.zeros(N, device='cuda'), torch.zeros(N, device='cuda')
+nefc_max = 0
+with torch.no_grad():
+    for t in range(EP_LEN + 2):
+        obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
+        nefc_max = max(nefc_max, int(env.d.nefc.numpy().max()) if hasattr(env.d.nefc, 'numpy') else 0)
+        if done.any():
+            idx = done.nonzero().squeeze(-1)
+            first = open_[idx]
+            crossed[idx[first]] = info['ep']['crossed'][first]; fell[idx[first]] = info['ep']['fell'][first]
+            open_[idx] = False
+        if not open_.any(): break
+print(f'{a.ckpt}: {a.n} walkers a cell, first episode (crossed / fell); most constraint rows in a world {nefc_max} (njmax {env.d.njmax})')
+print(f'{"kind":8s} ' + ' '.join(f'{"L" + str(l):>11s}' for l in levels))
+for k in range(1, len(KINDS)):
+    row = []
+    for l in levels:
+        c = cells.index((k, l)); m = cell == c
+        row.append(f'{crossed[m].mean():4.0%} / {fell[m].mean():3.0%}')
+    print(f'{KINDS[k]:8s} ' + ' '.join(f'{r:>11s}' for r in row))

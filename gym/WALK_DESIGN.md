@@ -404,7 +404,13 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
 6. `terrain.py`, the height scan, and stage 4: stairs and curbs, with per-kind success in the scorecard. (In progress:
    built, and `walkgpu.py`'s stage 3 is the design's stage 4. walk3's policy on it untrained falls 1.4 times per 10 s
    on a 5 cm curb and 2.0 on the easiest stairs. Run `walk4` trains from `walker-m3a`. If real stairs can't be
-   learned, the fallback is sloped stairs: the game's stairs are stair-shaped to look at but a slope to its physics.)
+   learned, the fallback is sloped stairs: the game's stairs are stair-shaped to look at but a slope to its physics.
+   **Done for these five kinds**: `walk4`, 1.36B steps in 3 h, 2% of episodes end in a fall. Held on one level
+   (`bodygym/walkcross.py`), the first episode crosses 86–98% of curbs, clutter and gaps at every level and the stairs
+   92% at level 0 and 68% at level 9 (20 cm rise, 25 cm tread; 12% fall), so real stairs work and no slope is needed.
+   Kept as `runs/walk4_m4a/` and the tag `walker-m4a`. A world on stairs can need 133 constraint rows; `njmax` is 192
+   on terrain since (rows past it are dropped). Still to do: furniture edges, the wall cells, the scan's shift and
+   dropped points.)
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. Stage 5 robustness; teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

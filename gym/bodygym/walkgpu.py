@@ -89,7 +89,7 @@ class WalkGpuEnv:
         self.h0 = float(mjd.qpos[1] - low)
         self.qpos0 = torch.tensor(mjd.qpos, device=dv, dtype=torch.float32); self.qpos0[1] = self.h0
         self.m = mjw.put_model(mjm)
-        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=24, njmax=128)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=24, njmax=192 if self.terrain else 128)  # (on stairs a world can need 133 rows; past njmax they are dropped)
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
@@ -173,6 +173,7 @@ class WalkGpuEnv:
             self.level = (self._rand(n) * 4).long()
         else:
             self.kind = torch.zeros(n, dtype=L_, device=dv); self.level = torch.zeros(n, dtype=L_, device=dv)
+        self.hold = False  # (True: the levels stay put, for tools)
         self.zstart = z()
         self.ms = {k: z() for k in self.MS}
         # what the captured physics reads (tensors only: a number read inside the graph is frozen at capture)
@@ -500,7 +501,7 @@ class WalkGpuEnv:
                               cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
                               effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L,
                               crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L)
-            if self.terrain:  # (the curriculum: across, a level up (from the top, anywhere); fallen or well short, a level down)
+            if self.terrain and not self.hold:  # (the curriculum: across, a level up (from the top, anywhere); fallen or well short, a level down)
                 up = crossed[idx]; dn = (fell[idx] | (prog[idx] < 0.5 * ms['dcmd'][idx])) & ~up
                 lv = self.level[idx] + up.long() - dn.long()
                 lv = torch.where(lv >= LEVELS, (self._rand(idx.numel()) * LEVELS).long(), lv).clamp(0, LEVELS - 1)
