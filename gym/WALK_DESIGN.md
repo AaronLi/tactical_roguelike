@@ -367,8 +367,15 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    still falling. Not like the design yet: the speed and turn rewards are exp(−err²/0.25) and exp(−err²/0.5), legged_gym's
    widths, because at the design's 0.25 m/s a standing walker told 0.8 m/s gets nothing to climb (run `walk1` stood
    still for 25 minutes). The pull is 8·m per m/s capped at 0.6·m·g, and stage 1 eases the assist while the speed
-   error is under 0.35. Mass and friction randomization, action latency, and the head and angular-momentum terms are
-   still to add. The arms now hang a little forward and the head is bowed.)
+   error is under 0.35. The arms now hang a little forward and the head is bowed. That policy is kept as
+   `runs/walk2_m2a/` and the git tag `walker-m2a`. Its load (`bodygym/walkload.py`) showed it walking on its toes: at
+   1.2 m/s the heel is never down, the forefoot 58% of the time, and the ankle hits its 120 N·m limit at every landing;
+   the shoulders sit at their limit 90–96% of the time. Added since, and trained on from that snapshot (run `walk3`):
+   the randomization of §6 (each link's mass ±10%, friction 0.5–1.2, a decision's delay for half the walkers, all told
+   to the critic), the head and angular-momentum terms of §4.2 (weights 0.1), and the energy term brought forward from
+   stage 3: the cost of transport plus 0.3 × the mean (τ/τmax)² over the joints (an activation-like effort, which costs
+   the saturated ankle and shoulders most), weight 0.6, ramped over 300M steps. The log adds the heel-down share of
+   stance, the ankle's mean |τ|/limit, effort, head and spin.)
 3. `gaitstats.py` with scorecards and contact sheets.
 4. The energy ramp and the MTG (stage 3): the first scorecard compared with the human ranges.
 5. The ablations, especially the learned clock and no clock.

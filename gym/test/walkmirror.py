@@ -41,6 +41,16 @@ env.freq[K:] = env.freq[:K]
 env.phase[:K] = R(K).abs(); env.phase[K:] = (env.phase[:K] + 0.5) % 1.0
 env.still.zero_(); env.tcmd[:] = 10 ** 6; env.t[:] = 0
 env.kps[K:] = env.kps[:K]; env.fs[K:] = env.fs[:K]  # (the randomized motors: the same either side)
+# (the randomized links' masses: each world's mirror has its left and right links' swapped; friction and the delay the same)
+names = [env.mjm.body(i).name for i in range(env.mjm.nbody)]
+sw = lambda nm: nm[:-1] + {'L': 'R', 'R': 'L'}[nm[-1]] if nm[-1:] in ('L', 'R') and nm[:-1] + {'L': 'R', 'R': 'L'}[nm[-1]] in names else nm
+perm = torch.tensor([names.index(sw(nm)) for nm in names], device='cuda')
+env.bmass[K:] = env.bmass[:K][:, perm]; env.binert[K:] = env.binert[:K][:, perm]
+env.gfric[K:] = env.gfric[:K]; env.fric[K:] = env.fric[:K]; env.mscale[K:] = env.mscale[:K]
+env.lat[:K] = torch.arange(K, device='cuda') % 2 == 0; env.lat[K:] = env.lat[:K]
+env.lag[:K] = R(K, env.ACT); env.lag[K:] = env.act_mirror(env.lag[:K])
+env.energy_k = 1.0
+check('the randomization varies the worlds', float(env.bmass[:K, 1:].std(0).mean()) > 0 and float(env.fric[:K].std()) > 0)
 import mujoco_warp as mjw  # noqa: E402
 mjw.kinematics(env.m, env.d)
 env.feet_prev.copy_(env._feet()[1]); env.fresh.zero_()
@@ -55,12 +65,13 @@ for nm, m in (('observation', env.obs_mirror), ('action', env.act_mirror)):
     x = torch.randn(8, env.OBS if nm == 'observation' else env.ACT, device='cuda')
     check(f'the {nm} map undoes itself', torch.allclose(m(m(x)), x))
 
-# a step: mirrored actions, the same rewards, mirror-image worlds
-a = R(K, env.ACT)
-_, rew, done, info = env.step(torch.cat([a, env.act_mirror(a)]))
-dr = (rew[:K] - rew[K:]).abs().max()
-dq = (env.qpos[K:] - Mq(env.qpos[:K])).abs().max()
-check('a mirrored step gives the same rewards', dr < 1e-3, f'max {float(dr):.1e}')
-check('... and keeps the worlds mirror images', dq < 1e-3, f'qpos max {float(dq):.1e}')
+# three steps: mirrored actions, the same rewards (the head and spin terms from the third), mirror-image worlds
+for k in range(3):
+    a = R(K, env.ACT) * 0.5
+    _, rew, done, info = env.step(torch.cat([a, env.act_mirror(a)]))
+    dr = (rew[:K] - rew[K:]).abs().max()
+    dq = (env.qpos[K:] - Mq(env.qpos[:K])).abs().max()
+    check(f'step {k + 1}: mirrored steps give the same rewards', dr < 1e-3, f'max {float(dr):.1e}  (energy {float(info["energy"]):.3f} head {float(info["head"]):.3f} angmom {float(info["angmom"]):.3f})')
+    check(f'step {k + 1}: ... and keep the worlds mirror images', dq < 1e-3, f'qpos max {float(dq):.1e}')
 print('all passed' if not fails else f'{len(fails)} failed')
 sys.exit(1 if fails else 0)

@@ -37,8 +37,9 @@ EP_LEN = 1200           # decisions in an episode (20 s)
 FILT = 0.03             # the action's low-pass filter, its time constant (s)
 GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
-# the reward's weights (§4.2; the energy weight stays 0 until stage 3)
-W = dict(vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.0, fall=10.0)
+# the reward's weights (§4.2). energy: its full weight, reached as env.energy_k goes 0 to 1 (the trainer's ramp)
+W = dict(vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, fall=10.0)
+EFFORT = 0.3            # the energy term's activation part: 0.3 x the mean over joints of (torque / its limit)^2
 # the stages (§6): commands, the assist (up and upright on the pelvis) and the pull (toward the commanded velocity)
 STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=False),
           dict(name='walk, helped', vmin=0.4, vmax=1.2, side=0.0, turn=0.0, still=0.0, pull=1.0, dr=False),
@@ -86,6 +87,15 @@ class WalkGpuEnv:
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
+        self.xipos = t(self.d.xipos)
+        # (per-world model fields, for the randomization: each world its own masses, inertias and friction)
+        def batch(field):
+            a = getattr(self.m, field)
+            setattr(self.m, field, wp.array(np.repeat(a.numpy(), n, 0), dtype=a.dtype, device=a.device))
+            return wp.to_torch(getattr(self.m, field))
+        self.bmass, self.binert, self.gfric = batch('body_mass'), batch('body_inertia'), batch('geom_friction')
+        self.bmass0, self.binert0, self.gfric0 = self.bmass[0].clone(), self.binert[0].clone(), self.gfric[0].clone()
+        self.fric_g = torch.tensor([mjm.geom(nm).id for nm in ('floor', 'heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
         self.bid = {mjm.body(i).name: i for i in range(mjm.nbody)}
         self.gid = {nm: mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')}
         # ---- the actuated joints: hinges and balls, in J order (the action's order: mirror.py JointMap.act)
@@ -123,10 +133,12 @@ class WalkGpuEnv:
         mo.scalar(1).neg(2).swap(2).scalar(1)                # (the command: forward, side, turn; the clock; standing still)
         self.OBS = mo.size
         self.mo, self.ma = mo, ma
-        self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1)  # (assist, kp and torque scales; feet down; feet heights; the pull)
+        self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale)
         self.PRIV = self.mp.size
         self.ey = torch.tensor([0.0, 1.0, 0.0], device=dv); self.enz = torch.tensor([0.0, 0.0, -1.0], device=dv)
         self.alpha = 1 - math.exp(-DT / FILT)
+        self.energy_k = 0.0  # (the energy term's share of its weight: the trainer ramps it)
+        self.foot_x = torch.tensor([self.H.index(i) for i, j in enumerate(J) if j['name'] in ('footL_x', 'footR_x')], device=dv)
         self._alloc()
         self.set_stage(stage)
         self.graph = None
@@ -139,11 +151,16 @@ class WalkGpuEnv:
         self.cmd = z(3); self.still = z(); self.phase = z(); self.freq = z()
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
-        self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv)
-        self.ms = {k: z() for k in ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len')}
+        self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
+        self.lat = torch.zeros(n, dtype=torch.bool, device=dv); self.lag = z(self.ACT)  # (the action delay: one decision late, or none)
+        self.fric = torch.ones(n, device=dv); self.mscale = torch.ones(n, device=dv)
+        nb = self.mjm.nbody
+        self.head_p, self.head_v, self.head_q, self.xi_prev = z(3), z(3), z(4), z(nb, 3)
+        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom')
+        self.ms = {k: z() for k in self.MS}
         # what the captured physics reads (tensors only: a number read inside the graph is frozen at capture)
         self.S = dict(th=z(len(self.H)), tb=z(len(self.B), 4), kh=z(len(self.H)), kb=z(len(self.B)), fh=z(len(self.H)), fb=z(len(self.B)),
-                      assist=z(), pull=z(), vgoal=z(3), yq=z(4), work=z())
+                      assist=z(), pull=z(), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
 
     def set_stage(self, stage, assist=None):
         self.stage = stage; self.st = STAGES[stage]
@@ -183,12 +200,19 @@ class WalkGpuEnv:
         self.filt[idx] = 0; self.last[idx] = 0; self.prev_act[idx] = 0
         self.t[idx] = 0; self.phase[idx] = self._rand(k)
         self._commands(idx)
-        if self.st['dr']:  # (domain randomization from stage 2, §6: the motors' gains and limits; masses, friction and latency to come)
+        nb = self.mjm.nbody
+        if self.st['dr']:  # (domain randomization from stage 2, §6: the motors' gains and limits, each link's mass, the feet's friction, a decision's delay)
             self.kps[idx] = 0.8 + 0.4 * self._rand(k); self.fs[idx] = 0.85 + 0.3 * self._rand(k)
+            ms = 0.9 + 0.2 * self._rand(k, nb)
+            self.fric[idx] = 0.5 + 0.7 * self._rand(k); self.lat[idx] = self._rand(k) < 0.5
         else:
             self.kps[idx] = 1; self.fs[idx] = 1
+            ms = torch.ones(k, nb, device=dv); self.fric[idx] = self.gfric0[0, 0]; self.lat[idx] = False
+        self.bmass[idx] = self.bmass0 * ms; self.binert[idx] = self.binert0 * ms[..., None]; self.mscale[idx] = ms[:, 1:].mean(-1)
+        fr = self.gfric0.expand(k, -1, -1).clone(); fr[:, self.fric_g, 0] = self.fric[idx][:, None]; self.gfric[idx] = fr
+        self.lag[idx] = 0
         self.fresh[idx] = True
-        for kk in ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len'): self.ms[kk][idx] = 0
+        for kk in self.MS: self.ms[kk][idx] = 0
 
     def reset(self):
         self._reset(torch.arange(self.n, device=self.dev))
@@ -199,7 +223,7 @@ class WalkGpuEnv:
     def _sub(self):
         """The four physics steps of a decision, from self.S only (captured as one CUDA graph)."""
         S, n, P = self.S, self.n, self.bid['pelvis']
-        S['work'].zero_()
+        S['work'].zero_(); S['effort'].zero_(); S['ankle'].zero_()
         for _ in range(SUB):
             qp, qv, qf = self.qpos, self.qvel, self.qfrc
             # hinges: a PD toward the target, clamped (passive damping: the joints' kv, implicit)
@@ -212,6 +236,9 @@ class WalkGpuEnv:
             tl = tb.norm(dim=-1, keepdim=True); cap = S['fb'][..., None]
             tb = tb * torch.where(tl > cap, cap / tl.clamp_min(1e-9), torch.ones_like(tl))
             qf[:, self.B_da.reshape(-1)] = tb.reshape(n, -1)
+            # effort: each joint's torque against its limit, squared, averaged (the energy term's activation part); the ankles' own
+            S['effort'].add_(torch.cat([(th / S['fh']) ** 2, (tl.squeeze(-1).clamp(max=1e9) / S['fb']).clamp(max=1) ** 2], -1).mean(-1) / SUB)
+            S['ankle'].add_((th[:, self.foot_x].abs() / S['fh'][:, self.foot_x]).mean(-1) / SUB)
             # positive mechanical work (for the cost of transport)
             S['work'].add_((th * qv[:, self.H_da]).clamp_min(0).sum(-1) * STEP + (tb * qv[:, self.B_da]).sum(-1).clamp_min(0).sum(-1) * STEP)
             # the assist: the pelvis held up and upright (only while it's up: never a fallen body lifted); the pull
@@ -316,7 +343,7 @@ class WalkGpuEnv:
         low, _, _ = self._feet()
         down = (low < 0.02).float()
         return torch.cat([torch.full((self.n, 1), self.assist, device=self.dev), self.kps[:, None], self.fs[:, None], down[:, 0:1], down[:, 1:2], low[:, 0:1], low[:, 1:2],
-                          torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev)], -1)
+                          torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev), self.fric[:, None], self.lat.float()[:, None], self.mscale[:, None]], -1)
 
     def obs_mirror(self, o): return self.mo(o)
     def act_mirror(self, a): return self.ma(a)
@@ -327,7 +354,8 @@ class WalkGpuEnv:
         n, dv = self.n, self.dev
         a = act.clamp(-1, 1)
         self.prev_act.copy_(self.last); self.last.copy_(a)
-        self.filt.add_(self.alpha * (a - self.filt))
+        used = torch.where(self.lat[:, None], self.lag, a); self.lag.copy_(a)  # (a delayed walker acts on its last decision)
+        self.filt.add_(self.alpha * (used - self.filt))
         self._targets(self.filt)
         yaw, yq = self._heading()
         S = self.S
@@ -355,7 +383,8 @@ class WalkGpuEnv:
         low, sole, fore = self._feet()
         down = (low < 0.02).float()
         vfoot = (sole - self.feet_prev) / DT; vfoot = torch.where(self.fresh[:, None, None], torch.zeros_like(vfoot), vfoot)
-        self.feet_prev.copy_(sole); self.fresh.zero_()
+        self.feet_prev.copy_(sole)
+        self.fresh2 = self.fresh | self.fresh_1; self.fresh_1 = self.fresh.clone()  # (just reset, or one decision since: no acceleration yet)
         vxz = (vfoot[..., 0] ** 2 + vfoot[..., 2] ** 2).clamp(max=4.0)
         p_slip = (down * vxz).sum(-1)
         _, stance = self._clock()
@@ -365,23 +394,49 @@ class WalkGpuEnv:
         hq = qp[:, self.Ho_qa]; mid = (self.ho_lo + self.ho_hi) / 2; half = (self.ho_hi - self.ho_lo) / 2
         p_lim = ((((hq - mid).abs() / half) - 0.9).clamp_min(0) / 0.1).sum(-1)
         cot = S['work'] / DT / (self.mass * G * torch.clamp(self.cmd[:, 0].abs(), min=0.5))
+        p_energy = cot + EFFORT * S['effort']
+        # the head steady (§4.2): its acceleration, and its pitching and rolling, in the heading frame
+        hb = self.bid['neck']
+        hp, hq = self.xpos[:, hb], self.xquat[:, hb]
+        hv = (hp - self.head_p) / DT; ha = (hv - self.head_v) / DT
+        hw = qrot(iy, rotvec(qmul(hq, qconj(self.head_q))) / DT)
+        p_head = 0.01 * (ha ** 2).sum(-1).clamp(max=1e4) + (hw[:, 0] ** 2 + hw[:, 2] ** 2).clamp(max=100)
+        # the whole body's spin about the vertical through its centre of mass, past what the commanded turn needs (§4.2:
+        # legs swinging unopposed spin the body; arms swinging against them cancel it). From the links' motion alone.
+        bm = self.bmass[:, 1:]; xi = self.xipos[:, 1:]
+        c = (bm[..., None] * xi).sum(1) / bm.sum(1, keepdim=True)
+        vi = (xi - self.xi_prev[:, 1:]) / DT; vc = (bm[..., None] * vi).sum(1) / bm.sum(1, keepdim=True)
+        r_ = xi - c[:, None]; v_ = vi - vc[:, None]
+        Ly = (bm * (r_[..., 2] * v_[..., 0] - r_[..., 0] * v_[..., 2])).sum(-1)
+        Iy = (bm * (r_[..., 0] ** 2 + r_[..., 2] ** 2)).sum(-1)
+        p_angmom = (Ly / Iy.clamp_min(1e-3) - self.cmd[:, 2]).clamp(-10, 10) ** 2
+        stale = self.fresh2
+        p_head = torch.where(stale, torch.zeros_like(p_head), p_head); p_angmom = torch.where(stale, torch.zeros_like(p_angmom), p_angmom)
+        self.head_v.copy_(torch.where(self.fresh[:, None], torch.zeros_like(hv), hv)); self.head_p.copy_(hp); self.head_q.copy_(hq); self.xi_prev.copy_(self.xipos)
+        heel_down = torch.stack([self.gxpos[:, self.gid['heelL'], 1], self.gxpos[:, self.gid['heelR'], 1]], -1) - 0.035 < 0.02
         head = self.xpos[:, self.bid['neck'], 1] + 0.19
         fell = (head < 0.75) | (chest_up < 0.3)
         rew = (W['vel'] * r_vel + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
-               - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * cot)
+               - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * p_energy
+               - W['head'] * p_head - W['angmom'] * p_angmom)
+        self.fresh.zero_()
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
         trunc = (self.t >= EP_LEN) & ~fell
         done = fell | trunc
         # ---- episode metrics
         ms = self.ms
         ms['ret'] += rew; ms['verr'] += ev.sqrt(); ms['werr'] += ew.sqrt(); ms['cot_w'] += S['work']; ms['cot_d'] += fwd.clamp_min(0) * DT; ms['len'] += 1
-        info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean()}
+        ms['effort'] += S['effort']; ms['ankle'] += S['ankle']; ms['head'] += p_head; ms['angmom'] += p_angmom
+        ms['heel'] += (heel_down & (down > 0.5)).float().sum(-1); ms['stance'] += down.sum(-1)  # (of the time a foot's down, the share its heel is)
+        info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean(), 'energy': p_energy.mean(),
+                'head': p_head.mean(), 'angmom': p_angmom.mean()}
         if done.any():
             idx = done.nonzero().squeeze(-1)
             info['final_obs'] = self._observe(noise=False)
             L = ms['len'][idx]
             info['ep'] = dict(len=L, fell=fell[idx].float(), verr=ms['verr'][idx] / L, werr=ms['werr'][idx] / L, ret=ms['ret'][idx],
-                              cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0])
+                              cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
+                              effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L)
             self._reset(idx)
         # new commands now and then
         nc = (self.tcmd <= 0).nonzero().squeeze(-1)

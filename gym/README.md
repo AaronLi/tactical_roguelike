@@ -421,16 +421,24 @@ themselves. The walker sees its height, gravity in its pelvis frame, its velocit
 joint (balls as 6 rotation features), its last action and filtered command, the command (forward, side, turn), a
 fixed gait clock and a stand-still flag. The reward is speed and turn tracking, staying up, the chest upright, the
 clock (feet down in stance, still on the ground, up in swing), no slipping, forefoot clearance in swing, smoothness,
-and joint limits. A fall (the head under 0.75 m or the chest past 72°) ends the episode at -10.
+and joint limits; a steady head (its acceleration, its pitching and rolling); the body's spin about the vertical
+(from all its links' motion) kept to the commanded turn; and the energy: the cost of transport plus 0.3 x the mean of
+each joint's (torque / limit)², weighted 0.6 and ramped in over the first 300M steps alone (`--energy-ramp`). A fall
+(the head under 0.75 m or the chest past 72°) ends the episode at -10.
 
 `walkppo.py` is PPO with the mirror-symmetry loss (weight 4) and the critic also trained on the mirrored data. It runs
 the curriculum's stages 0-2: standing with the assist, walking with the assist and a forward pull eased off, then
-walking alone over the full command range with the motors' gains and limits randomized.
+walking alone over the full command range with randomization: the motors' gains (±20%) and limits (±15%), each
+link's mass and inertia (±10%), the floor and feet's friction (0.5-1.2) and, for half the walkers, every decision one
+step (17 ms) late. The critic is told the randomization. `--init` starts a run from another's checkpoint (the critic's
+new inputs added at zero weight).
 
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
 python test/walkmirror.py                                    # the env's mirror maps against its physics
 python -m bodygym.walkvideo runs/walk/latest.pt --assist 0 --stage 2 --speeds 0.4,0.8,1.2,1.8   # side views, side by side (an mp4)
+python -m bodygym.walkppo --name walk3 --init runs/walk2_m2a/model.pt --stage 2 --minutes 180  # on from a snapshot
+python -m bodygym.walkload runs/walk/latest.pt --speeds 0.8,1.2   # each joint's torque against its limit, time at it, work share
 ```
 
 ## Tests
