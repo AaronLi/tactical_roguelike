@@ -6,9 +6,9 @@ weight. It learns only the motor layer. Tactics (cover, surrender, when to shoot
 (`js/server.js`), as do the poses that script asks for: crouching, leaning out from cover, aiming. The body has to
 hold those poses and balance in them, so the gym commands them at random during training.
 
-Training runs the game's own code: the same physics (`js/body.js`), the same rig and animation (`js/rig.js`) and
-the same observation and action code (`js/bodypolicy.js`), in Node, headless. A body trained here moves exactly
-as it will in the game.
+Training runs the game's own code: the same physics (`js/body.ts`), the same rig and animation (`js/rig.ts`) and
+the same observation and action code (`js/bodypolicy.ts`), in Node, headless: the compiled modules (`dist/js`, so
+build the game first: `npx tsc -p .` at the root). A body trained here moves exactly as it will in the game.
 
 ## How it fits together
 
@@ -17,8 +17,8 @@ as it will in the game.
  ┌──────────────────────────┐   pipes     ┌───────────────────────────────────────────┐
  │ ppo.py      PPO + MLP    │  (binary,   │ env.js     an episode: body, gun, target, │
  │ vec.py      VectorEnv ───┼── float32) ─┤            room, hits, the host's firing  │
- │ evaluate.py per-tier     │             │ load.js    the game's scripts, in Node    │
- │ check_export.py          │             │   js/body.js  js/rig.js  js/bodypolicy.js │
+ │ evaluate.py per-tier     │             │ load.js    the game's modules, in Node    │
+ │ check_export.py          │             │   dist/js: body rig bodypolicy mj*        │
  └──────────────────────────┘             └───────────────────────────────────────────┘
           │ export (runs/<name>/bodypolicy.json)
           ▼
@@ -38,6 +38,7 @@ removing those allocations is the obvious next speed-up.
 ## Setup
 
 ```bash
+npx tsc -p .            # (at the root: the game's modules, dist/js, which the gym loads)
 cd gym
 npm install
 python -m venv .venv
@@ -48,19 +49,29 @@ python -m venv .venv
 (On Linux or macOS use `.venv/bin/python`. Use a CPU build of torch if there's no GPU: the networks are small, and
 the simulation, not the network, is the bottleneck.)
 
+**How Node loads the game** (`js/load.js`). The game is TypeScript ES modules; `load()` requires the compiled ones
+(node's `require` of an ES module, so it stays synchronous) into one `G` on the global scope, as the page's console
+has it, with a few browser stand-ins the rig's imports touch at load. The rig's skeleton is `js/humandata.ts`'s, as in
+the game; the baked meshes it would skin on it aren't loaded (nothing is drawn). `guns()` reads every platform's gun
+index (`assets/models/parts/<id>/index.json`, so the game's `assets/models` must be there): from then on a gun's grip,
+forend and muzzle are the game's. The workers, the clip recorder and the tests wait for it; before it, a gun is a
+stand-in. The level a body meets is `ReplayEnv.Game.map`, as in the game: `room(boxes)` puts the episode's room there
+as `js/world.ts` solids (a floor and the boxes on it).
+
 ## The pieces
 
-### The physics, shared (`js/body.js`)
+### The physics, shared (`js/body.ts`)
 
 The Verlet body: 16 particles (0 pelvis 1 hipL 2 hipR 3 chest 4 shL 5 shR 6 neck 7 head 8 elL 9 elR 10 haL 11 haR
 12 knL 13 knR 14 ftL 15 ftR), rigid bones, minimum distances, knee and elbow hinges, hip and shoulder cones, spine
 bend and twist limits, self-collision capsules, floor and box contacts, joint friction, and the muscle drive. No DOM
-and no renderer; collision boxes come from `G.Body.world` (the game's level by default, the gym's room in training).
+and no renderer; what it collides with is `Body.world.map()` (the game's level by default, its `js/world.ts` solids; the
+gym's room in training) and its random numbers are `Body.world.rand`.
 
-In the game, nothing changed when this moved out of `rig.js`. `node gym/test/parity.js` runs the original
-`rig.js` (commit 15b922d) and the working tree side by side, with the same seeded random numbers. Every particle and
-the gun's matrix agree to the bit, every frame, across nine scenarios: strong, weak, one-handed and collapsed;
-walking, crouching and leaning; recoil, a hit, a death mid-burst, a fall onto a table; 60 and 30 fps.
+In the game, nothing changed when this moved out of `rig.ts`: `tools/rig_parity_steps.mjs` draws 35 scenarios (the
+animated poses, and the powered body strong, walking, aiming, weak, bracing, collapsing, firing, shot, hands up,
+dying, at 30 fps) before and after, and every bone's matrix agrees to the bit
+(`RIG_PARITY=record|compare node tools/space_shot.mjs "mute&play&nofoes" tools/rig_parity_steps.mjs`).
 
 Additions, all of which change nothing unless used:
 
@@ -186,6 +197,10 @@ torch, and checks they agree.
 
 ## The killhouse (a video of a policy in the game)
 
+**Not ported yet.** The killhouse was built on the game as it was before its files became modules (script tags,
+`js/render.js`, `Level.layWarehouse`); it doesn't run on the current game. Until it's moved over, watch a policy in
+a real level with `?bodypolicy` / `?bodypolicy=mj`.
+
 `gym/demo/` takes a suspect through a plywood shoot house with pop-up steel targets, in the game's own engine: the
 level builder (`js/level.js`, on a custom plan), the renderer (`js/render.js`), the rig, body and controller, and
 the gun models. The suspect walks the route, targets flip up, and they shoot with the host's firing rule from the
@@ -227,11 +242,17 @@ and joint motors, with nothing holding it up but its feet. The same body runs ev
 
 All three are pinned to 3.15.0.
 
-### The body (`js/mjbody.js`, `js/mjsuspect.js`)
+### The body (`js/mjbody.ts`, `js/mjsuspect.ts`)
 
 - **It mirrors the rig's bones one to one,** in the game's own frame (y up). So retargeting is direct. Ball joints (spine,
   chest, neck, shoulders, hips) take the bones' local quaternions as they are. Hinges (elbows, knees) take the bones'
   angle. The bones are posed back from the bodies' world orientations.
+- **What the rig's arms do that its joints can't** (the rig turns its forearms about their length, turns its hands at the
+  wrist to what they hold, and rolls the shoulder forward to reach a long gun's forend): the forearm's turn is split off
+  at the elbow (the part that sets the bend's plane goes to the upper arm, the hinge takes the bend, the roll is given
+  back when the bones are posed); the wrist hinges take the hand's turn across and sideways; and the shoulder's place,
+  the gun's place in the hand and the off hand's hold on it are written into the model each step as the animation has
+  them (`follow`). The GPU gym's model (`bodygym/mjgpu.py`) still has them fixed as they were when the clip was made.
 - **It adds wrists** (the gun hand turns the last few degrees onto the target) **and feet with a heel and a toe.**
 - **Every joint's motor** pulls toward its target and holds the body against gravity (MuJoCo's bias forces), within a
   torque limit set by strength and limb damage. A broken leg's knee gives way under load; a broken arm hangs.
@@ -389,7 +410,8 @@ killhouse with it (`&mjw=` picks the weights).
 
 ## Tests
 
-- `node gym/test/parity.js`: the game's physics against the original, to the bit.
+- `tools/rig_parity_steps.mjs` (at the root, through the game in a headless browser): the game's rig and physics
+  against a recorded baseline, to the bit.
 - `node gym/test/policy.js`: the game's attach/control path with an all-zero network gives exactly the hand-tuned body.
 - `node gym/test/skyhook.js`: whether the body stands on its legs. Today it doesn't: the muscles pull each joint
   toward a world-space target, so a pose lifted 0.5 m into the air hovers there. The test exits 1 until that changes.

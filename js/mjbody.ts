@@ -71,7 +71,8 @@ export const MjBody = (() => {
   const AX: Record<string, string> = { x: '1 0 0', y: '0 1 0', z: '0 0 1' };
   // o: { scale, timestep, bones, toes (as joints(), WALKER has both), floorY (the floor plane's height: 0; a level whose own floors are among
   //      its boxes puts it out of the way), boxes (the level's boxes near them: { cx, cz, hx, hz, y0, h }), gun: { pos, quat (in the
-  //      right hand's frame, w x y z), kg, support (the forend, in the gun's frame), muzzle } }
+  //      right hand's frame, w x y z), kg, support (the forend, in the gun's frame), palm (the point of the left hand that holds
+  //      it, in the hand's frame: none, 3.5 cm down it), muzzle } }
   function xml(o: any = {}) {
     const s = o.scale || 1, n = (v: number) => +(v * s).toFixed(4), v3 = (x: number, y: number, z: number) => `${n(x)} ${n(y)} ${n(z)}`, f4 = (a: number[]) => a.map((v: number) => +v.toFixed(5)).join(' ');
     const J = joints(o), jn = (b: string, sd: string) => J.filter((j) => j.bone === b + sd).map((j) => (j.type === 'ball' ? `<joint name="${j.name}" type="ball" range="0 ${j.range}"/>` : `<joint name="${j.name}" axis="${AX[j.axis]}" range="${j.lo} ${j.hi}"/>`)).join('');
@@ -83,13 +84,14 @@ export const MjBody = (() => {
               </body>` : '';
     const arm = (sd: string) => {
       const sx = sd === 'L' ? -1 : 1;
-      return `<body name="uarm${sd}" pos="${v3(sx * 0.2, 0.26, 0)}">${jn('uarm', sd)}
+      // (the shoulder where the rig's is, js/rig.ts mkArm; rolled forward as the rig's arm reaches: js/mjsuspect.ts follow)
+      return `<body name="uarm${sd}" pos="${v3(sx * 0.2, 0.225, 0)}">${jn('uarm', sd)}
           <geom type="capsule" fromto="0 0 0 0 ${n(-UARM)} 0" size="${n(0.05)}" mass="${KG.uarm}"/>
           <body name="farm${sd}" pos="0 ${n(-UARM)} 0">${jn('farm', sd)}
             <geom type="capsule" fromto="0 0 0 0 ${n(-FARM)} 0" size="${n(0.042)}" mass="${KG.farm}"/>
             <body name="hand${sd}" pos="0 ${n(-FARM)} 0">${jn('hand', sd)}
               <geom type="box" pos="0 ${n(-0.05)} 0" size="${n(0.034)} ${n(0.05)} ${n(0.018)}" mass="${KG.hand}"/>
-              <site name="palm${sd}" pos="0 ${n(-0.035)} 0"/>
+              <site name="palm${sd}" pos="${sd === 'L' && g && g.palm ? v3(g.palm[0], g.palm[1], g.palm[2]) : `0 ${n(-0.035)} 0`}"/>
               ${sd === 'R' ? gun : ''}
             </body>
           </body>

@@ -49,12 +49,13 @@ RECOIL = {'pistol': (0.9, 6.0), 'smg': (0.3, 1.2), 'rifle': (0.7, 7.0), 'lmg': (
 
 
 def node(js):
-    return subprocess.run(['node', '-e', js], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    # (the compiled game: dist/js, `npx tsc -p .` at the root; --no-warnings: node's note that dist/js has no package type)
+    return subprocess.run(['node', '--no-warnings', '-e', js], cwd=ROOT, capture_output=True, text=True, check=True).stdout
 
 
 def joint_spec():
     """The joints in js/mjbody.js order, with the addresses js/mjsuspect.js gives them."""
-    J = json.loads(node("process.stdout.write(JSON.stringify(require('./js/mjbody.js').joints()))"))
+    J = json.loads(node("process.stdout.write(JSON.stringify(require('./dist/js/mjbody.js').MjBody.joints()))"))
     qa, da, aa = 7, 6, 0
     for j in J:
         j['qa'], j['da'], j['aa'] = qa, da, aa
@@ -131,7 +132,7 @@ class Batch:
         if gun: meta['gun'] = gun  # (a given gun in the hand: the parity test's)
         self.cls, self.meta, self.n, self.dev = cls, meta, n, dev
         gun = meta['gun']
-        xml = node("process.stdout.write(require('./js/mjbody.js').xml(" + json.dumps({'timestep': STEP, 'gun': gun}) + "))")
+        xml = node("process.stdout.write(require('./dist/js/mjbody.js').MjBody.xml(" + json.dumps({'timestep': STEP, 'gun': gun}) + "))")
         mjm = mujoco.MjModel.from_xml_string(xml)
         for j in J:
             mjm.dof_damping[j['da']:j['da'] + j['nv']] = j['kv']

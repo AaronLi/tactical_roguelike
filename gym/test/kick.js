@@ -1,6 +1,8 @@
 'use strict';
 // One shot's muzzle rise and recovery (deg above the settled aim, over time), formula aim against physical aim
-require('../js/load.js').load();
+const { load, guns } = require('../js/load.js');
+load();
+guns().then(() => {
 const T = THREE;
 function run(str, phys, gun, deg) {
   const r = G.Rig.create({ style: 'suspect', seed: 5, dressed: true }); r.powered = true; r.setGun(gun); r.physAim = phys;
@@ -24,3 +26,4 @@ for (const [str, gun, rec] of [[1, 'ak', 1.8], [0.6, 'ak', 1.8], [0.45, 'ak', 1.
   console.log('  formula ', run(str, false, gun, deg));
   console.log('  physical', run(str, true, gun, deg));
 }
+});

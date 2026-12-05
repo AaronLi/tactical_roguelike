@@ -7,7 +7,8 @@
 //
 // Each step is 1/30 s: two frames of the game at 60 fps, the action held across both (as the game's controller
 // does). The observation is G.BodyPolicy.observe, exactly as the game builds it.
-require('./load.js').load();
+const { load, room: useRoom } = require('./load.js');
+load();
 const T = THREE, B = G.Body, BP = G.BodyPolicy, U = G.U, D2R = Math.PI / 180;
 const COLLAPSE = 0.3, TWO_HAND = 0.4, FRAME = 1 / 60;
 
@@ -112,8 +113,7 @@ class Env {
   // the gym's level: whatever boxes this episode has (one tile, as big as the room)
   useWorld() {
     const room = this.room;
-    G.Game = room ? { map: {} } : null;
-    G.Level = room ? { TS: 20, boxesAt: (m, tx, tz) => (tx === 0 || tx === -1) && (tz === 0 || tz === -1) ? room : null } : null;
+    useRoom(room); // (the level the body meets: js/body.ts, through ReplayEnv.Game)
     B.world.rand = () => this.r();
   }
   // ---------------------------------------------------------------- one frame of the game (1/60 s)

@@ -18,6 +18,7 @@
 //   - it steps in fixed 1/240 s steps (4 a frame at 60 fps, 8 per controller decision at 30 Hz), then poses the rig's
 //     bones and the gun from the bodies.
 import { MjBody } from './mjbody.js';
+import { Rig as RigMod } from './rig.js';
 import { ReplayEnv } from './replayenv.js';
 import { World } from './world.js';
 
@@ -46,18 +47,50 @@ export const MjSuspect = (() => {
   const quatAt = (a: ArrayLike<number>, i: number, out: THREE.Quaternion) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]); // (MuJoCo w x y z -> THREE)
   const vecAt = (a: ArrayLike<number>, i: number, out: THREE.Vector3) => out.set(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
 
-  // The gun as it sits in the right hand (where the animation's arms hold it): its pose in the hand's frame, its
+  // The rig's elbow turns the forearm about its own length as well as bending it (the hand turned to what it holds); the
+  // body's elbow only bends. The rig's forearm rotation split as Ry(a) Rx(b) Ry(c), about its length, across, about its
+  // length again (the forearm along -y): a goes to the upper arm (turning it about its own length puts the bend in the
+  // same plane), b is the elbow's hinge, c the forearm's roll, which the body hasn't got (given back when the bones are
+  // posed from it). The elbow and the wrist are where the rig has them either way. (A rig whose forearm only bends: a = c = 0.)
+  const _ea = new T.Quaternion(), _eb = new T.Quaternion(), _ey = new T.Vector3(0, 1, 0), _ex = new T.Vector3(1, 0, 0);
+  function elbowSplit(lo: THREE.Quaternion) {
+    const d = _w.set(0, -1, 0).applyQuaternion(lo); // (the forearm's direction in the upper arm's frame)
+    const b = -Math.acos(Math.max(-1, Math.min(1, -d.y))), sb = Math.sin(b);
+    const a = Math.abs(sb) > 1e-4 ? Math.atan2(-d.x / sb, -d.z / sb) : 0;
+    _ea.setFromAxisAngle(_ey, a).multiply(_eb.setFromAxisAngle(_ex, b)).invert().multiply(lo); // Ry(c), what's left
+    const c = 2 * Math.atan2(_ea.y, _ea.w);
+    return { a, b, c };
+  }
+  const ARM_OF: Record<string, 'armL' | 'armR'> = { uarmL: 'armL', uarmR: 'armR', farmL: 'armL', farmR: 'armR' };
+  // The rig's hand turns at its wrist (rig.armX.wr) to what it holds, and the gun is held in it; the body's wrist is two
+  // hinges, across (x) then sideways (z). The rig's wrist, from the forearm without its roll (elbowSplit c), split as
+  // Rx(x) Rz(z) Ry(y): x and z are the hinges' angles, y the hand's turn about its own length, which the body hasn't got
+  // (the gun's place in the body's hand allows for it: gunInHand; given back when the bones are posed: pose).
+  const _wq = new T.Quaternion(), _we = new T.Euler();
+  function wristSplit(arm: { lo: THREE.Object3D; wr?: THREE.Object3D }) {
+    if (!arm.wr) return { x: 0, z: 0, y: 0 };
+    _wq.setFromAxisAngle(_ey, elbowSplit(arm.lo.quaternion).c).multiply(arm.wr.quaternion);
+    _we.setFromQuaternion(_wq, 'XZY');
+    return { x: _we.x, z: _we.z, y: _we.y };
+  }
+  // the gun as it sits in the right hand (where the animation's arms hold it): its pose in the hand's frame, its
   // forend and muzzle in its own, from the rig's animated pose right now (call after rig.update's animation).
   function gunInHand(rig: Rig) {
     const g = rig.gun, gi = rig.gunInfo;
     if (!g || !gi || rig.slung) return null;
     rig.root.updateMatrixWorld(true);
-    const hand = _m.copy(rig.armR.lo.matrixWorld).multiply(_m2.makeTranslation(0, -MB.FARM, 0)); // (the hand's frame: the forearm's end)
+    // the body's hand: the rig's (its wrist's frame, at the forearm's end) without the turn about its length the body hasn't got
+    const arm = rig.armR, hand = arm.wr ? _m.copy(arm.wr.matrixWorld).multiply(_m2.makeRotationY(-wristSplit(arm).y))
+      : _m.copy(arm.lo.matrixWorld).multiply(_m2.makeTranslation(0, -MB.FARM, 0));
     const rel = _m2.copy(hand).invert().multiply(g.matrixWorld);
     rel.decompose(_p, _q, _s);
     const sc = _s.x, mz = gi.muzzles && gi.muzzles[0];
+    // the off hand's hold on it: where the rig puts it (its gunHold: the forend, a foregrip), and the point of the hand that goes there
+    const sh = rig.gunHold && rig.gunHold.support, at = sh ? sh.at : _v.set(gi.support[2] - 0.01, gi.support[1], -gi.support[0]);
+    const turnL = rig.armL.wr ? wristSplit(rig.armL).y : 0; // (first: it uses the scratch vectors)
+    const hp = sh && RigMod.HAND && RigMod.HAND[sh.hold] && rig.armL.wr ? new T.Vector3().copy(RigMod.HAND[sh.hold]).applyAxisAngle(_ey, -turnL) : null;
     return { pos: [_p.x, _p.y, _p.z], quat: [_q.w, _q.x, _q.y, _q.z], kg: rig.load && rig.load.gun != null ? rig.load.gun : 3, pistol: !!gi.pistol,
-      support: [(gi.support[2] - 0.01) * sc, gi.support[1] * sc, -gi.support[0] * sc], muzzle: mz ? [mz[2] * sc, mz[1] * sc, -mz[0] * sc] : [0, 0, -0.4 * sc] };
+      support: [at.x * sc, at.y * sc, at.z * sc], palm: hp ? [hp.x, hp.y, hp.z] : null, muzzle: mz ? [mz[2] * sc, mz[1] * sc, -mz[0] * sc] : [0, 0, -0.4 * sc] };
   }
   // a simulated body for this rig, built from where it's standing (the level's boxes around it) and its gun
   function create(rig: Rig, o: any = {}) {
@@ -69,8 +102,27 @@ export const MjSuspect = (() => {
     const sim: any = { model, data, id, gun, nb: names.length, acc: 0,
       target: new Float64Array(JOINTS.length * 4), act: null, fmax: new Float64Array(JOINTS.length), stiff: new Float64Array(JOINTS.length).fill(1), lock: new Uint8Array(JOINTS.length), kicks: [], at: rig.root.position.clone(), helped: 0, n: 0, mass: 0 };
     for (let i = 1; i < model.nbody; i++) sim.mass += model.body_mass[i];
+    try { sim.palmL = mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE.value, 'palmL'); } catch (e) { sim.palmL = -1; }
     reset(rig, sim);
     return sim;
+  }
+  // What the rig's animation moves that the body's joints can't: its shoulders rolled forward to reach (rig.armX.up's place on
+  // the shoulder), and the gun's place in the hand and the off hand's hold on it (gunInHand: the hand's turn about its own
+  // length, which the body's wrist hasn't got, changes it). They're put into the model as the animation has them, each step:
+  // the body's arms start from where the rig's do, and the gun lies in its hand as the rig's does.
+  function follow(rig: Rig, sim: any) {
+    const m = sim.model, s = rig.scale, bp = m.body_pos, bq = m.body_quat;
+    for (const [b, arm] of [['uarmL', rig.armL], ['uarmR', rig.armR]] as [string, any][]) {
+      const i = sim.id[b]; if (i == null) continue;
+      bp[i * 3] = (arm.sh.position.x + arm.up.position.x) * s; bp[i * 3 + 1] = (arm.sh.position.y + arm.up.position.y) * s; bp[i * 3 + 2] = (arm.sh.position.z + arm.up.position.z) * s;
+    }
+    if (!sim.gun || sim.id.gun == null) return;
+    const g = gunInHand(rig);
+    if (!g) return;
+    const i = sim.id.gun;
+    bp[i * 3] = g.pos[0]; bp[i * 3 + 1] = g.pos[1]; bp[i * 3 + 2] = g.pos[2];
+    bq[i * 4] = g.quat[0]; bq[i * 4 + 1] = g.quat[1]; bq[i * 4 + 2] = g.quat[2]; bq[i * 4 + 3] = g.quat[3];
+    if (g.palm && sim.palmL >= 0) { const sp = m.site_pos; sp[sim.palmL * 3] = g.palm[0] * s; sp[sim.palmL * 3 + 1] = g.palm[1] * s; sp[sim.palmL * 3 + 2] = g.palm[2] * s; }
   }
   // The level's solids around p (within r m across, and from 2.5 m below to 3 m above), as boxes ({ cx, cz, hx, hz, y0, h }):
   // what stops a person (js/world.ts: a solid that's move), floors and steps among them, so the model's own floor is put out of
@@ -97,6 +149,7 @@ export const MjSuspect = (() => {
     sim.cmd = null; // (the filter starts again from the next action)
     const { model, data } = sim;
     rig.root.updateMatrixWorld(true);
+    follow(rig, sim);
     targets(rig, sim, null);
     rig.hips.getWorldPosition(_p); rig.hips.getWorldQuaternion(_q);
     const qp = data.qpos;
@@ -114,7 +167,9 @@ export const MjSuspect = (() => {
     for (let i = 0; i < JOINTS.length; i++) {
       const j = JOINTS[i], bone = BONE_OF[j.bone], o = i * 4;
       if (!bone) continue;
-      if (j.type === 'ball') { const q = bone(rig).quaternion; t[o] = q.w; t[o + 1] = q.x; t[o + 2] = q.y; t[o + 3] = q.z; continue; }
+      const arm = ARM_OF[j.bone], el = arm ? elbowSplit(rig[arm].lo.quaternion) : null;
+      if (j.type === 'ball') { const q = el ? _q.copy(bone(rig).quaternion).multiply(_q2.setFromAxisAngle(_ey, el.a)) : bone(rig).quaternion; t[o] = q.w; t[o + 1] = q.x; t[o + 2] = q.y; t[o + 3] = q.z; continue; }
+      if (el) { t[o] = Math.max(j.lo * D2R, Math.min(j.hi * D2R, el.b)); continue; }
       _e.setFromQuaternion(bone(rig).quaternion, 'XYZ'); t[o] = Math.max(j.lo * D2R, Math.min(j.hi * D2R, (_e as any)[j.axis]));
     }
     return t;
@@ -129,7 +184,7 @@ export const MjSuspect = (() => {
         // flat on the floor: the foot's orientation is the root's yaw, whatever the shin is doing
         quatAt(d.xquat, sim.id['shin' + j.side], _q).invert().multiply(_q2.setFromAxisAngle(_v.set(0, 1, 0), rig.root.rotation.y));
         _e.setFromQuaternion(_q, 'XYZ'); t[o] = (_e as any)[j.axis];
-      } else t[o] = 0; // (a wrist: straight, or aiming, below)
+      } else { const w = wristSplit(j.side === 'L' ? rig.armL : rig.armR); t[o] = j.axis === 'x' ? w.x : j.axis === 'z' ? w.z : 0; } // (a wrist: as the animation turns it, or aiming, below)
       t[o] = Math.max(j.lo * D2R, Math.min(j.hi * D2R, t[o]));
     }
     // a broken leg (shin or thigh under 0.3) can't take weight: the knee gives (its target bends and the controller can't
@@ -240,6 +295,8 @@ export const MjSuspect = (() => {
     sim.clock = (sim.clock || 0) + dt;
     (sim.trail || (sim.trail = [])).push({ t: sim.clock, h: hipsAt.clone(), x: rig.root.position.x, z: rig.root.position.z, y: rig.root.rotation.y });
     if (sim.trail.length > 8) sim.trail.shift();
+    rig.root.updateMatrixWorld(true);
+    follow(rig, sim);
     targets(rig, sim, aimAt);
     muscles(rig, sim, str);
     // two hands on the gun: the off hand on the forend, while they have the strength (or never, with a pistol)
@@ -324,13 +381,24 @@ export const MjSuspect = (() => {
   function pose(rig: Rig, sim: any) {
     const { data, id } = sim;
     rig.root.updateMatrixWorld(true);
+    const roll = { farmL: elbowSplit(rig.armL.lo.quaternion).c, farmR: elbowSplit(rig.armR.lo.quaternion).c } as Record<string, number>; // (the animation's, given back)
+    const turn = { L: wristSplit(rig.armL).y, R: wristSplit(rig.armR).y } as Record<string, number>;
     for (const [name, bone] of POSE) {
       const bn = bone(rig), b = id[name];
       quatAt(data.xquat, b, _q);
       if (name === 'pelvis') { vecAt(data.xpos, b, _p); bn.parent!.worldToLocal(_p); bn.position.copy(_p); }
       bn.parent!.getWorldQuaternion(_q2).invert();
       bn.quaternion.copy(_q2.multiply(_q));
+      if (roll[name]) bn.quaternion.multiply(_q2.setFromAxisAngle(_ey, roll[name]));
       bn.updateMatrixWorld(true);
+    }
+    // the hands: as the body's are, with the turn about their length it hasn't got
+    for (const sd of ['L', 'R']) {
+      const wr = (sd === 'L' ? rig.armL : rig.armR).wr;
+      if (!wr || id['hand' + sd] == null) continue;
+      quatAt(data.xquat, id['hand' + sd], _q).multiply(_q2.setFromAxisAngle(_ey, turn[sd]));
+      wr.parent!.getWorldQuaternion(_q2).invert();
+      wr.quaternion.copy(_q2.multiply(_q)); wr.updateMatrixWorld(true);
     }
     rig.head.quaternion.identity(); rig.head.updateMatrixWorld(true);
     const g = rig.gun;

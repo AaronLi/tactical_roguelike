@@ -2181,6 +2181,7 @@ export const Rig = (() => {
   }
   return {
     create, live, armLook, zipSwing, raycast, rayCapsule, OFFICER_LOOK, LOOKS, cleanLook, armourKit, zipPoint, bodyAt,
+    HAND: { closed: HAND_GRIP, palm: HAND_PALM } as Record<string, THREE.Vector3>, // (the point of the hand, in its wrist's frame, a hold puts on what it holds: js/mjsuspect.ts)
     get debug() { return debug; },
     toggleDebug() { debug = !debug; return debug; },
   };

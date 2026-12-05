@@ -86,7 +86,7 @@ function episode(rng, wpn, out, off) {
   return rig;
 }
 
-if (require.main === module) {
+if (require.main === module) require('./load.js').guns().then(() => {
   const [cls, n, seed, file] = process.argv.slice(2);
   const wpn = CLASSES[cls], N = parseInt(n, 10), rng = U.rng(parseInt(seed, 10));
   const out = new Float32Array(N * STEPS * FRAME);
@@ -103,5 +103,5 @@ if (require.main === module) {
   }
   fs.writeFileSync(file.replace(/\.bin$/, '.json'), JSON.stringify({ cls, wpn, episodes: N, steps: STEPS, frame: FRAME, layout: LAYOUT, ...meta, joints: ANIM.map(([j]) => j.name) }));
   void rig;
-}
+});
 module.exports = { CLASSES, LAYOUT, FRAME, STEPS, ANIM, POSE_IDS };

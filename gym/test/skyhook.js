@@ -4,7 +4,9 @@
 // isn't needed. The check: the same pose, standing on the floor and lifted 0.5 m into the air. A body held up by its
 // legs falls to the floor; one held by world-space targets hovers, feet in the air.
 //   node gym/test/skyhook.js        (prints what it finds; exit 1 while the body can hover)
-require('../js/load.js').load();
+const { load, guns } = require('../js/load.js');
+load();
+guns().then(() => {
 const T = THREE;
 function run(str, lift) {
   const rig = G.Rig.create({ style: 'suspect', seed: 3, dressed: true }); rig.powered = true; rig.setGun('ak');
@@ -23,3 +25,4 @@ for (const s of [1, 0.6, 0.45, 0.35]) {
 }
 console.log(hovers ? 'the body is held up by its muscles\' world-space targets, not its legs' : 'the body stands on its legs');
 process.exit(hovers ? 1 : 0);
+});

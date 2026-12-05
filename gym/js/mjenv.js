@@ -5,7 +5,7 @@
 // Episodes are drawn as gym/js/clips.js draws the GPU's (strength tiers, bleeding, walking, crouching, leaning, a
 // moving target), with limb damage, armour and guns as bodygym/mjgpu.py samples them, and the same reward.
 // Each step is 1/30 s: two 60 fps frames, eight physics steps, the action held across them.
-const { load, loadMujoco } = require('./load.js');
+const { load, loadMujoco, room: useRoom } = require('./load.js');
 load();
 const T = THREE, U = G.U, M = () => G.MjSuspect, P = () => G.MjPolicy;
 const CLASSES = { pistol: ['g19', 'usp', 'm1911'], smg: ['mp5', 'uzi', 'mac10'], rifle: ['ak', 'm4', 'scar'], lmg: ['pkm', 'm249'], shotgun: ['pump', 'saiga'] };
@@ -72,8 +72,7 @@ class MjEnv {
   }
   useWorld() {
     const room = this.room;
-    G.Game = room ? { map: { W: 1 } } : null;
-    G.Level = room ? { TS: 20, boxesAt: (m, tx, tz) => ((tx === 0 || tx === -1) && (tz === 0 || tz === -1) ? room : null) } : null;
+    useRoom(room); // (the level the MuJoCo body is built in: js/mjsuspect.ts nearBoxes, through ReplayEnv.Game; its floor among them)
   }
   // one 60 fps frame
   frame(warm) {

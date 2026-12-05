@@ -21,6 +21,7 @@ const out = (buf) => { const h = Buffer.alloc(4); h.writeUInt32LE(buf.length, 0)
 const f32buf = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 async function configure(j) {
   seed = j.seed || 1;
+  await require('./load.js').guns(); // (the guns' grips and muzzles, the game's)
   if (j.cfg && j.cfg.body === 'mj' && !MjEnv) { const m = require('./mjenv.js'); await m.loadMujoco(); MjEnv = m.MjEnv; envs = []; }
   const Kind = MjEnv || Env;
   if (envs.length !== E) envs = Array.from({ length: E }, (_, i) => new Kind(seed * 1000 + i));

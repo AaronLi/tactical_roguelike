@@ -2318,6 +2318,23 @@ In the menus a long press is the right click and shows what hovering would; two 
   steps, which don't let the page draw. Clicks are held off till then, and it lifts anyway after 15 s if something
   goes wrong.
 
+## Training gym
+
+`gym/` trains the suspects' body control (balance, staggering, aiming, bringing the gun back down after each shot)
+with reinforcement learning, at every strength from full to collapsed, every weapon weight and recoil, and every
+armour weight. Only the motor layer is learned: tactics stay scripted. Training runs the game's own physics, rig and
+animation in Node (the compiled `js/body.ts`, `js/rig.ts`, `js/bodypolicy.ts`, `js/mjsuspect.ts`), headless and far
+faster than real time, driven from Python (Gymnasium, PPO), or a MuJoCo version of the body on the GPU (MuJoCo
+Warp). The result is a small network the game can load:
+
+- `assets/bodypolicy.json` with `?bodypolicy`: armed suspects who are fighting hold their gun physically (it goes
+  where their hands are), carry the weight of their gear, and use the network on top of the hand-tuned muscles.
+- `assets/mjpolicy.json` with `?bodypolicy=mj`: everyone upright gets the MuJoCo body (MuJoCo's WebAssembly build,
+  loaded when asked for) with the learned controller.
+
+Without either, nothing changes. See [gym/README.md](gym/README.md), and [gym/WALK_DESIGN.md](gym/WALK_DESIGN.md)
+for the walking controller being built (no motion priors, terrain-aware, for the web).
+
 ## Adding content
 
 Two checklists cover what a new piece of content touches and how to check it:
@@ -2511,6 +2528,10 @@ solids at any height. Doors and windows are dynamic: their solids change as they
 | `js/views.ts` | Rendering of remote players, enemies and grenades from snapshots |
 | `js/render.ts` | Three.js scene, effects, viewmodel render pass |
 | `js/rig.ts` | Character skeleton, procedural animation, bone hitboxes |
+| `js/body.ts` | The body's physics (Verlet joints, bones, joint ranges, contacts, muscles, carried weight), shared with the gym |
+| `js/bodypolicy.ts` | The learned body controller on the particle body: observation, residual action, network (`?bodypolicy`) |
+| `js/mjbody.ts`, `js/mjsuspect.ts`, `js/mjpolicy.ts` | The MuJoCo body: its model, the rig driving it and posed from it, its learned controller (`?bodypolicy=mj`) |
+| `gym/` | Training gym for body control: headless Node runner, Gymnasium env, PPO, MuJoCo Warp (see gym/README.md) |
 | `js/parts.ts` | Weapon platforms, parts catalogue, builds and how they change stats |
 | `js/gunmodels.ts` | The gun models the game shows, from baked glTF (first person, third person, gunsmith): the synchronous facade over `js/glb.ts`; the procedural recipes that make them are bake-time code in `tools/models/` |
 | `js/gunmaterials.ts` | The gun material catalogue (G.GunMaterials.M) |

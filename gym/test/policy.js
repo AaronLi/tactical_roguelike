@@ -2,7 +2,7 @@
 // The game's side of the learned controller (js/bodypolicy.js attach / control), with a network that outputs all
 // zeros: the body must move exactly as the hand-tuned one held physically with the same load (an all-zero action is
 // the hand-tuned controller). And the network's forward pass must run on the observation the gym trains on.
-const { context } = require('../js/load.js');
+const { context, guns } = require('../js/load.js');
 const zeroNet = (G) => {
   const b64 = (n) => Buffer.from(new Float32Array(n).buffer).toString('base64');
   const one = Buffer.from(new Float32Array(G.BodyPolicy.OBS).fill(1).buffer).toString('base64');
@@ -22,8 +22,10 @@ function run(usePolicy) {
   }
   return out;
 }
+guns().then(() => {
 const a = run(false), b = run(true);
 let d = 0;
 for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i] - b[i]));
 console.log(`zero network vs hand-tuned (physical aim, loaded): max diff ${d.toExponential(2)}`, d < 1e-12 ? 'ok' : 'FAIL');
 process.exit(d < 1e-12 ? 0 : 1);
+});

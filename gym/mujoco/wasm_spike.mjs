@@ -5,7 +5,7 @@
 import loadMujoco from '@mujoco/mujoco';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
-const MjBody = require('../../js/mjbody.js');
+const { MjBody } = require('../../dist/js/mjbody.js');
 
 const mj = await loadMujoco();
 function run(o = {}) {
