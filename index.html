@@ -114,6 +114,25 @@
       <button id="btnLeave" class="btn">Leave</button>
     </div>
   </div>
+  <!-- what the run is, picked by the host on Deploy (js/game.ts modePick) -->
+  <div id="modePick" class="menu-box wide ui-panel fade hidden">
+    <h2>Choose your operation</h2>
+    <div class="mode-cards">
+      <button class="mode-card" data-mode="classic">
+        <span class="mode-kicker">Terrestrial ops</span>
+        <span class="mode-name">Classic</span>
+        <span class="mode-blurb">Pick your way across the route map and fly in by helicopter: raids on houses, warehouses and compounds, a boss at the end of each act.</span>
+        <span class="mode-last">Last played</span>
+      </button>
+      <button class="mode-card" data-mode="space">
+        <span class="mode-kicker">Maritime security</span>
+        <span class="mode-name">Ships</span>
+        <span class="mode-blurb">Take missions off the base's board, fly the squad's ship out, breach a vessel's hull and clear her deck by deck.</span>
+        <span class="mode-last">Last played</span>
+      </button>
+    </div>
+    <div class="btn-row"><button id="modeBack" class="btn">Back</button></div>
+  </div>
 </div>
 
 <!-- ======================= HUD ======================= -->

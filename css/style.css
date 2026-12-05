@@ -161,6 +161,15 @@ img.anim { width: 1.25em; height: 1.25em; vertical-align: -0.3em; margin-right: 
 .controls b { color: var(--ui-text); font-family: var(--ui-font); font-weight: 600; }
 
 /* the lobby: the room code (big, thin, selectable), who's in */
+.mode-cards { display: flex; gap: 12px; margin-top: 16px; }
+.mode-card { flex: 1; display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 18px 18px 16px; background: var(--ui-fill); border: 1px solid var(--ui-line); border-radius: var(--ui-r); color: inherit; font: inherit; cursor: pointer; position: relative; transition: border-color .15s, background .15s; }
+.mode-card:hover, .mode-card:focus-visible { border-color: currentColor; outline: none; background: rgba(255, 255, 255, 0.06); }
+.mode-kicker { font: 500 11px var(--ui-font); letter-spacing: .14em; text-transform: uppercase; color: var(--ui-dim); }
+.mode-name { font: 500 22px var(--ui-font); }
+.mode-blurb { font: 300 13px/1.45 var(--ui-font); color: var(--ui-dim); }
+.mode-last { display: none; position: absolute; top: 12px; right: 12px; font: 500 10px var(--ui-font); letter-spacing: .1em; text-transform: uppercase; color: var(--ui-dim); }
+.mode-card.last .mode-last { display: block; }
+@media (max-width: 640px) { .mode-cards { flex-direction: column; } }
 .code-block { background: var(--ui-fill); border: 1px solid var(--ui-line); padding: 12px 16px; border-radius: var(--ui-r); color: var(--ui-dim); font: 300 13px var(--ui-font); }
 .code-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .code-line #lobbyCode { flex: 1; }

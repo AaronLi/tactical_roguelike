@@ -17,9 +17,11 @@ interface SpLayout {
 }
 interface SpEquip { id: string; name: string; slot: 'turret' | 'util'; price: number; blurb: string; dmg?: number; rof?: number; range?: number }
 export const SpaceData = (() => {
-  // The game plays in space (the hangar is the base, missions are flown to). Off, it is the game as it was: a route map and a
-  // helicopter. A debug start's ?play goes the old way whatever this says (js/debugstart.ts).
-  const ON = true;
+  // The game plays in space (the hangar is the base, missions are flown to): maritime security. Off, it is the game as it was,
+  // terrestrial ops: a route map and a helicopter. Which, the host picks for each run in the lobby (js/game.ts modePick) and its
+  // server sets here (js/server.ts startRun) and tells every screen ('mode', and a joiner's 'welcome': setOn). A debug start's
+  // ?play goes the old way (js/debugstart.ts), the rest of them the new.
+  let ON = true;
   const FLOOR = 0.24; // the deck of the squad's ship, over the ground it stands on (low enough to step up onto: World.STEP)
   const HEAD = 2.4; // and its ceiling over that
   // The squad's ships. A ship is a deck: a nose airlock with the breaching door on its end (z0 - nose .. z0), the cockpit
@@ -432,5 +434,5 @@ export const SpaceData = (() => {
   const NOGUNS = { pd: 0, mg: 0, missile: 0 };
   const gunsOf = (size: SpSize, liner?: boolean) => (liner ? NOGUNS : SIZES[size].guns), className = (size: SpSize, liner?: boolean) => (liner ? 'luxury cruiser' : SIZES[size].name);
   const STAFF = ['Okafor', 'Reyes', 'Lindqvist', 'Tanaka', 'Moreau', 'Abara', 'Castellanos', 'Novak', 'Haddad', 'Ferreira', 'Kowalczyk', 'Iyer', 'Marchetti', 'Osei', 'Brandt', 'Yilmaz'];
-  return { gunsOf, className, STAFF, DEFEND, LINER, hallOf, HALL_KINDS, HALL_LINE, BREACH_ANG, BREACH_PITCH, solidOf, frameWorld, ON, FLOOR, HEAD, SHIPS, EQUIP, fleet0, cleanFleet, fitted, layout, seats, boxes, flights, hatchButton, HATCH_Z, berthAt, worldBoxes, toWorld, toShip, aboard, HUB_BERTH, THEMES, TH0, themeAt, themeIndex, SIZES, HULLGUN, OBJ, OFFERS, PICKS, offers, drill, drillLine, dist, speed, eta, wearOf, TITLES, wearNow, zone, zonePos, star, rocks, ROCK_CLEAR };
+  return { gunsOf, className, STAFF, DEFEND, LINER, hallOf, HALL_KINDS, HALL_LINE, BREACH_ANG, BREACH_PITCH, solidOf, frameWorld, get ON() { return ON; }, setOn: (v: boolean) => { ON = !!v; }, FLOOR, HEAD, SHIPS, EQUIP, fleet0, cleanFleet, fitted, layout, seats, boxes, flights, hatchButton, HATCH_Z, berthAt, worldBoxes, toWorld, toShip, aboard, HUB_BERTH, THEMES, TH0, themeAt, themeIndex, SIZES, HULLGUN, OBJ, OFFERS, PICKS, offers, drill, drillLine, dist, speed, eta, wearOf, TITLES, wearNow, zone, zonePos, star, rocks, ROCK_CLEAR };
 })();

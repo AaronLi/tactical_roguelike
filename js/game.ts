@@ -87,7 +87,7 @@ type GmScreen = 'menu' | 'lobby' | 'shop' | 'route' | 'gameover' | 'pause' | 'ca
 // the sliders in the menu, and the keys they keep in storage
 type GmSetting = 'sens' | 'padSens' | 'touchSens' | 'fov' | 'vol' | 'loadKit' | 'scale';
 // what the host tells the clients (js/server.ts), by t: onMsg dispatches on it
-type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'roster' | 'arms' | 'rvotes' | 'newrun' | 'veil' | 'phase' | 'snap' | 'rfx' | 'bstk' | 'hole' | 'dpart' | 'dfall' | 'rpath' | 'npath' | 'skin' | 'loot' | 'lootRm' | 'glass' | 'crack' | 'lootGot' | 'team' | 'cab' | 'sbox' | 'abox' | 'wcase' | 'eshot' | 'shot' | 'nade' | 'boom' | 'course' | 'crun' | 'flash' | 'kill' | 'incap' | 'edown' | 'saved' | 'stock' | 'took' | 'ereload' | 'clear' | 'treat' | 'applying' | 'revive' | 'chat' | 'ping' | 'ffhit' | 'left' | 'door' | 'order' | 'shout' | 'radio' | 'evid' | 'evtake' | 'evsec' | 'cuffed' | 'refund' | 'labOn' | 'labEnd' | 'labRec' | 'labTk' | 'bark';
+type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'roster' | 'arms' | 'rvotes' | 'newrun' | 'veil' | 'phase' | 'snap' | 'rfx' | 'bstk' | 'hole' | 'dpart' | 'dfall' | 'rpath' | 'npath' | 'skin' | 'loot' | 'lootRm' | 'glass' | 'crack' | 'lootGot' | 'team' | 'cab' | 'sbox' | 'abox' | 'wcase' | 'eshot' | 'shot' | 'nade' | 'boom' | 'course' | 'crun' | 'flash' | 'kill' | 'incap' | 'edown' | 'saved' | 'stock' | 'took' | 'ereload' | 'clear' | 'treat' | 'applying' | 'revive' | 'chat' | 'ping' | 'ffhit' | 'left' | 'door' | 'order' | 'shout' | 'radio' | 'evid' | 'evtake' | 'evsec' | 'cuffed' | 'refund' | 'labOn' | 'labEnd' | 'labRec' | 'labTk' | 'bark' | 'mode';
 // the map as js/damage.ts takes it (its own cut-down shape of a level's)
 type GmDmgMap = Parameters<typeof Damage.apply>[0];
 // the turning figure of you in the menu (lookPreview)
@@ -548,7 +548,9 @@ export const Game = {
       for (const id of ['turnUrl', 'turnUser', 'turnPass']) this.$(id).addEventListener('change', save); }
     // what a host's LAN beacon tells whoever's looking
     Net.lanInfo = () => ({ name: this.myName, players: Object.keys(this.roster || {}).length || 1, phase: this.phase });
-    this.$('btnStart').onclick = () => { if (Net.isHost) { Net.toHost({ t: 'finit', f: U.store.get('fleet', null) }); Net.toHost({ t: 'startRun' }); } }; // (finit: the squad's ships, as this host kept them: js/space.ts)
+    this.$('btnStart').onclick = () => { if (Net.isHost) this.modePick(true); };
+    this.$('modeBack').onclick = () => this.modePick(false);
+    for (const b of Array.from(document.querySelectorAll('[data-mode]')) as HTMLElement[]) b.onclick = () => { if (!Net.isHost) return; const mode = b.dataset.mode === 'classic' ? 'classic' : 'space'; U.store.set('runMode', mode); this.modePick(false); Net.toHost({ t: 'finit', f: U.store.get('fleet', null) }); Net.toHost({ t: 'startRun', mode }); }; // (finit: the squad's ships, as this host kept them: js/space.ts)
     this.$('btnLeave').onclick = () => this.toMenu();
     this.$('btnNewCode').onclick = () => this.newCode();
     this.$('btnCopy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(Net.code || ''); this.$('btnCopy').textContent = 'Copied'; setTimeout(() => (this.$('btnCopy').textContent = 'Copy'), 1200); };
@@ -873,7 +875,9 @@ export const Game = {
   onMsg(m: any) { // (m: straight off the wire, so as dynamic as the host's word: its kind is checked, below)
     if (m && m.L != null && m.L !== Space.levelK()) return; // (another level's: someone else's, aboard another of the zone's ships, docs/zone-levels.md)
     switch (m.t as GmMsgKind) {
+      case 'mode': SpaceData.setOn(!!m.on); break; // (the run's game: maritime security or terrestrial ops, the host's pick)
       case 'welcome':
+        if (m.spOn != null) SpaceData.setOn(!!m.spOn);
         Stickers.joined(m.skins); // (the stickers on the squad's guns: js/stickers.ts)
         this.roster = m.roster;
         if (this.roster[Net.myId!]) this.setAnimal(this.roster[Net.myId!].animal);
@@ -1226,8 +1230,16 @@ export const Game = {
     this.unlock();
     Views.clearLevel();
     if (!this.map && !(MenuShow && MenuShow.live)) this.menuBackdrop(); // (the menu's guns go on behind the lobby too: showcaseBehind; the level's only built for it if they're not up yet)
-    this.screen('lobby');
+    this.screen('lobby'); this.modePick(false);
     this.renderLobby();
+  },
+  // Deploy, for the host: which game this run is (terrestrial ops, the route map; or maritime security, the ships), in place of
+  // the lobby's panel till it's picked or put back. The one played last is marked.
+  modePick(on: boolean) {
+    const box = this.$('modePick'), main = this.$('lobby').querySelector('.menu-box:not(#modePick)') as HTMLElement | null, last = U.store.get('runMode', 'space');
+    box.classList.toggle('hidden', !on); if (main) main.classList.toggle('hidden', on);
+    for (const b of Array.from(box.querySelectorAll('[data-mode]')) as HTMLElement[]) b.classList.toggle('last', b.dataset.mode === last);
+    if (on) Audio.click();
   },
   renderLobby() {
     this.$('codeBlock').classList.toggle('hidden', !Net.code);

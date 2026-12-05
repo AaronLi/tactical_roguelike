@@ -206,7 +206,7 @@ export const Server = {
         // anon: signed in to the cloud saves as a guest (js/cloud.ts; optional: an older client sends nothing, and shows nothing)
         (this.allPlayers || this.players).set(from, { id: from, name, color, animal, look: Sim.cleanLook(m.look), ready: false, st: null, anon: m.anon === 1 ? 1 : 0 });
         SvNet.sendTo(from, {
-          t: 'welcome', id: from, roster: this.roster(), phase: this.phase, level: this.level,
+          t: 'welcome', id: from, roster: this.roster(), phase: this.phase, level: this.level, spOn: SpaceData.ON ? 1 : 0,
           sp: !SpaceData.ON ? undefined : this.phase === 'shop' ? SpaceSv.shopMsg() : this.phase === 'level' ? SpaceSv.levelMsg() : undefined, // (the game in space: js/spaceserver.ts)
           seed: this.seed, shopSeed: this.shopSeed, th: this.theme, night: this.night ? 1 : 0, route: this.routeMsg(), stock: this.phase === 'shop' ? this.stock : null,
           doors: this.map && this.phase === 'level' ? this.map.doors.map((d: Door) => (d.open ? 1 : 0)) : null,
@@ -449,7 +449,7 @@ export const Server = {
       case 'secure': if (p && p.st && this.phase === 'level') this.secure(m.i, p as LivePlayer, from); break;
       // ---- the host's own word, from its own screen (never anyone else's: from is who the message came from)
       // the lobby's Deploy (and a debug start's, js/debugstart.ts: dbg, what it wants of the first level), the game over table's New Run
-      case 'startRun': if (from === SvNet.myId) { this.dbgNext = m.dbg && typeof m.dbg === 'object' ? m.dbg : null; this.startRun(); } break;
+      case 'startRun': if (from === SvNet.myId) { this.dbgNext = m.dbg && typeof m.dbg === 'object' ? m.dbg : null; this.runMode = m.mode === 'classic' || (this.dbgNext && this.dbgNext.classic) ? 'classic' : 'space'; this.startRun(); } break; // (mode: the lobby's pick, js/game.ts modePick)
       case 'toLobby': if (from === SvNet.myId) this.toLobby(); break;
       // a debug start's: straight to the hangar (?hangar), nobody in the level (?nofoes, and js/demo.ts)
       case 'toShop': if (from === SvNet.myId) this.overBlack(() => this.toShop()); break;
@@ -496,7 +496,9 @@ export const Server = {
   },
 
   // --------------------------------------------------------------- phases
+  runMode: 'space' as 'space' | 'classic', // (which game this run is: maritime security, in space, or terrestrial ops; the lobby's pick)
   startRun() {
+    SpaceData.setOn(this.runMode !== 'classic'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
     // (the game in space: the hangar first, missions off its board, js/spaceserver.ts; a debug start's ?play still goes the old way)
     if (SpaceData.ON && !(this.dbgNext && this.dbgNext.classic)) { const dbg = !!this.dbgNext, f = this.dbgNext && this.dbgNext.fleet; this.dbgNext = null; SpaceSv.startRun(f, dbg); return; } // (a debug start: no sidearm picker, js/debugstart.ts)
     this.level = 1;
