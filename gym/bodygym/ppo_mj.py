@@ -107,10 +107,12 @@ class TorchNorm:
         return ((x - self.mean.float()) / (self.var.float() + 1e-8).sqrt()).clamp(-self.clip, self.clip)
 
     def state(self):
-        return {'mean': self.mean.cpu().numpy(), 'var': self.var.cpu().numpy(), 'count': self.count, 'clip': self.clip}
+        c = self.count.cpu().numpy() if torch.is_tensor(self.count) else self.count  # (a number, or one an input)
+        return {'mean': self.mean.cpu().numpy(), 'var': self.var.cpu().numpy(), 'count': c, 'clip': self.clip}
 
     def load(self, s):
-        self.mean = torch.as_tensor(s['mean'], device=self.mean.device); self.var = torch.as_tensor(s['var'], device=self.var.device); self.count, self.clip = s['count'], s['clip']
+        self.mean = torch.as_tensor(s['mean'], device=self.mean.device); self.var = torch.as_tensor(s['var'], device=self.var.device); self.clip = s['clip']
+        self.count = torch.as_tensor(s['count'], device=self.mean.device, dtype=torch.float64) if np.ndim(s['count']) else s['count']
 
     @property
     def std(self):  # (for export_json)

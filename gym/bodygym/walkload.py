@@ -34,7 +34,7 @@ for v in [float(x) for x in a.speeds.split(',')]:
     T = int(a.seconds / DT)
     with torch.no_grad():
         for t in range(T):
-            obs, rew, done, info = env.step(agent.actor(norm(obs)))
+            obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
             falls += int(info['fell'].sum())
             if done.any():
                 env.cmd[:] = torch.tensor([v, 0.0, 0.0], device='cuda'); env.still.zero_(); env.freq[:] = 0.75 + 0.2 * v; env.tcmd[:] = 10 ** 6

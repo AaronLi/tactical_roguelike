@@ -431,7 +431,14 @@ the curriculum's stages 0-2: standing with the assist, walking with the assist a
 walking alone over the full command range with randomization: the motors' gains (±20%) and limits (±15%), each
 link's mass and inertia (±10%), the floor and feet's friction (0.5-1.2) and, for half the walkers, every decision one
 step (17 ms) late. The critic is told the randomization. `--init` starts a run from another's checkpoint (the critic's
-new inputs added at zero weight).
+new inputs added at zero weight, with their own normalizer counts).
+
+Stage 3 is terrain (`bodygym/terrain.py`): tiles of boxes, as the game's levels are built (flat, curbs, stairs, low
+clutter, gaps), 10 levels of difficulty each, in one shared world. The walker also sees a height scan (91 points ahead
+of and around it, and 3 under each foot) computed from the same boxes, so the game can compute it the same way without
+ray casts. Heights and falls are measured from the ground under the body. Each walker's level rises when it crosses
+its tile and drops when it falls; a steering command keeps it heading across. Snapshots: `runs/walk2_m2a/`
+(`walker-m2a`) and `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy).
 
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
@@ -439,6 +446,8 @@ python test/walkmirror.py                                    # the env's mirror 
 python -m bodygym.walkvideo runs/walk/latest.pt --assist 0 --stage 2 --speeds 0.4,0.8,1.2,1.8   # side views, side by side (an mp4)
 python -m bodygym.walkppo --name walk3 --init runs/walk2_m2a/model.pt --stage 2 --minutes 180  # on from a snapshot
 python -m bodygym.walkload runs/walk/latest.pt --speeds 0.8,1.2   # each joint's torque against its limit, time at it, work share
+python -m bodygym.walkppo --name walk4 --init runs/walk3_m3a/model.pt --stage 3 --minutes 180  # terrain
+python test/walkmirror.py --terrain                         # the mirror maps on stairs tiles
 ```
 
 ## Tests

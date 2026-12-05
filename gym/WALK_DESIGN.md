@@ -13,7 +13,7 @@ Two hard requirements shape the design:
   build, for several suspects at once at 60 Hz. Anything the policy sees must be cheap to compute there, and
   computed the same way in training and in the game (§10).
 
-Status: milestone 1 done; milestone 2 in progress (`bodygym/walkgpu.py`, `bodygym/walkppo.py`: see §11).
+Status: milestones 1 and 2 done; milestone 6 (terrain) in progress (`bodygym/walkgpu.py`, `bodygym/walkppo.py`: see §11).
 
 ## What counts as a prior
 
@@ -168,6 +168,15 @@ height(x, z) = max(floor, max over boxes b containing (x, z) with b.h ≤ pelvis
   deployed student gets only the noisy scan and history, and is distilled from the teacher (DAgger), as the current
   MLP-to-Transformer distillation works.
 
+**As built** (`terrain.py`, `walkgpu.py`): a 7 × 13 grid (across −0.4 to 0.4 m; along −0.3 to 1.2 m, 10 cm apart to
+0.6 m, then 20 cm), turned with the heading, plus the heel, sole and forefoot of each foot: 97 heights relative to
+the pelvis, clipped to −1.5..0.5 m, with ±2 cm a point and ±3 cm a scan of noise. Still to do: the shift, the dropped
+points and the wall cells (no tile has a box above the pelvis yet). There is no encoder yet: the scan is appended to
+the observation (185 → 282 inputs) and the actor's first layer takes it directly. `--init` gives the new inputs zero
+weight and their own normalizer counts (the old inputs' scaling barely moves; with one shared count it moved 17% an
+update toward the falling walkers' data and the policy collapsed in 40 updates). No teacher and student yet: the
+policy sees the noisy scan, the critic the same plus the randomization.
+
 The ground under the feet changes the meaning of "upright" and "fallen", so the fall check and the torso and head
 terms measure height above the ground under the body, not above y = 0.
 
@@ -240,6 +249,16 @@ tile. Contacts then come only from the boxes near each body (MuJoCo Warp's broad
 raising from the flat setting. Check throughput again with `warp_spike.py` and the full tile set. If the box count
 makes broadphase the bottleneck, give each env a few nearby boxes from a small, fixed pool instead (the game already
 passes only the boxes near a suspect).
+
+**As built**: tiles 10 m apart across (a column a kind) and 14 m along (a row a level, 10 levels), so no tile's boxes
+reach its neighbour's: coincident boxes from two tiles made the GPU sim blow up to NaN, and `Terrain` now asserts it.
+Five kinds (flat, curb, stairs, clutter, gaps; no furniture yet), 460 boxes. Each walker keeps its kind (20% flat);
+it starts at local z = +4.5 facing across, and crossing past −4.5 ends the episode and moves it up a level (at the
+top, to a random level); a fall, or covering less than half the commanded distance, moves it down. A steering turn
+command keeps it heading across its tile; leaving the tile sideways ends the episode. A **support** term (weight 0.2)
+costs a foot that is down with some of its points more than 3 cm below the highest ground under it (a foot hanging
+off an edge). The mirror test on stairs passes for 60–63 of 64 pairs: box-on-box contact at a step edge isn't exactly
+mirror-symmetric, so the check there needs 80%.
 
 ## 7. Measuring "natural" without mocap
 
@@ -375,11 +394,17 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    to the critic), the head and angular-momentum terms of §4.2 (weights 0.1), and the energy term brought forward from
    stage 3: the cost of transport plus 0.3 × the mean (τ/τmax)² over the joints (an activation-like effort, which costs
    the saturated ankle and shoulders most), weight 0.6, ramped over 300M steps. The log adds the heel-down share of
-   stance, the ankle's mean |τ|/limit, effort, head and spin.)
+   stance, the ankle's mean |τ|/limit, effort, head and spin. **Done**: `walk3`, 2.29B steps in 3 h, 100% of 20 s
+   episodes without a fall, speed error 0.16 m/s, cost of transport 0.65. At 1.2 m/s the shoulders are at their limit
+   0% of the time (m2a: 87%) and the ankles 0% (m2a: 5–8%); the hips and ankles do 75% of the positive work. Kept as
+   `runs/walk3_m3a/` and the git tag `walker-m3a`.)
 3. `gaitstats.py` with scorecards and contact sheets.
 4. The energy ramp and the MTG (stage 3): the first scorecard compared with the human ranges.
 5. The ablations, especially the learned clock and no clock.
-6. `terrain.py`, the height scan, and stage 4: stairs and curbs, with per-kind success in the scorecard.
+6. `terrain.py`, the height scan, and stage 4: stairs and curbs, with per-kind success in the scorecard. (In progress:
+   built, and `walkgpu.py`'s stage 3 is the design's stage 4. walk3's policy on it untrained falls 1.4 times per 10 s
+   on a 5 cm curb and 2.0 on the easiest stairs. Run `walk4` trains from `walker-m3a`. If real stairs can't be
+   learned, the fallback is sloped stairs: the game's stairs are stair-shaped to look at but a slope to its physics.)
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. Stage 5 robustness; teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

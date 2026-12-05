@@ -134,7 +134,9 @@ def main():
         for nm_, tn, k0, guess in ((norm, s['norm'], o0, (-0.95, 0.09)), (pnorm, s['pnorm'], p0, (0.0, 1.0))):
             nm_.mean[:] = guess[0]; nm_.var[:] = guess[1]
             nm_.mean[:k0] = torch.as_tensor(tn['mean'], device=dev); nm_.var[:k0] = torch.as_tensor(tn['var'], device=dev)
-            nm_.count = min(tn['count'], 5e6) if k0 < nm_.mean.numel() else tn['count']  # (new inputs: let the norms move)
+            if k0 < nm_.mean.numel():  # (a count an input: the new ones move fast, the old ones barely, or the policy's inputs drift under it)
+                c0 = float(np.max(tn['count'])); nm_.count = torch.full_like(nm_.mean, 1e6); nm_.count[:k0] = max(c0, 1e8)
+            else: nm_.count = tn['count']
         stage = s['stage'] if a.stage < 0 else a.stage; assist = s['assist']; lr = s['lr']
         print(f'from {a.init}: update {s["update"]}, {s["total"]:,} steps, stage {stage}; observation {o0} -> {env.OBS}, extras {p0} -> {env.PRIV}', flush=True)
     if stage >= 2: assist = 0.0

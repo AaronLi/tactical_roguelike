@@ -45,7 +45,7 @@ T = int(a.seconds / DT)
 qs, falls = [], [0] * K
 with torch.no_grad():
     for t in range(T):
-        obs, rew, done, info = env.step(agent.actor(norm(obs)))
+        obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
         if done.any():
             for i in done.nonzero().squeeze(-1).tolist():
                 if bool(info['fell'][i]): falls[i] += 1
