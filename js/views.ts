@@ -17,6 +17,9 @@ import { Level } from './level.js';
 import { LevelView } from './levelview.js';
 import { Gunsmith } from './parts.js';
 import { Rig as G_Rig } from './rig.js';
+import { Body } from './body.js';
+import { BodyPolicy } from './bodypolicy.js';
+import { MjPolicy } from './mjpolicy.js';
 import { Sim } from './sim.js';
 import { Stickers } from './stickers.js';
 import { Hooks, U } from './util.js';
@@ -948,6 +951,21 @@ export const Views = {
       // the moment it's seen again, or anything asks where it is (a shot, a hit test: js/rig.ts catchUp). Not one shot at lately (their
       // fall's being watched: near, above).
       const rt0 = Prof.t();
+      // A learned controller on the body (?bodypolicy: js/bodypolicy.ts on the particle body, only for an armed suspect in a fight;
+      // ?bodypolicy=mj: js/mjpolicy.ts on the MuJoCo body, everyone alive and not being restrained), with what they carry.
+      const mp = MjPolicy, mjOn = !!mp.on, bp = BodyPolicy;
+      const fighting = !ev.def.civ && !pose && ev.armed === 2;
+      const learn = !!(ev.alive && (mjOn ? pose !== 'cuffed' && pose !== 'takedown' : bp.on && fighting));
+      const attached = mjOn ? !!ev.rig.mj : ev.rig.ctl === bp.control;
+      const KG = Body.GEAR_KG, gun = ev.gunKit || (ev.gunKit = { recoil: (WEAPONS[ev.def.wpn] || {}).recoil || 0, kg: ev.def.wpn ? (Gunsmith.fromCode(ev.def.wpn) as any)?.weight || 0 : 0 });
+      const wpn = { recoil: fighting ? gun.recoil : 0 }, load = { vest: KG[ev.def.vest] || 0, helmet: KG[ev.def.helmet] || 0, gun: fighting ? gun.kg : 0 };
+      if (learn !== attached) {
+        if (learn) {
+          if (mjOn) { mp.attach(ev.rig); ev.rig.assist = 0; ev.rig.follow = 0; ev.rig.limbs = ev.limp ? { [ev.id % 2 ? 'shinL' : 'shinR']: 0.35 } : null; }
+          else bp.attach(ev.rig, wpn, load);
+        } else if (mjOn) mp.detach(ev.rig); else bp.detach(ev.rig);
+      }
+      if (learn && mjOn) { ev.rig.wpn = wpn; ev.rig.load = load; }
       const rp = { feet: ev.alive && !ev.down ? (ev.feet ||= Footsteps.feetOf(ev.def, ev.id, ev.armed === 2, ev.rig.shoe)) : undefined, pos: at, yaw: ev.yaw, pitch, crouch: ev.crouch || (ev.str != null && ev.str < 0.4), rise: 3.5, alert: !!ev.alert && ev.armed === 2 && !ev.surp && !ev.reloading, shieldUp: !!ev.alert && ev.alive && !ev.down && !ev.surp, lean: ev.leanS, pose, radio: ev.radio && ev.alive && !ev.down, blind: ev.alive && !ev.down && ev.scode !== 1 && ev.scode !== 2 && !ev.arrested ? ev.fc || 0 : 0, tk, act, str: near ? (ev.str == null ? 1 : ev.str) : null, aimAt,
         reload: rlP >= 0 && rlP < 1 ? rlP : -1 };
       const unseen = (!parked && !ev.rig.body.visible) || !inView(at), watched = !!(ev.engagedT && performance.now() - ev.engagedT < 8000);

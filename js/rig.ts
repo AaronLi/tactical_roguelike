@@ -1,5 +1,6 @@
 'use strict';
 import { Body } from './body.js';
+import { MjSuspect } from './mjsuspect.js';
 import { Callsigns } from './callsigns.js';
 import { EntShadows } from './entshadows.js';
 import { SHIELDS } from './data.js';
@@ -828,6 +829,7 @@ export const Rig = (() => {
     rig.setShield = (id: string | null) => setShield(rig, id);
     rig.dropShield = () => dropShield(rig);
     rig.update = (dt: number, p: any) => { const q = rig.pend; rig.pend = null; update(rig, q ? q.dt + dt : dt, p); cullSphere(rig); }; // (and the time it was deferred: defer)
+    rig.mjAnimate = (dt: number, str: number, aimAt: THREE.Vector3 | null) => mjAnimate(rig, dt, str, aimAt); // (what the MuJoCo body aims for: the gym's pose clips too)
     // (someone who can't be seen, posed less often: their time and the latest of what they're doing kept, and posed all at once the next
     // update, or the moment anything asks where their body is: catchUp, from hitboxes, raycast, bodyAt, zipPoint. js/views.ts)
     rig.defer = (dt: number, p: any) => { if (rig.pend) { rig.pend.dt += dt; rig.pend.p = p; } else rig.pend = { dt, p }; };
@@ -836,12 +838,23 @@ export const Rig = (() => {
     // and a shove back through the arms and shoulders along the bore
     rig.recoil = (deg: number) => {
       rig.kick = Math.min(1, rig.kick + 0.6);
+      if (deg && rig.mjSim && rig.state !== 'dead') { rig.shotT = 0; MjSuspect.recoil(rig, rig.mjSim, deg); return; } // (the MuJoCo body: the kick is an impulse on the gun)
       if (!deg || !rig.powered || !rig.rd || rig.state === 'dead') return;
-      rig.gunKick = (rig.gunKick || 0) + deg * D2R;
+      rig.shotT = 0;
+      // Held physically (physAim: the learned controller's), most of the rise is the hands thrown up, and the arms have to bring them
+      // back down; the rest is the wrist, which comes back as it always has. Otherwise all of it is the wrist.
+      rig.gunKick = (rig.gunKick || 0) + deg * D2R * (rig.physAim ? 1 - KICK_HANDS : 1);
       const g = rig.gun, rd = rig.rd;
       if (!g) return;
       const back = new T.Vector3(0, 0, 1).transformDirection(wf(g)), k = Math.min(0.03, deg * 0.0018);
       for (const [i, f] of [[11, 1], [10, 0.8], [9, 0.7], [8, 0.5], [5, 0.45], [4, 0.3], [3, 0.25], [7, 0.15]]) rd.prev[i].addScaledVector(back, -k * f);
+      if (rig.physAim) {
+        // the muzzle's rise as the hands' upward throw: the front hand (the off hand on the forend, or the gun hand alone) as far as
+        // turns the bore by that much about the grip, over the first few hundredths of a second
+        const two = !(rig.gunInfo && rig.gunInfo.pistol) && (rig.braceW || 0) < 0.5, up = new T.Vector3(0, 1, 0).transformDirection(wf(g));
+        const lift = deg * D2R * KICK_HANDS * (two ? 0.3 * 2.4 : FARM) * rig.scale * STEP / 0.05; // (two hands: the arms brace each other, so it takes more to move them)
+        if (two) { rd.prev[10].addScaledVector(up, -lift); rd.prev[11].addScaledVector(up, -lift * 0.3); } else { rd.prev[11].addScaledVector(up, -lift); rd.prev[9].addScaledVector(up, -lift * 0.3); }
+      }
     };
     // mv: its momentum, kg m/s (a rifle round's about 4)
     rig.hit = (dir: any, mv = 4) => { // dir: world-space direction the bullet travelled
@@ -851,6 +864,7 @@ export const Rig = (() => {
       // a powered body takes it physically: the upper body's knocked the way the round went, by its momentum, in the next
       // physics step (everything that lands in one step is one shove: a shell's pellets aren't twenty)
       const rd = rig.rd;
+      if (rig.mjSim && rig.state !== 'dead') { rig.hitDir = dir.clone().setY(0).normalize(); MjSuspect.hit(rig, rig.mjSim, dir, mv / 4); return; } // (the MuJoCo body: a shove to the chest)
       if (!rig.powered || !rd || rig.state === 'dead') return;
       rig.hitDir = dir.clone().setY(0).normalize();
       rd.push = (rd.push || new T.Vector3()).addScaledVector(dir, mv);
@@ -874,6 +888,7 @@ export const Rig = (() => {
     rig.goLimp = () => {
       if (rig.limp || rig.state === 'dead') return;
       rig.limp = true; rig.deadT = 0; relaxHands(rig);
+      if (rig.mjSim) { MjSuspect.dispose(rig.mjSim); rig.mjSim = null; } // (the MuJoCo body's done: the particle ragdoll takes over from the pose it's in)
       if (rig.rd) { rig.rd.drive = null; rig.rd.asleep = false; rig.rd.still = 0; } else ragdollInit(rig, null);
       // they go over the way they were last hit, or forward over their knees
       rig.rd.topple = rig.hitDir ? rig.hitDir.clone() : new T.Vector3(-Math.sin(rig.root.rotation.y), 0, -Math.cos(rig.root.rotation.y));
@@ -881,6 +896,7 @@ export const Rig = (() => {
     rig.die = (dir: any) => {
       if (rig.state === 'dead') return;
       rig.state = 'dead'; rig.deadT = 0; relaxHands(rig);
+      if (rig.mjSim) { MjSuspect.dispose(rig.mjSim); rig.mjSim = null; }
       ragdollInit(rig, dir);
       if (dir) {
         const l = dir.clone().applyQuaternion(rig.root.quaternion.clone().invert());
@@ -1112,7 +1128,9 @@ export const Rig = (() => {
     const speed = p.zip || p.climb ? 0 : Math.hypot(vx, vz) / s; // (carried, not walking)
     const moving = speed > 0.25 ? 1 : speed / 0.25;
 
-    const posed = p.pose === 'handsup' || p.pose === 'cuffed' || p.pose === 'cower' || p.pose === 'takedown';
+    const posed = p.pose === 'handsup' || p.pose === 'cuffed' || p.pose === 'cower' || p.pose === 'takedown' || p.pose === 'surrender' || p.pose === 'behind';
+    const kneel = posed && p.pose !== 'surrender' && p.pose !== 'behind'; // (the standing ones stand unless told to crouch: the gym's pose clips)
+    rig.posed = posed;
     // restrained suspects lie face down; during a takedown they're pushed over as it progresses
     const tk = p.pose === 'takedown' ? p.tk || 0 : 0;
     const proneT = p.pose === 'cuffed' ? 1 : p.pose === 'takedown' ? U.smooth(0.05, 0.42, tk) : 0;
@@ -1130,7 +1148,7 @@ export const Rig = (() => {
     const dz = rig.dazeW, bw = rig.blindW, bt = rig.blindT, ph = rig.phase; // (rig.phase: this one's own start, so two stagger out of step)
     const sway = dz * (0.4 + 0.6 * bw);
     if (dz > 0.002) root.rotation.y += Math.sin(bt * 0.55 + ph) * 0.3 * sway; // (turning on the spot, not facing anyone)
-    const crouchTo = p.crouch || posed ? 1 - lie : Math.max(0, Math.min(1, 0.42 * bw + 0.14 * dz)); // (hunched over, knees soft)
+    const crouchTo = p.crouch || kneel ? 1 - lie : Math.max(0, Math.min(1, 0.42 * bw + 0.14 * dz)); // (hunched over, knees soft)
     rig.crouchW += (crouchTo - rig.crouchW) * Math.min(1, dt * (crouchTo < rig.crouchW && p.rise || 9)); // (rise: a suspect comes up out of cover slower than they duck)
     rig.downW += ((p.state === 'down' ? 1 : 0) - rig.downW) * Math.min(1, dt * 5);
     rig.aimW += (((p.zip ? p.aim : p.alert) && !posed && !p.blind && !rig.slung ? 1 : 0) - rig.aimW) * Math.min(1, dt * 6); // (on a zipline the gun hangs low in the one hand till they aim or fire)
@@ -1272,26 +1290,26 @@ export const Rig = (() => {
     // arms: hands on the gun's grip and support points; right arm can override to throw
     const shL = rig.armL.up, shHome = shL.userData.home || (shL.userData.home = shL.position.clone());
     shL.position.copy(shHome); // (the left shoulder, unless it's reaching: below)
-    rig.curl[0] = rig.curl[1] = p.pose === 'handsup' ? 0.05 : p.pose === 'cuffed' || (p.pose === 'takedown' && tk > 0.5) ? 0.4 : CURL_REST; // (open hands up; loosely closed behind the back)
+    rig.curl[0] = rig.curl[1] = p.pose === 'handsup' || p.pose === 'surrender' ? 0.05 : p.pose === 'cuffed' || p.pose === 'behind' || (p.pose === 'takedown' && tk > 0.5) ? 0.4 : CURL_REST; // (open hands up; loosely closed behind the back)
     if (posed) {
       // hands up / hands behind the back / hands over the head
       for (const [arm, side] of [[rig.armL, -1], [rig.armR, 1]] as [RigArm, number][]) {
         let tgt, pole;
-        const behind = p.pose === 'cuffed' || (p.pose === 'takedown' && tk > 0.5);
+        const behind = p.pose === 'cuffed' || p.pose === 'behind' || (p.pose === 'takedown' && tk > 0.5);
         if (p.pose === 'takedown' && tk < 0.42) { // shoved forward: hands come down to break the fall
           const up = l2w(rig.head, new T.Vector3(side * 0.22, 0.34, -0.04)), out = l2w(rig.chest, new T.Vector3(side * 0.3, 0.1, -0.5));
           tgt = up.lerp(out, U.smooth(0.05, 0.35, tk)); pole = l2w(rig.chest, new T.Vector3(side * 0.9, 0.2, 0.1));
         } else if (p.pose === 'takedown' && !behind) { // flat on the floor, arms out, waiting to be pulled back
           tgt = l2w(rig.chest, new T.Vector3(side * 0.55, 0.1, -0.1)); pole = l2w(rig.chest, new T.Vector3(side * 0.9, 0.4, 0.3));
         } else if (behind) { tgt = l2w(rig.hips, new T.Vector3(side * 0.04, 0.06, 0.22)); pole = l2w(rig.chest, new T.Vector3(side * 0.7, -0.2, 0.2)); }
-        else if (p.pose === 'handsup') { tgt = l2w(rig.head, new T.Vector3(side * 0.22, 0.34, -0.04)); pole = l2w(rig.chest, new T.Vector3(side * 0.9, 0.2, 0.1)); }
+        else if (p.pose === 'handsup' || p.pose === 'surrender') { tgt = l2w(rig.head, new T.Vector3(side * 0.22, 0.34, -0.04)); pole = l2w(rig.chest, new T.Vector3(side * 0.9, 0.2, 0.1)); }
         else if (p.pose === 'cower') { tgt = l2w(rig.head, new T.Vector3(side * 0.08, 0.24, 0.02)); pole = l2w(rig.chest, new T.Vector3(side * 0.6, 0.2, -0.7)); }
         else { tgt = l2w(rig.hips, new T.Vector3(side * 0.04, 0.06, 0.22)); pole = l2w(rig.chest, new T.Vector3(side * 0.7, -0.2, 0.2)); }
         // and the hands turned with it (the wrists where they were: the tie's on them): palms out behind the back, the fingers down; up
         // to the front; flat on the head; out ahead to break the fall, then flat on the floor
         const D = (o: THREE.Object3D, x: number, y: number, z: number) => new T.Vector3(x, y, z).transformDirection(wf(o));
-        const N = behind ? D(rig.hips, 0, 0, 1) : p.pose === 'handsup' ? D(rig.chest, 0, 0, -1) : p.pose === 'cower' ? D(rig.head, 0, -1, 0) : p.pose === 'takedown' && tk < 0.42 ? D(rig.chest, 0, -0.7, -0.7) : D(rig.chest, 0, 0, -1);
-        const F = behind ? D(rig.hips, side * 0.3, -1, 0) : p.pose === 'handsup' ? D(rig.chest, 0, 1, 0) : p.pose === 'cower' ? D(rig.head, -side * 0.5, 0, -0.85) : p.pose === 'takedown' && tk < 0.42 ? D(rig.chest, side * 0.3, 0, -1) : D(rig.chest, side, 0.3, 0);
+        const N = behind ? D(rig.hips, 0, 0, 1) : p.pose === 'handsup' || p.pose === 'surrender' ? D(rig.chest, 0, 0, -1) : p.pose === 'cower' ? D(rig.head, 0, -1, 0) : p.pose === 'takedown' && tk < 0.42 ? D(rig.chest, 0, -0.7, -0.7) : D(rig.chest, 0, 0, -1);
+        const F = behind ? D(rig.hips, side * 0.3, -1, 0) : p.pose === 'handsup' || p.pose === 'surrender' ? D(rig.chest, 0, 1, 0) : p.pose === 'cower' ? D(rig.head, -side * 0.5, 0, -0.85) : p.pose === 'takedown' && tk < 0.42 ? D(rig.chest, side * 0.3, 0, -1) : D(rig.chest, side, 0.3, 0);
         gripHand(rig, arm, tgt, N, F, pole, WRIST, rig.curl[side > 0 ? 0 : 1]);
       }
     } else if (rig.gun && gi && !rig.slung) {
@@ -1531,7 +1549,8 @@ export const Rig = (() => {
       const sw = wf(rig.shield), d = rig.shield.userData.shield as ShieldDef;
       gripHand(rig, rig.armL, l2w(rig.shield, new T.Vector3(0.04, -0.03, d.th / 2 + 0.05)), new T.Vector3(1, 0, 0).transformDirection(sw), new T.Vector3(0, 0, -1).transformDirection(sw), l2w(rig.chest, new T.Vector3(-0.5, -0.2, 0.05)), HAND_GRIP, 1);
     }
-    if (rig.powered && p.str != null) powerStep(rig, dt, p.str, p.aimAt);
+    if (rig.powered && p.str != null && rig.mj && MjSuspect.mj) mjStep(rig, dt, p.str, p.aimAt);
+    else if (rig.powered && p.str != null) powerStep(rig, dt, p.str, p.aimAt);
     else if (rig.powered) rig.rd = null!; // (far off: animated only; the body starts again from the pose when near)
     if (rig.dropped) dropGun(rig, dt);
     // aboard a ship lying tilted (a breach nose up or down): standing square to her decks, turned with her about their feet (js/level.ts tiltQ)
@@ -1555,6 +1574,7 @@ export const Rig = (() => {
   // are gone and it's simply the ragdoll.
   // (the host's thresholds: js/server.ts)
   const COLLAPSE = 0.3, TWO_HAND = 0.4;
+  const KICK_HANDS = 0.6; // held physically, the share of a shot's muzzle rise that throws the hands up (the rest is the wrist)
   const KPI_BRACE = [1, 1, 1, 1, 6, 1, 1, 1, 6, 1, 8, 1, 1, 1, 1, 1]; // left shoulder, elbow, hand
   const _gb = new T.Vector3();
   function sample(rig: Rig) { // the animated pose, at the ragdoll's particles (0 pelvis ... 15 right foot)
@@ -1629,11 +1649,15 @@ export const Rig = (() => {
 
     const loAnim = g ? wf(rig.armR.lo).clone() : null, gunAnim = g ? wf(g).clone() : null;
     const Tg = sample(rig);
+    // Held physically (rig.physAim, the learned controller's): the gun is where the two hands hold it, and the off
+    // hand goes for the forend where the animation holds the gun, not where the hands have taken it.
+    const phys = !!rig.physAim && !!g;
+    if (phys) { _ge.copy(Tg[9]); _gk.copy(Tg[11]); } // (the animated forearm, before anything moves the targets)
     // The off hand. With the strength to (str >= TWO_HAND, as on the host: it steadies their aim), it's on
     // the gun's forend where the arms are holding it now. Without, it goes to the floor beside them and props
     // them up, the elbow locked.
     const yaw = rig.root.rotation.y, fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    rig.braceW = (rig.braceW || 0) + ((str < TWO_HAND ? 1 : 0) - (rig.braceW || 0)) * Math.min(1, dt * 4);
+    rig.braceW = (rig.braceW || 0) + ((str < TWO_HAND && !rig.posed ? 1 : 0) - (rig.braceW || 0)) * Math.min(1, dt * 4); // (not with the hands up or behind)
     if (rig.braceW > 0.02) {
       // on the floor beside them if it can reach (down there, or folded over), else leaning on the knee
       const P0 = rig.rd && rig.rd.P, sh = P0 ? P0[4] : Tg[4], kn = P0 ? P0[12] : Tg[12], reach = rig.rd && rig.rd.armL ? rig.rd.armL : 0.56 * rig.scale;
@@ -1641,7 +1665,7 @@ export const Rig = (() => {
       if (_gb.distanceTo(sh) > reach * 0.98) _gb.set(kn.x + fx * 0.03, kn.y + 0.07 * rig.scale, kn.z + fz * 0.03);
       Tg[10].lerp(_gb, rig.braceW);
     }
-    else if (g && rig.gunSupport && rig.gunAimW! > 0.05) Tg[10].lerp(rig.gunSupport, rig.gunAimW!);
+    else if (g && rig.gunSupport && rig.gunAimW! > 0.05 && !phys) Tg[10].lerp(rig.gunSupport, rig.gunAimW!);
     let rd = rig.rd;
     if (!rd || rd.P[0].distanceTo(Tg[0]) > 1.2 * rig.scale) { // first time near, or they've jumped (a snap): start at the pose, still
       ragdollInit(rig, null); rd = rig.rd;
@@ -1651,6 +1675,7 @@ export const Rig = (() => {
     if (rig.effPh == null) rig.effPh = Math.random() * 6.3;
     if (rd.armL == null) { const len = (a: number, b: number) => rd.rigid.find((r: number[]) => r[0] === a && r[1] === b)![2]; rd.armL = len(4, 8) + len(8, 10); } // (the left arm, straight)
     rig.effT = (rig.effT || 0) + dt;
+    rig.shotT = (rig.shotT == null ? 9 : rig.shotT) + dt;
     // weak, the legs strain: efforts to stand that come and go (and fade with the strength behind them)
     const m = str >= 0.6 ? str : str * (0.7 + 0.7 * Math.max(0, Math.sin(rig.effT * 2.4 + rig.effPh)));
     const fwd = new T.Vector3(-Math.sin(rig.root.rotation.y), 0, -Math.cos(rig.root.rotation.y));
@@ -1661,6 +1686,9 @@ export const Rig = (() => {
       const t = rig.effT, a = 0.13 * sway * rig.scale, sx = Math.sin(t * 1.3 + rig.effPh) + 0.5 * Math.sin(t * 2.9 + rig.effPh * 2), sz = Math.cos(t * 0.9 + rig.effPh * 3) + 0.5 * Math.sin(t * 2.3);
       for (const [i, k] of [[0, 0.4], [1, 0.4], [2, 0.4], [3, 0.9], [4, 0.9], [5, 0.9], [6, 1], [7, 1.1], [8, 0.9], [9, 0.9], [10, 0.9], [11, 0.9]]) { Tg[i].x += sx * a * k; Tg[i].z += sz * a * k; }
     }
+    // what they carry weighs on the joints that carry it (rig.load: { vest, helmet, gun } kg; none, the body as tuned)
+    rd.im = rig.load ? Body.loadOf({ vest: rig.load.vest, helmet: rig.load.helmet, gun: g ? rig.load.gun : 0, twoHand: 1 - rig.braceW }) : null;
+    // rig.ctl, when set, is a controller adjusting the muscles each step (js/bodypolicy.ts: the learned one; the gym's)
     const steps = stepsFor(rd, dt);
     for (let s = 0; s < steps; s++) {
       const f = (s + 1) / steps;
@@ -1674,8 +1702,10 @@ export const Rig = (() => {
         brace: rig.braceW > 0.3 ? rd.armL * 0.93 : 0,
         self: m < 0.45, // (strong, the muscles keep the limbs apart; weak, they can tangle, so check)
       };
+      if (rig.ctl) rig.ctl(rig, rd, rd.drive);
       rd.asleep = false; rd.still = 0;
       ragdollStep(rig, STEP);
+      rd.n = (rd.n || 0) + 1;
     }
     rd.drive = null;
     if (steps) rd.Tprev = Tg;
@@ -1689,7 +1719,11 @@ export const Rig = (() => {
     // the gun moves with the right forearm: by exactly what the forearm moved from its animated pose (none at
     // full strength; weak, it sags and swings with the hand; down, it hangs from it)
     if (g) {
-      _gm.copy(wf(rig.armR.lo)).multiply(_gl.copy(loAnim!).invert()).multiply(gunAnim!); // the gun's world pose now
+      if (phys) { // (held physically: turned with the simulated forearm's direction, not its bone, whose roll is only drawn)
+        const P = rd.P;
+        _gq.setFromUnitVectors(_gu.subVectors(_gk, _ge).normalize(), _gv.subVectors(P[11], P[9]).normalize());
+        _gm.makeTranslation(-_gk.x, -_gk.y, -_gk.z).premultiply(_gl.makeRotationFromQuaternion(_gq)).premultiply(_gr.makeTranslation(P[11].x, P[11].y, P[11].z)).multiply(gunAnim!);
+      } else _gm.copy(wf(rig.armR.lo)).multiply(_gl.copy(loAnim!).invert()).multiply(gunAnim!); // the gun's world pose now
       _gl.copy(wf(g.parent!)).invert().multiply(_gm).decompose(_gp, _gq, _gs);
       g.position.copy(_gp); g.quaternion.copy(_gq); g.scale.copy(_gs);
 
@@ -1704,7 +1738,8 @@ export const Rig = (() => {
       }
       const sag = (1 - G_U.clamp(str / 0.6, 0, 1)) * 45 * D2R; // how far off it's left: as much as the arms can't hold
       rig.gunAimW = (rig.gunAimW || 0) + (aw - (rig.gunAimW || 0)) * Math.min(1, dt * 6);
-      if (rig.gunAimW > 0.01 && aimAt) {
+      if (phys) holdGun(rig, g, str, aimAt);
+      else if (rig.gunAimW > 0.01 && aimAt) {
         const gi = rig.gunInfo, grip = l2w(g, _ga.set(gi!.grip[2], gi!.grip[1], -gi!.grip[0]));
         const f = _gf.set(0, 0, -1).transformDirection(wf(g)), want = _gw.subVectors(aimAt, grip).normalize();
         const off = Math.acos(G_U.clamp(f.dot(want), -1, 1)), turn = Math.max(0, off - sag) * rig.gunAimW;
@@ -1754,7 +1789,93 @@ export const Rig = (() => {
       const gi = rig.gunInfo;
       rig.gunSupport = gi && !gi.pistol && rig.gunHold ? l2w(g, (rig.gunSupport || new T.Vector3()).copy(rig.gunHold.support.at)) : null;
     } else rig.gunSupport = null;
+    // what a controller sees of this frame (js/bodypolicy.ts observe): kept as it was at the end of the frame, so it
+    // reads the same in the gym, between frames, as in the game, at the start of the next one
+    keepState(rig, g, str, m, aimAt);
   }
+  // What the MuJoCo body's motors aim for, on top of rig.update's animation (js/mjsuspect.ts; it's also what the gym
+  // records as pose clips: gym/js/clips.js): how far they're aiming (only at a target roughly in front of them), and the
+  // off hand, which without the strength to hold the forend (str < TWO_HAND) props them up: on the floor beside them if it
+  // can reach, or on the knee.
+  function mjAnimate(rig: Rig, dt: number, str: number, aimAt: THREE.Vector3 | null) {
+    rig.braceW = (rig.braceW || 0) + ((str < TWO_HAND && !rig.posed ? 1 : 0) - (rig.braceW || 0)) * Math.min(1, dt * 4); // (not with the hands up or behind)
+    let aw = 0;
+    if (aimAt) {
+      const tx = aimAt.x - rig.root.position.x, tz = aimAt.z - rig.root.position.z, tl = Math.hypot(tx, tz) || 1;
+      aw = G_U.clamp(((tx * -Math.sin(rig.root.rotation.y) + tz * -Math.cos(rig.root.rotation.y)) / tl - 0.5) / 0.3, 0, 1);
+    }
+    rig.gunAimW = (rig.gunAimW || 0) + (aw - (rig.gunAimW || 0)) * Math.min(1, dt * 6);
+    if (rig.braceW > 0.02) {
+      rig.root.updateMatrixWorld(true);
+      const s = rig.scale, yaw = rig.root.rotation.y, fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+      const hips = wpos(rig.hips, new T.Vector3()), sh = wpos(rig.armL.up, new T.Vector3()), kn = wpos(rig.legL.sh, new T.Vector3());
+      const brace = new T.Vector3(hips.x - rx * 0.3 * s + fx * 0.12, rig.root.position.y + 0.04, hips.z - rz * 0.3 * s + fz * 0.12);
+      if (brace.distanceTo(sh) > (UARM + FARM) * s * 0.98) brace.set(kn.x + fx * 0.03, kn.y + 0.07 * s, kn.z + fz * 0.03);
+      const hand = l2w(rig.armL.lo, new T.Vector3(0, -FARM, 0)).lerp(brace, rig.braceW);
+      ik(rig.armL.up, rig.armL.lo, UARM * s, FARM * s, hand, l2w(rig.chest, new T.Vector3(-0.6, -0.3, 0.2)));
+    }
+  }
+  // The MuJoCo body (rig.mj, js/mjsuspect.ts): the animation's pose is its joints' targets, the body is simulated, and
+  // the bones and the gun are posed from it. Built the first frame it's near (and again when the gun changes).
+  function mjStep(rig: Rig, dt: number, str: number, aimAt: THREE.Vector3 | null) {
+    const M = MjSuspect;
+    const g = rig.gun && !rig.slung && rig.gun.parent === rig.gunMount ? rig.gun : null;
+    mjAnimate(rig, dt, str, aimAt);
+    if (!rig.mjSim || rig.mjSim.gunOf !== g) {
+      if (rig.mjSim) M.dispose(rig.mjSim);
+      rig.root.updateMatrixWorld(true);
+      rig.mjSim = M.create(rig); rig.mjSim.gunOf = g;
+    }
+    rig.effT = (rig.effT || 0) + dt;
+    rig.shotT = (rig.shotT == null ? 9 : rig.shotT) + dt;
+    M.step(rig, rig.mjSim, dt, str, aimAt);
+    keepState(rig, g, str, str, aimAt);
+    rig.pol!.kick = 0; // (the MuJoCo body's kick is in the simulated gun itself)
+  }
+  // turn the gun about the grip: its world pose = T(grip) R T(-grip) pose
+  function turnGun(g: THREE.Object3D, q: THREE.Quaternion, grip: THREE.Vector3) {
+    _gm.makeTranslation(-grip.x, -grip.y, -grip.z).premultiply(_gl.makeRotationFromQuaternion(q)).premultiply(_gr.makeTranslation(grip.x, grip.y, grip.z)).multiply(wf(g));
+    _gl.copy(wf(g.parent!)).invert().multiply(_gm).decompose(_gp, _gq, _gs);
+    g.position.copy(_gp); g.quaternion.copy(_gq); g.scale.copy(_gs);
+  }
+  // Held physically: the gun's where the hands have it, and only the wrist is left to put it on the target.
+  //   two hands: it lies along the line from the gun hand to the off hand (when that's on the forend)
+  //   its weight: it droops at the wrist, the more the heavier it is, the weaker they are, and one-handed
+  //   the wrist: turns it toward the target, but only so far (a few degrees, gone as the strength goes)
+  function holdGun(rig: Rig, g: THREE.Object3D, str: number, aimAt: THREE.Vector3 | null) {
+    const gi = rig.gunInfo!, P = rig.rd!.P, mm = G_U.clamp(str / 0.6, 0, 1), two = gi.pistol ? 0 : 1 - (rig.braceW || 0);
+    let grip = l2w(g, _ga.set(gi.grip[2], gi.grip[1], -gi.grip[0]));
+    if (two > 0.02 && rig.gunHold) {
+      const sup = l2w(g, _gh.copy(rig.gunHold.support.at));
+      if (sup.distanceTo(P[10]) < 0.3 * rig.scale) {
+        _gv.subVectors(sup, grip).normalize(); _gu.subVectors(P[10], grip).normalize();
+        _gq.setFromUnitVectors(_gv, _gu).slerp(_gI, 1 - two);
+        turnGun(g, _gq.clone(), grip);
+      }
+    }
+    const kg = rig.load && rig.load.gun != null ? rig.load.gun : 3, droop = Math.min(30, kg * 1.6 * (1 - mm) * (two > 0.5 ? 1 : 2)) * D2R;
+    if (droop > 1e-4) { grip = l2w(g, _ga.set(gi.grip[2], gi.grip[1], -gi.grip[0])); turnGun(g, new T.Quaternion().setFromAxisAngle(_gf.set(1, 0, 0).transformDirection(wf(g)), -droop), grip); }
+    if (rig.gunAimW! > 0.01 && aimAt) {
+      grip = l2w(g, _ga.set(gi.grip[2], gi.grip[1], -gi.grip[0]));
+      const f = _gf.set(0, 0, -1).transformDirection(wf(g)), want = _gw.subVectors(aimAt, grip).normalize();
+      const off = Math.acos(G_U.clamp(f.dot(want), -1, 1)), turn = Math.min(off, WRIST_TURN * (0.2 + 0.8 * mm)) * rig.gunAimW!;
+      const q = new T.Quaternion().setFromUnitVectors(f, want); if (off > 1e-4) q.slerp(_gI, 1 - turn / off);
+      turnGun(g, q, grip);
+    }
+  }
+  function keepState(rig: Rig, g: THREE.Object3D | null, str: number, m: number, aimAt: THREE.Vector3 | null) {
+    const k = rig.pol || (rig.pol = { pos: new T.Vector3(), aimAt: new T.Vector3(), bore: new T.Vector3(), muzzle: new T.Vector3() } as any);
+    k.yaw = rig.root.rotation.y; k.pos.copy(rig.root.position); k.str = str; k.m = m; k.has = !!aimAt; if (aimAt) k.aimAt.copy(aimAt);
+    k.crouch = rig.crouchW; k.lean = rig.lean; k.aimW = rig.aimW; k.speed = Math.hypot(rig.vel.x, rig.vel.z); k.braceW = rig.braceW || 0; k.gunAimW = rig.gunAimW || 0;
+    k.kick = rig.gunKick || 0; k.shotT = rig.shotT; k.gun = !!g;
+    if (g) {
+      const gi = rig.gunInfo!, mz = gi.muzzles && gi.muzzles[0];
+      k.bore.set(0, 0, -1).transformDirection(wf(g));
+      if (mz) l2w(g, k.muzzle.set(mz[2], mz[1], -mz[0])); else l2w(g, k.muzzle.set(gi.grip[2], gi.grip[1], -gi.grip[0]));
+    }
+  }
+  const _gh = new T.Vector3(), _gv = new T.Vector3(), _gu = new T.Vector3(), _ge = new T.Vector3(), _gk = new T.Vector3();
+  const WRIST_TURN = 9 * Math.PI / 180; // how far the wrist alone can turn the gun onto the target, at full strength
   const _gbox = new T.Box3(), _gc = new T.Vector3(), _ga = new T.Vector3(), _gf = new T.Vector3(), _gw = new T.Vector3(), _gI = new T.Quaternion(), _gr = new T.Matrix4();
 
   // ---------------------------------------------------------------- ragdoll

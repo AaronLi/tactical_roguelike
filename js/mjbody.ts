@@ -14,15 +14,15 @@
 // applied to the joint directly; its damping is the joint's own, which MuJoCo integrates implicitly).
 // The gun is a body fixed in the right hand where the animation holds it; the left hand holds its forend through a
 // connect constraint, switched on while they hold it two-handed.
-// Shared by the game (G.MjBody) and the gym (require).
-(function (root) {
+// Shared by the game and the gym (Node: import('./dist/js/mjbody.js'), after tsc).
+export const MjBody = (() => {
   const THIGH = 0.44, SHIN = 0.44, UARM = 0.29, FARM = 0.27, HIP_H = 0.95;
   // per bone: its hinges [axis, range (deg) for the right side or the middle], the motors' kp (N m/rad), kv and torque
   // limit (N m) at full strength. Left-side ranges are mirrored for the y (twist) and z (out to the side) hinges.
   // per bone: its joint (a ball: [range (deg)]; or hinges: [axis, [lo, hi] (deg) on the right or in the middle]) and the
   // motors at full strength [kp (N m/rad), kv, torque limit (N m)]: one for a ball (about any axis), one per hinge.
   // Left-side hinge ranges about y and z are mirrored.
-  const BONES = {
+  const BONES: Record<string, any> = {
     spine: { ball: 45, m: [[900, 60, 300]] },
     chest: { ball: 50, m: [[600, 40, 200]] },
     neck: { ball: 75, m: [[120, 8, 40]] },
@@ -36,11 +36,11 @@
   // the order of the bones (and so of the joints and motors): the trunk, then left and right arms, then legs
   const ORDER = [['spine', ''], ['chest', ''], ['neck', ''], ['uarm', 'L'], ['farm', 'L'], ['hand', 'L'], ['uarm', 'R'], ['farm', 'R'], ['hand', 'R'],
     ['thigh', 'L'], ['shin', 'L'], ['foot', 'L'], ['thigh', 'R'], ['shin', 'R'], ['foot', 'R']];
-  const KG = { pelvis: 11, spine: 6, chest: 14, neck: 5, uarm: 2.2, farm: 1.3, hand: 0.5, thigh: 8, shin: 4, foot: 1.2 };
+  const KG: Record<string, number> = { pelvis: 11, spine: 6, chest: 14, neck: 5, uarm: 2.2, farm: 1.3, hand: 0.5, thigh: 8, shin: 4, foot: 1.2 };
   // The walker (gym/WALK_DESIGN.md): the same body with human-scale torque limits (a 70 kg adult: weak arms and neck)
   // and a two-part foot, a heel and a forefoot on a toe hinge with no motor (a weak spring). Pass it to xml() and
   // joints(): with neither option, both give exactly the suspect's body as before.
-  const WALKER = {
+  const WALKER: any = {
     toes: true,
     bones: {
       spine: { m: [[330, 25, 100]] }, chest: { m: [[330, 25, 100]] }, neck: { m: [[70, 5, 20]] },
@@ -54,12 +54,12 @@
   // every joint, in order: { name, bone, side, type ('ball' | 'hinge'), axis, lo, hi (deg; a ball: range), kp, kv, f,
   // nq, nv (its share of MuJoCo's positions and velocities) }. o (optional): { bones (motor overrides by bone, as
   // WALKER.bones), toes (adds each foot's passive toe hinge after the foot's joints: passive: true, no motor) }
-  function joints(o = {}) {
-    const out = [];
+  function joints(o: any = {}) {
+    const out: any[] = [];
     for (const [b, sd] of ORDER) {
       const B = o.bones && o.bones[b] ? { ...BONES[b], ...o.bones[b] } : BONES[b];
       if (B.ball) { const [kp, kv, f] = B.m[0]; out.push({ name: `${b}${sd}`, bone: b + sd, side: sd, type: 'ball', range: B.ball, kp, kv, f, nq: 4, nv: 3 }); continue; }
-      B.j.forEach(([ax, [lo, hi]], i) => {
+      B.j.forEach(([ax, [lo, hi]]: [string, number[]], i: number) => {
         if (sd === 'L' && ax !== 'x') [lo, hi] = [-hi, -lo];
         const [kp, kv, f] = B.m[i];
         out.push({ name: `${b}${sd}_${ax}`, bone: b + sd, side: sd, type: 'hinge', axis: ax, lo, hi, kp, kv, f, nq: 1, nv: 1 });
@@ -68,19 +68,20 @@
     }
     return out;
   }
-  const AX = { x: '1 0 0', y: '0 1 0', z: '0 0 1' };
-  // o: { scale, timestep, bones, toes (as joints(), WALKER has both), boxes (the level's boxes near them: { cx, cz, hx, hz, y0, h }), gun: { pos, quat (in the
+  const AX: Record<string, string> = { x: '1 0 0', y: '0 1 0', z: '0 0 1' };
+  // o: { scale, timestep, bones, toes (as joints(), WALKER has both), floorY (the floor plane's height: 0; a level whose own floors are among
+  //      its boxes puts it out of the way), boxes (the level's boxes near them: { cx, cz, hx, hz, y0, h }), gun: { pos, quat (in the
   //      right hand's frame, w x y z), kg, support (the forend, in the gun's frame), muzzle } }
-  function xml(o = {}) {
-    const s = o.scale || 1, n = (v) => +(v * s).toFixed(4), v3 = (x, y, z) => `${n(x)} ${n(y)} ${n(z)}`, f4 = (a) => a.map((v) => +v.toFixed(5)).join(' ');
-    const J = joints(o), jn = (b, sd) => J.filter((j) => j.bone === b + sd).map((j) => (j.type === 'ball' ? `<joint name="${j.name}" type="ball" range="0 ${j.range}"/>` : `<joint name="${j.name}" axis="${AX[j.axis]}" range="${j.lo} ${j.hi}"/>`)).join('');
+  function xml(o: any = {}) {
+    const s = o.scale || 1, n = (v: number) => +(v * s).toFixed(4), v3 = (x: number, y: number, z: number) => `${n(x)} ${n(y)} ${n(z)}`, f4 = (a: number[]) => a.map((v: number) => +v.toFixed(5)).join(' ');
+    const J = joints(o), jn = (b: string, sd: string) => J.filter((j) => j.bone === b + sd).map((j) => (j.type === 'ball' ? `<joint name="${j.name}" type="ball" range="0 ${j.range}"/>` : `<joint name="${j.name}" axis="${AX[j.axis]}" range="${j.lo} ${j.hi}"/>`)).join('');
     const g = o.gun;
     const gun = g ? `<body name="gun" pos="${f4(g.pos)}" quat="${f4(g.quat)}">
                 <geom type="box" size="0.02 0.04 0.2" pos="0 0 -0.12" mass="${g.kg || 3}" contype="0" conaffinity="0"/>
                 <site name="support" pos="${f4(g.support || [0, 0, -0.3])}"/>
                 <site name="muzzle" pos="${f4(g.muzzle || [0, 0, -0.5])}"/>
               </body>` : '';
-    const arm = (sd) => {
+    const arm = (sd: string) => {
       const sx = sd === 'L' ? -1 : 1;
       return `<body name="uarm${sd}" pos="${v3(sx * 0.2, 0.26, 0)}">${jn('uarm', sd)}
           <geom type="capsule" fromto="0 0 0 0 ${n(-UARM)} 0" size="${n(0.05)}" mass="${KG.uarm}"/>
@@ -97,7 +98,7 @@
     // the two-part foot (o.toes): the same outline as the one-box sole (0.07 m behind the ankle to 0.17 m in front,
     // forward -z; 0.035 m below it), split at the ball of the foot (TOE.at), with a rounded heel so a heel strike rolls
     const SOLE = 'friction="1.0 0.02 0.002" margin="0.004" gap="0.002"';
-    const toes = (sd) => {
+    const toes = (sd: string) => {
       const rear = KG.foot - TOE.kg, back = 0.04, front = TOE.at;
       return `<geom name="heel${sd}" type="capsule" fromto="${v3(-0.035, 0, back)} ${v3(0.035, 0, back)}" size="${n(0.035)}" mass="${+(rear * 0.4).toFixed(3)}" ${SOLE}/>
               <geom name="sole${sd}" type="box" pos="${v3(0, -0.005, (back - front) / 2)}" size="${v3(0.05, 0.03, (back + front) / 2)}" mass="${+(rear * 0.6).toFixed(3)}" ${SOLE}/>
@@ -105,7 +106,7 @@
                 <geom name="fore${sd}" type="box" pos="${v3(0, -0.005, -0.035)}" size="${v3(0.05, 0.03, 0.035)}" mass="${TOE.kg}" ${SOLE}/>
               </body>`;
     };
-    const leg = (sd) => {
+    const leg = (sd: string) => {
       const sx = sd === 'L' ? -1 : 1;
       return `<body name="thigh${sd}" pos="${v3(sx * 0.1, -0.03, 0)}">${jn('thigh', sd)}
           <geom type="capsule" fromto="0 0 0 0 ${n(-THIGH)} 0" size="${n(0.07)}" mass="${KG.thigh}"/>
@@ -118,13 +119,13 @@
         </body>`;
     };
     // (the level's boxes, as the game has them: x and z centre and half-size, from y0 up to h)
-    const boxes = (o.boxes || []).map((b, i) => `<geom name="box${i}" type="box" pos="${b.cx} ${(b.y0 + b.h) / 2} ${b.cz}" size="${b.hx} ${(b.h - b.y0) / 2} ${b.hz}" contype="1" conaffinity="2"/>`);
+    const boxes = (o.boxes || []).map((b: any, i: number) => `<geom name="box${i}" type="box" pos="${b.cx} ${(b.y0 + b.h) / 2} ${b.cz}" size="${b.hx} ${(b.h - b.y0) / 2} ${b.hz}" contype="1" conaffinity="2"/>`);
     return `<mujoco model="suspect">
   <compiler angle="degree" autolimits="true"/>
   <option timestep="${o.timestep || 0.004}" integrator="implicitfast" gravity="0 -9.81 0"/>
   <default><joint damping="1" armature="0.02"/><geom condim="3" friction="0.9 0.02 0.002" solref="0.008 1" contype="2" conaffinity="1"/></default>
   <worldbody>
-    <geom name="floor" type="plane" size="60 60 0.1" zaxis="0 1 0" contype="1" conaffinity="2"/>
+    <geom name="floor" type="plane" size="60 60 0.1" zaxis="0 1 0"${o.floorY ? ` pos="0 ${o.floorY} 0"` : ''} contype="1" conaffinity="2"/>
     ${boxes.join('\n    ')}
     <body name="pelvis" pos="0 ${n(HIP_H)} 0"><freejoint name="root"/>
       <geom type="capsule" fromto="${v3(-0.1, 0, 0)} ${v3(0.1, 0, 0)}" size="${n(0.1)}" mass="${KG.pelvis}"/>
@@ -147,9 +148,8 @@
 </mujoco>`;
   }
   // the bodies in the order MuJoCo numbers them (world 0, then depth-first as written)
-  const BODIES = (gun, toes) => ['world', 'pelvis', 'spine', 'chest', 'neck', 'uarmL', 'farmL', 'handL', 'uarmR', 'farmR', 'handR', ...(gun ? ['gun'] : []),
+  const BODIES = (gun?: boolean, toes?: boolean) => ['world', 'pelvis', 'spine', 'chest', 'neck', 'uarmL', 'farmL', 'handL', 'uarmR', 'farmR', 'handR', ...(gun ? ['gun'] : []),
     'thighL', 'shinL', 'footL', ...(toes ? ['toeL'] : []), 'thighR', 'shinR', 'footR', ...(toes ? ['toeR'] : [])];
   const api = { xml, joints, BODIES, ORDER, BONES, KG, THIGH, SHIN, UARM, FARM, HIP_H, WALKER, TOE };
-  if (root.G) root.G.MjBody = api; // (in the game, or the gym's copy of it)
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+  return api;
+})();

@@ -1,5 +1,5 @@
 'use strict';
-// The learned controller for the MuJoCo body (js/mjsuspect.js; trained in gym/: see gym/README.md). Every 1/30 s it
+// The learned controller for the MuJoCo body (js/mjsuspect.ts; trained in gym/: see gym/README.md). Every 1/30 s it
 // looks at the body and moves each joint's target off the animated pose (a ball joint's by a turn of up to OFF
 // radians, a hinge's by up to OFF), and stiffens or relaxes four muscle groups (0.5x to 2x the spring). It can't make a
 // body stronger: every joint's torque stays within what strength and limb damage leave it.
@@ -17,32 +17,35 @@
 //   taking them: their velocity and turning rate, and the animated hips' velocity, over the last 1/30 s; where the
 //   animated walk is in its cycle (sine, cosine); and the last three decisions' snapshots (joint angles, which way is
 //   up for the pelvis, its spin, the action), oldest first (at the start: the present, three times)
-(function (root) {
+import { BodyPolicy } from './bodypolicy.js';
+import { MjSuspect } from './mjsuspect.js';
+
+export const MjPolicy = (() => {
   const T = THREE;
-  const M = () => root.G.MjSuspect;
+  const M = () => MjSuspect;
   let HIST = 3; // decisions remembered (a controller's weights may say more: meta.hist)
-  const histOf = (j) => (j && j.meta && j.meta.hist) || 3;
+  const histOf = (j: any) => (j && j.meta && j.meta.hist) || 3;
   const LIMBS = ['thighL', 'shinL', 'thighR', 'shinR', 'uarmL', 'farmL', 'uarmR', 'farmR', 'trunk', 'neck'];
   const _q = new T.Quaternion(), _q2 = new T.Quaternion(), _qc = new T.Quaternion(), _qt = new T.Quaternion(), _v = new T.Vector3();
-  const quatAt = (a, i, out) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]);
+  const quatAt = (a: ArrayLike<number>, i: number, out: THREE.Quaternion) => out.set(a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4]);
   function sizes() {
-    const J = M().JOINTS, nb = J.filter((j) => j.type === 'ball').length, nh = J.length - nb, nv = M().NA;
+    const J = M().JOINTS, nb = J.filter((j: any) => j.type === 'ball').length, nh = J.length - nb, nv = M().NA;
     return { nb, nh, nv, OBS: 1 + 3 + 3 + 3 + (nb * 4 + nh) + nv + nv + 6 + 15 + 2 + 10 + 20 + 3 + (nv + 4) + 6 + 2 + HIST * (nb * 4 + nh + 3 + 3 + nv + 4), SNAP: nb * 4 + nh + 3 + 3 + nv + 4, ACT: nv + 4 };
   }
   // the turn from quaternion a to b (both THREE), as a rotation vector in a's frame, into out
-  function turn(a, b, out) {
+  function turn(a: THREE.Quaternion, b: THREE.Quaternion, out: THREE.Vector3) {
     const e = _q2.copy(a).invert().multiply(b);
     if (e.w < 0) { e.x = -e.x; e.y = -e.y; e.z = -e.z; e.w = -e.w; }
     const sn = Math.hypot(e.x, e.y, e.z), k = sn > 1e-9 ? 2 * Math.atan2(sn, e.w) / sn : 2;
     return out.set(e.x * k, e.y * k, e.z * k);
   }
-  function observe(rig, sim, out) {
+  function observe(rig: Rig, sim: any, out?: Float32Array) {
     const { OBS, ACT } = sizes(), o = out || new Float32Array(OBS), d = sim.data, J = M().JOINTS, id = sim.id;
     if (o.length < OBS) throw new Error('observe: buffer too small');
     const yaw = rig.root.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
     let k = 0;
     // world -> yaw frame (the inverse of turning by yaw about y)
-    const yawv = (x, y, z) => { o[k++] = x * c - z * s; o[k++] = y; o[k++] = x * s + z * c; };
+    const yawv = (x: number, y: number, z: number) => { o[k++] = x * c - z * s; o[k++] = y; o[k++] = x * s + z * c; };
     const P = id.pelvis, px = d.xpos[P * 3], py = d.xpos[P * 3 + 1], pz = d.xpos[P * 3 + 2];
     const pq = quatAt(d.xquat, P, new T.Quaternion());
     o[k++] = py;
@@ -54,7 +57,7 @@
       else o[k++] = d.qpos[j.qa];
     }
     for (const j of J) for (let i = 0; i < j.nv; i++) o[k++] = d.qvel[j.da + i];
-    J.forEach((j, i) => {
+    J.forEach((j: any, i: number) => {
       const t = sim.target;
       if (j.type === 'ball') {
         turn(_qc.set(d.qpos[j.qa + 1], d.qpos[j.qa + 2], d.qpos[j.qa + 3], d.qpos[j.qa]), _qt.set(t[i * 4 + 1], t[i * 4 + 2], t[i * 4 + 3], t[i * 4]), _v);
@@ -74,7 +77,7 @@
       _v.subVectors(pol.aimAt, pol.muzzle); const dist = _v.length() || 1; _v.multiplyScalar(1 / dist);
       yawv(_v.x, _v.y, _v.z);
       o[k++] = Math.min(dist, 30) / 10;
-      const e = root.G.BodyPolicy.aimError(pol); o[k++] = e.yaw; o[k++] = e.pitch;
+      const e = BodyPolicy.aimError(pol); o[k++] = e.yaw; o[k++] = e.pitch;
       o[k++] = Math.min(pol.shotT, 2);
     } else { for (let i = 0; i < 10; i++) o[k++] = 0; }
     // the person
@@ -90,7 +93,7 @@
     for (let i = 0; i < ACT; i++) o[k++] = a ? a[i] : 0;
     // where the host is taking them (over the last 1/30 s: the trail's entry nearest that long ago)
     const tr = sim.trail || [], now = tr[tr.length - 1];
-    let then = null;
+    let then: any = null;
     for (const e of tr) if (now && now.t - e.t >= 1 / 30 - 1e-6) then = e;
     if (now && then) {
       const h = now.t - then.t, vx = (now.x - then.x) / h, vz = (now.z - then.z) / h;
@@ -102,7 +105,7 @@
     // the last decisions: this one's snapshot (joint angles, up, spin, action) joins the history after it's read
     const { SNAP } = sizes(), nq = SNAP - 3 - 3 - ACT, snap = new Float32Array(SNAP);
     snap.set(o.subarray(10, 10 + nq), 0); snap.set(o.subarray(1, 4), nq); snap.set(o.subarray(7, 10), nq + 3); snap.set(o.subarray(k - 8 - ACT, k - 8), nq + 6);
-    const hist = sim.hist || (sim.hist = []);
+    const hist: Float32Array[] = sim.hist || (sim.hist = []);
     while (hist.length < HIST) hist.push(snap.slice());
     while (hist.length > HIST) hist.shift();
     for (const h of hist) { o.set(h, k); k += SNAP; }
@@ -110,29 +113,28 @@
     if (k !== OBS) throw new Error(`observe: ${k} != ${OBS}`);
     return o;
   }
-  // ---- the network: the same format and forward pass as the particle body's (js/bodypolicy.js)
-  let net = null, on = false;
-  let obsBuf = null;
-  function control(rig, sim) {
+  // ---- the network: the same format and forward pass as the particle body's (js/bodypolicy.ts)
+  let net: any = null, on = false;
+  let obsBuf: Float32Array | null = null;
+  function control(rig: Rig, sim: any) {
     if (!net) return null;
     if (!obsBuf || obsBuf.length !== sizes().OBS) obsBuf = new Float32Array(sizes().OBS);
-    return root.G.BodyPolicy.forward(net, observe(rig, sim, obsBuf), sim.act && sim.act.length === sizes().ACT ? sim.act : new Float32Array(sizes().ACT));
+    return BodyPolicy.forward(net, observe(rig, sim, obsBuf), sim.act && sim.act.length === sizes().ACT ? sim.act : new Float32Array(sizes().ACT));
   }
-  function attach(rig) { rig.mj = true; rig.ctl = control; rig.physAim = false; }
-  function detach(rig) { if (rig.ctl === control) rig.ctl = null; rig.mj = false; if (rig.mjSim) { M().dispose(rig.mjSim); rig.mjSim = null; } }
+  function attach(rig: Rig) { rig.mj = true; rig.ctl = control; rig.physAim = false; }
+  function detach(rig: Rig) { if (rig.ctl === control) rig.ctl = null; rig.mj = false; if (rig.mjSim) { M().dispose(rig.mjSim); rig.mjSim = null; } }
   // In the game: ?bodypolicy=mj loads MuJoCo (the same WebAssembly build the gym uses, pinned) and the weights
   const MJ_URL = 'https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.15.0/mujoco.js';
   let want = false;
   try { want = typeof location !== 'undefined' && new URLSearchParams(location.search).get('bodypolicy') === 'mj'; } catch (e) { /* ignore */ }
   if (want && typeof fetch !== 'undefined') {
-    import(MJ_URL).then((m) => M().load(m.default)).then(() => load()).then((ok) => console.log('[mjpolicy]', ok ? 'MuJoCo body on' : 'weights missing: suspects keep the hand-tuned body'))
-      .catch((e) => console.warn('[mjpolicy] MuJoCo not loaded:', e.message));
+    import(/* @vite-ignore */ MJ_URL).then((m: any) => M().load(m.default)).then(() => load()).then((ok: boolean) => console.log('[mjpolicy]', ok ? 'MuJoCo body on' : 'weights missing: suspects keep the hand-tuned body'))
+      .catch((e: any) => console.warn('[mjpolicy] MuJoCo not loaded:', e.message));
   }
-  function load(url = 'assets/mjpolicy.json') {
-    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((j) => { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); M().setRate(j.meta && j.meta.rate, j.meta && j.meta.filt); on = true; return true; })
-      .catch((e) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
+  function load(url = 'assets/mjpolicy.json'): Promise<boolean> {
+    return fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((j) => { HIST = histOf(j); net = BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); M().setRate(j.meta && j.meta.rate, j.meta && j.meta.filt); on = true; return true; })
+      .catch((e: any) => { console.warn('[mjpolicy] not loaded:', e.message); return false; });
   }
-  const api = { get HIST() { return HIST; }, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j) { HIST = histOf(j); net = root.G.BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); M().setRate(j.meta && j.meta.rate, j.meta && j.meta.filt); on = true; }, get on() { return on && !!net && !!(root.G.MjSuspect && root.G.MjSuspect.mj); } };
-  if (root.G) root.G.MjPolicy = api;
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-})(typeof window !== 'undefined' ? window : globalThis);
+  const api = { get HIST() { return HIST; }, sizes, observe, turn, control, attach, detach, load, LIMBS, setNet(j: any) { HIST = histOf(j); net = BodyPolicy.fromJSON(j); M().setOffsets(M().offsetsOf(j.meta)); M().setRate(j.meta && j.meta.rate, j.meta && j.meta.filt); on = true; }, get on() { return on && !!net && !!MjSuspect.mj; } };
+  return api;
+})();
