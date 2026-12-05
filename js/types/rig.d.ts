@@ -40,7 +40,11 @@ interface Ragdoll { // the Verlet ragdoll a dead (or powered, living) rig carrie
   handled?: { t: number } | null; calm?: number; push?: THREE.Vector3 | null; keepPin?: number; drive?: { T: THREE.Vector3[]; Tv: THREE.Vector3[]; [field: string]: any } | null;
   Pold?: THREE.Vector3[]; acc?: number; pinT?: number; Tprev?: THREE.Vector3[]; R?: THREE.Vector3[]; armL?: number;
   near?: any[] | null; // the level's solids around the body (what stops a person), gathered once a step: gather
+  im?: BodyLoad | null; // what they carry, on the joints that carry it (js/body.ts loadOf): none, the body as tuned
+  n?: number; // (steps taken: what a controller counts by, js/bodypolicy.ts)
 }
+
+interface BodyLoad { im: Float64Array; dm: Float64Array } // each joint's share of a correction, and its muscles' strength, under a load (js/body.ts loadOf)
 
 interface RigArm { sh: THREE.Object3D; up: THREE.Object3D; lo: THREE.Object3D; wr: THREE.Object3D; tie: THREE.Mesh }
 

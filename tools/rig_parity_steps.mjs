@@ -55,6 +55,20 @@ export default async ({ ev, sleep, log }) => {
     sc('player-aim', player('m4'), null, (f) => base(f, { alert: true, aim: true, pitch: Math.sin(f * 0.05) * 0.4 }));
     sc('player-prone-bipod', player('m249'), null, (f) => base(f, { prone: true, bipod: true, aim: true }));
     sc('player-reload', player('m4'), null, (f) => base(f, { reload: Math.min(0.999, f / FRAMES_), loaded: 1 }));
+    // the powered body (as js/views.ts makes a living suspect's: rig.powered, its strength each frame): js/rig.ts powerStep and the
+    // simulation under it, strong, weak, bracing on the off hand, collapsing, shot at, firing, walking, and dying from it
+    const pw = (more) => (r) => { r.powered = true; if (more) more(r); };
+    sc('pw-stand', enemy('grunt'), pw(), (f) => base(f, { str: 1 }));
+    sc('pw-walk', enemy('grunt'), pw(), (f) => base(f, { str: 0.9, pos: V(at.x + f * 0.025, at.y, at.z), yaw: f * 0.01 }));
+    sc('pw-aim', enemy('grunt'), pw(), (f) => base(f, { str: 0.8, alert: true, aimAt: tgt, pitch: Math.sin(f * 0.07) * 0.3 }));
+    sc('pw-weak', enemy('grunt'), pw(), (f) => base(f, { str: 0.45, alert: true, aimAt: tgt }));
+    sc('pw-brace', enemy('grunt'), pw(), (f) => base(f, { str: 0.35, alert: true, aimAt: tgt }));
+    sc('pw-collapse', enemy('grunt'), pw(), (f) => base(f, { str: 0.25, alert: true, aimAt: tgt }));
+    sc('pw-recoil', enemy('grunt'), pw(), (f, r) => { if (f % 6 === 0) r.recoil(4); return base(f, { str: 0.9, alert: true, aimAt: tgt }); });
+    sc('pw-hit', enemy('grunt'), pw(), (f, r) => { if (f === 10 || f === 40) r.hit(V(1, 0, 0.3)); return base(f, { str: 0.7, alert: true }); });
+    sc('pw-handsup', enemy('suspect'), pw((r) => r.holster(true)), (f) => base(f, { str: 1, pose: 'handsup' }));
+    sc('pw-die', enemy('grunt'), pw(), (f, r) => { if (f === 30) r.die(V(0, 0, 1)); return base(f, { str: f < 30 ? 0.6 : null, state: f < 30 ? 'alive' : 'dead' }); });
+    sc('pw-30fps', enemy('grunt'), pw(), (f) => base(f, { str: 0.5, alert: true, aimAt: tgt, dt: 1 / 30 }));
     window.FRAMES_ = ${FRAMES};
     // every rig made, its gun given time to load
     const made = S.map((s) => { const r = s.make(); R.dynRoot.add(r.root); return r; });
@@ -85,7 +99,7 @@ export default async ({ ev, sleep, log }) => {
         const left = [], drawn = [], hb = [];
         for (let f = 0; f < ${FRAMES}; f++) {
           clock += 1000 / 60;
-          r.update(1 / 60, s.params(f, r));
+          const pr = s.params(f, r); r.update(pr.dt || 1 / 60, pr); /* (pr.dt: a frame rate of its own) */
           if (f % ${SAMPLE} !== ${SAMPLE} - 1) continue;
           for (const o of objs) left.push(...o.matrixWorld.elements);
           const h = r.hitboxes ? r.hitboxes() : []; for (const b of h) { const c = b.c || b.center || b.p || b.a; if (c && c.x != null) hb.push(c.x, c.y, c.z); const e = b.b || b.end; if (e && e.x != null) hb.push(e.x, e.y, e.z); }
