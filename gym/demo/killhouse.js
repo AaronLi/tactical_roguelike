@@ -1,16 +1,32 @@
-'use strict';
 // The killhouse: the learned body controller (and, for comparison, the game's controller as it is today) taking a
 // suspect through a plywood shoot house with pop-up steel targets, in the game's own engine: its level builder,
-// renderer, rig, body physics and gun models. Each segment is one situation (a strength, a weapon, armour); the
+// renderer, rig, body physics and gun models. The page is the game's (index.html's markup, hidden; dist/js/main.js, so
+// `npx tsc -p .` at the root first), booted as it boots but with its own loop stopped: the killhouse steps and draws. Each segment is one situation (a strength, a weapon, armour); the
 // suspect walks the route, targets flip up, and they shoot them with the host's firing rule (js/server.js
 // onTarget, kickOf, kickBack) from the simulated muzzle along the simulated bore, so what you see hit is what the
 // body's aim earned. The game steps at a fixed 1/60 s; with ?record every other frame goes to gym/demo/record.js.
 //   ?record          record the whole reel to gym/runs/video/killhouse.mp4
 //   ?seg=3           just segment 3 (live, or recorded with ?record)
 //   ?w=/path.json    the policy weights (default: /gym/runs/base/bodypolicy.json)
-//   ?reel=mj         the MuJoCo body (js/mjsuspect.js): rigid bodies and joint motors, nothing holding it up but its
+//   ?reel=mj         the MuJoCo body (js/mjsuspect.ts): rigid bodies and joint motors, nothing holding it up but its
 //                    feet; ?mjw=/path.json its learned controller's weights (none yet: the hand-tuned motors)
-(() => {
+
+// ---------------------------------------------------------------- the game, booted as index.html boots it
+// (its markup, hidden: what its init reaches for; the model bundle's classic script, then the module game)
+{
+  const doc = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html'), host = document.getElementById('game');
+  for (const n of [...doc.body.children]) if (n.tagName !== 'SCRIPT') host.appendChild(document.adoptNode(n));
+  await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = '/dist/js/modelbundles.js'; sc.onload = res; sc.onerror = () => rej(new Error('no /dist/js/modelbundles.js: build the game (npx tsc -p .)')); document.head.appendChild(sc); });
+  await import('/dist/js/main.js'); // (first: three before the files that read it, js/threeboot.ts)
+  const { Game } = await import('/dist/js/game.js');
+  // its own loop and the menu's turning level: not run (the killhouse draws), so nothing else moves the camera or draws
+  Game.loop = () => {}; Game.menuBackdropSoon = () => {};
+  if (document.readyState === 'complete') Game.init(); else await new Promise((r) => addEventListener('load', r)); // (its own load listener inits it, first)
+  window.G.Audio.muted = true;
+  Game.screen(null);
+}
+const G = window.G;
+{
   const T = THREE, U = G.U, D2R = Math.PI / 180, Q = new URLSearchParams(location.search);
   const RECORD = Q.has('record'), ONLY = Q.has('seg') ? Q.get('seg').split(',').map(Number) : null;
   const W = 1280, H = 720, FPS = 30, DT = 1 / 60;
@@ -128,6 +144,9 @@
   const REEL = STAGE_REEL || (Q.get('reel') === 'mj' ? SEG_MJ : Q.get('reel') === 'mjl' ? SEG_MJL : SEG);
 
   // ---------------------------------------------------------------- the engine, set up as the game does
+  // The level: the warehouse theme's, its layout the killhouse's (Level.generate lays it, plans it on the fine grid,
+  // builds its solids, js/world.ts, and its description), no furniture. The game's map from then on (Game.map: what
+  // the bodies stand on and bump into, js/body.ts Body.world.map), drawn by the game's renderer.
   let map, net = null;
   function buildLevel() {
     const th = G.THEMES.findIndex((t) => t.layout === 'warehouse');
@@ -135,30 +154,23 @@
     G.Level.layWarehouse = () => layKillhouse();
     G.Furniture.plan = (c) => { c.props = new Map(); }; // a killhouse is bare plywood
     try { map = G.Level.generate(4242, 1, th); } finally { G.Level.layWarehouse = lay; G.Furniture.plan = plan; }
-    map.theme = Object.assign({}, map.theme, { wall: '#b49a72', floor: '#5d5852', ceil: '#3a3632', fog: 0x16130f, light: 0xffe2b8 });
-    G.Game = { map };
-    G.R.init();
+    map.theme = Object.assign({}, map.theme, { wall: '#b49a72', floor: '#5d5852', ceil: '#3a3632', fog: 0x16130f, light: 0xffe2b8, noFog: false, fogNear: 14, fogFar: 70 });
+    G.Game.map = map;
     const r = G.R.renderer;
     r.setPixelRatio(1); r.setSize(W, H, false);
     G.R.camera.aspect = W / H; G.R.camera.fov = 62; G.R.camera.updateProjectionMatrix();
     G.R.resize = () => {};
-    G.R.scene.fog.near = 14; G.R.scene.fog.far = 70;
     G.R.setLevel(map);
     addBarricade({ cx: 36, cz: 22, hx: 1.1, hz: 0.12, y0: 0, h: 1.2 });
-    G.R.hemi.intensity = 0.55;
     // (the case and cabinet the generator always puts in a level: out of the way)
     for (const k of ['weaponCase', 'case']) if (map[k]) map[k].x = map[k].z = -100;
   }
 
-  // a plywood barricade, put in the map as furniture is (map.props on the cells it covers: the level's collision,
-  // rays and sight all go by those, and so do the body's contacts)
+  // a plywood barricade: a solid in the level's world (js/world.ts: rays, sight, and the bodies' contacts all go by
+  // those), and its mesh
   function addBarricade(b) {
-    const TS = G.Level.TS;
-    for (let tz = Math.floor((b.cz - b.hz) / TS); tz <= Math.floor((b.cz + b.hz) / TS); tz++) for (let tx = Math.floor((b.cx - b.hx) / TS); tx <= Math.floor((b.cx + b.hx) / TS); tx++) {
-      const i = tz * map.W + tx;
-      if (map.t[i] !== 0) continue;
-      map.t[i] = 2; map.props.set(i, { name: 'barricade', boxes: [b] });
-    }
+    const Wd = G.World;
+    Wd.add(map.world, Wd.box(b.cx - b.hx, b.y0, b.cz - b.hz, b.cx + b.hx, b.y0 + b.h, b.cz + b.hz, { kind: 'prop' }));
     const mesh = new T.Mesh(new T.BoxGeometry(b.hx * 2, b.h, b.hz * 2), new T.MeshLambertMaterial({ color: 0x9c8462 }));
     mesh.position.set(b.cx, b.h / 2, b.cz);
     const cap = new T.Mesh(new T.BoxGeometry(b.hx * 2 + 0.04, 0.04, b.hz * 2 + 0.06), new T.MeshLambertMaterial({ color: 0x6e5a40 })); cap.position.set(b.cx, b.h, b.cz);
@@ -313,7 +325,6 @@
       if (f % 2 === 0) {
         moveCam(cam, rig, pos, yaw, cur, DT * 2);
         boreLaser(rig, tgs);
-        G.Level.updateLights(map, G.R.camera.position);
         G.R.render();
         await frameOut(seg, k, { t, str, st, rig, load, wdef });
       }
@@ -417,6 +428,7 @@
     await fetch('/rec/frame', { method: 'POST', body: blob });
   };
   async function main() {
+    await waitModels();
     buildLevel();
     try {
       const url = Q.get('w') || '/gym/runs/base/bodypolicy.json';
@@ -447,5 +459,15 @@
     log('results ' + JSON.stringify(results));
     status('done');
   }
-  window.addEventListener('load', () => main().catch((e) => { log('error ' + e.stack); status('error: ' + e.message); }));
-})();
+  // the models (the bundle: the bodies, the guns' packs), as the game waits for them before a level
+  async function waitModels() {
+    const B = G.Bundles;
+    status('loading the models...');
+    if (B.state().phase === 'idle' || B.state().phase === 'failed') B.start();
+    await new Promise((r) => { const ok = () => B.state().phase !== 'loading' && B.state().phase !== 'idle'; if (ok()) return r(); B.onChange(() => { if (ok()) r(); }); });
+    if (B.state().phase !== 'ready') log(`models: the bundle ${B.state().phase}`);
+    await Promise.all(G.Humans.ids.map((id) => G.Humans.ensure(id)));
+    await G.GunModels.preload(REEL.filter((s) => s.wpn).map((s) => G.Gunsmith.fromCode(s.wpn)));
+  }
+  main().catch((e) => { log('error ' + e.stack); status('error: ' + e.message); });
+}

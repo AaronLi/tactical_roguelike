@@ -197,14 +197,14 @@ torch, and checks they agree.
 
 ## The killhouse (a video of a policy in the game)
 
-**Not ported yet.** The killhouse was built on the game as it was before its files became modules (script tags,
-`js/render.js`, `Level.layWarehouse`); it doesn't run on the current game. Until it's moved over, watch a policy in
-a real level with `?bodypolicy` / `?bodypolicy=mj`.
-
-`gym/demo/` takes a suspect through a plywood shoot house with pop-up steel targets, in the game's own engine: the
-level builder (`js/level.js`, on a custom plan), the renderer (`js/render.js`), the rig, body and controller, and
-the gun models. The suspect walks the route, targets flip up, and they shoot with the host's firing rule from the
-simulated muzzle along the simulated bore (shown as a red laser), so the hits are what the body's aim earned.
+`gym/demo/` takes a suspect through a plywood shoot house with pop-up steel targets, in the game's own engine. The
+page boots the module game as `index.html` does (`dist/js/main.js`, so build it first with `npx tsc -p .` at the root;
+`index.html`'s markup is pulled in and hidden, because the game's init expects it), stops the game's own loop, and
+steps and draws the killhouse itself. The level is `Level.generate` on the warehouse theme, its layout the killhouse's
+plan (in place of `Level.layWarehouse`) with no furniture. It's drawn by the renderer (`js/render.ts`), with the rig,
+body, controller and gun models. The suspect walks the route, targets flip up, and they shoot with the host's firing
+rule from the simulated muzzle along the simulated bore (shown as a red laser), so the hits are what the body's aim
+earned.
 Eleven segments:
 
 1. full strength with an AK and plates
@@ -218,7 +218,7 @@ Eleven segments:
    learned
 11. bleeding out into a collapse
 
-The barricade is a real prop (`map.props`), so bodies collide with it and rounds and sight stop at it. On top of the
+The barricade is a solid in the level's world (`js/world.ts`), so bodies collide with it and rounds and sight stop at it. On top of the
 host's rule, a shot also needs the muzzle to have a clear line, so nobody fires into their own cover coming up.
 
 ```bash

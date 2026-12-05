@@ -2,34 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<base href="/"><!-- (the game fetches its files from the root: assets/...) -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Killhouse: body control</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0b0d10; overflow: hidden; color: #ddd; font: 13px system-ui, sans-serif; }
   #out { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; display: block; }
-  canvas#c { display: none; }
+  canvas#c, #game { display: none !important; }
   #status { position: absolute; left: 8px; bottom: 6px; opacity: 0.7; }
 </style>
 </head>
 <body>
 <canvas id="out" width="1280" height="720"></canvas>
 <div id="status">loading...</div>
-<!-- the game's own engine: the same scripts, in the same order, as index.html (only what a body in a level needs) -->
-<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
-<script src="/js/util.js"></script>
-<script src="/js/data.js"></script>
-<script src="/js/parts.js"></script>
-<script src="/js/gear.js"></script>
-<script src="/js/level.js"></script>
-<script src="/js/furniture.js"></script>
-<script src="/js/render.js"></script>
-<script src="/js/gunmodels.js"></script>
-<script src="/js/body.js"></script>
-<script src="/js/rig.js"></script>
-<script src="/js/bodypolicy.js"></script>
-<script src="/js/mjbody.js"></script>
-<script src="/js/mjsuspect.js"></script>
-<script src="/js/mjpolicy.js"></script>
-<script src="killhouse.js"></script>
+<!-- the game's own engine: the page boots the module game (dist/js) itself, under the markup it reaches for (index.html's, hidden) -->
+<div id="game" hidden></div>
+<script type="module" src="gym/demo/killhouse.js"></script>
 </body>
 </html>
