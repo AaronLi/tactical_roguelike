@@ -25,6 +25,7 @@ import mujoco_warp as mjw
 
 from .mjgpu import qmul, qconj, qrot, rotvec, from_rotvec, yaw_quat
 from .mirror import Layout, JointMap
+from .terrain import Terrain, KINDS, LEVELS, HALF, START, SCAN_X, SCAN_F
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GYM = os.path.normpath(os.path.join(HERE, '..'))
@@ -38,12 +39,14 @@ FILT = 0.03             # the action's low-pass filter, its time constant (s)
 GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
 # the reward's weights (§4.2). energy: its full weight, reached as env.energy_k goes 0 to 1 (the trainer's ramp)
-W = dict(vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, fall=10.0)
+W = dict(vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, fall=10.0)
 EFFORT = 0.3            # the energy term's activation part: 0.3 x the mean over joints of (torque / its limit)^2
 # the stages (§6): commands, the assist (up and upright on the pelvis) and the pull (toward the commanded velocity)
 STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=False),
           dict(name='walk, helped', vmin=0.4, vmax=1.2, side=0.0, turn=0.0, still=0.0, pull=1.0, dr=False),
-          dict(name='walk, alone', vmin=0.0, vmax=1.8, side=0.3, turn=1.0, still=0.1, pull=0.0, dr=True)]
+          dict(name='walk, alone', vmin=0.0, vmax=1.8, side=0.3, turn=1.0, still=0.1, pull=0.0, dr=True),
+          # (the design's stage 4: the terrain tiles, each walker kept heading across its tile by a steering command)
+          dict(name='terrain', vmin=0.4, vmax=1.2, side=0.0, turn=0.0, still=0.05, pull=0.0, dr=True, terrain=True)]
 
 
 def node(js):
@@ -59,8 +62,10 @@ def rot6(q):
 
 
 class WalkGpuEnv:
-    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0):
+    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
+        self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
+        self.T = Terrain(device)
         dv = self.dev
         self.gen = torch.Generator(device=dv); self.gen.manual_seed(seed)
         # ---- the body, as the game makes it
@@ -70,6 +75,7 @@ class WalkGpuEnv:
             j['qa'], j['da'] = qa, da; qa += j['nq']; da += j['nv']
         self.J = J
         xml = open(os.path.join(GYM, 'mujoco', 'walker.xml')).read()
+        if self.terrain: xml = self.T.xml(xml)  # (every tile's boxes in the one world)
         mjm = mujoco.MjModel.from_xml_string(xml)
         for j in J:
             if not j.get('passive'): mjm.dof_damping[j['da']:j['da'] + j['nv']] = j['kv']
@@ -95,7 +101,7 @@ class WalkGpuEnv:
             return wp.to_torch(getattr(self.m, field))
         self.bmass, self.binert, self.gfric = batch('body_mass'), batch('body_inertia'), batch('geom_friction')
         self.bmass0, self.binert0, self.gfric0 = self.bmass[0].clone(), self.binert[0].clone(), self.gfric[0].clone()
-        self.fric_g = torch.tensor([mjm.geom(nm).id for nm in ('floor', 'heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
+        self.fric_g = torch.tensor([g for g in range(mjm.ngeom) if mjm.geom_bodyid[g] == 0] + [mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
         self.bid = {mjm.body(i).name: i for i in range(mjm.nbody)}
         self.gid = {nm: mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')}
         # ---- the actuated joints: hinges and balls, in J order (the action's order: mirror.py JointMap.act)
@@ -131,6 +137,7 @@ class WalkGpuEnv:
         mo = Layout().scalar(1).vec(1).vec(1).axial(1).piece(*jq).piece(*jm.v())
         mo.piece(ma.perm, ma.sign).piece(ma.perm, ma.sign)  # (the last action, the filtered command)
         mo.scalar(1).neg(2).swap(2).scalar(1)                # (the command: forward, side, turn; the clock; standing still)
+        mo.grid(len(SCAN_F), len(SCAN_X)).swap(3)            # (the height scan; the ground under each foot's heel, sole and forefoot)
         self.OBS = mo.size
         self.mo, self.ma = mo, ma
         self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale)
@@ -138,6 +145,8 @@ class WalkGpuEnv:
         self.ey = torch.tensor([0.0, 1.0, 0.0], device=dv); self.enz = torch.tensor([0.0, 0.0, -1.0], device=dv)
         self.alpha = 1 - math.exp(-DT / FILT)
         self.energy_k = 0.0  # (the energy term's share of its weight: the trainer ramps it)
+        self.foot_gs = torch.tensor([self.gid[nm] for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
+        self.foot_r = torch.tensor([0.035, 0.03, 0.03] * 2, device=dv)  # (each foot geom's centre above its lowest point)
         self.foot_x = torch.tensor([self.H.index(i) for i, j in enumerate(J) if j['name'] in ('footL_x', 'footR_x')], device=dv)
         self._alloc()
         self.set_stage(stage)
@@ -156,7 +165,15 @@ class WalkGpuEnv:
         self.fric = torch.ones(n, device=dv); self.mscale = torch.ones(n, device=dv)
         nb = self.mjm.nbody
         self.head_p, self.head_v, self.head_q, self.xi_prev = z(3), z(3), z(4), z(nb, 3)
-        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom')
+        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support')
+        # the terrain: each walker's tile kind (fixed; a fifth on the flat), its difficulty (moves with success), where it started
+        L_ = torch.long
+        if self.terrain:
+            self.kind = torch.where(self._rand(n) < 0.2, 0, 1 + (self._rand(n) * (len(KINDS) - 1)).long().clamp(max=len(KINDS) - 2)).to(L_)
+            self.level = (self._rand(n) * 4).long()
+        else:
+            self.kind = torch.zeros(n, dtype=L_, device=dv); self.level = torch.zeros(n, dtype=L_, device=dv)
+        self.zstart = z()
         self.ms = {k: z() for k in self.MS}
         # what the captured physics reads (tensors only: a number read inside the graph is frozen at capture)
         self.S = dict(th=z(len(self.H)), tb=z(len(self.B), 4), kh=z(len(self.H)), kb=z(len(self.B)), fh=z(len(self.H)), fb=z(len(self.B)),
@@ -186,7 +203,14 @@ class WalkGpuEnv:
         if idx.numel() == 0: return
         k, dv = idx.numel(), self.dev
         q = self.qpos0.expand(k, -1).clone()
-        yaw = (self._rand(k) * 2 - 1) * math.pi
+        if self.terrain:  # (at the head of its tile, facing across it)
+            tile = self.kind[idx] * LEVELS + self.level[idx]
+            o = self.T.origin[tile]
+            q[:, 0] += o[:, 0]; q[:, 2] += o[:, 1] + START; q[:, 1] += self.T.y0[tile]
+            yaw = (self._rand(k) * 2 - 1) * 0.3
+        else:
+            yaw = (self._rand(k) * 2 - 1) * math.pi
+        self.zstart[idx] = q[:, 2]
         q[:, 3:7] = yaw_quat(yaw)
         # (a little off the neutral pose: the hinges a few degrees, the balls a small turn)
         for i in self.Ho:
@@ -217,6 +241,7 @@ class WalkGpuEnv:
     def reset(self):
         self._reset(torch.arange(self.n, device=self.dev))
         mjw.kinematics(self.m, self.d)
+        if self.terrain: self._steer()
         return self._observe()
 
     # ------------------------------------------------------------------ physics
@@ -301,6 +326,14 @@ class WalkGpuEnv:
         yaw = torch.atan2(-f[:, 0], -f[:, 2])
         return yaw, yaw_quat(yaw)
 
+    def _steer(self):
+        """On the terrain, the turn command keeps each walker heading across its tile and back toward its middle (as the
+        game's path follower turns a waypoint into a turn rate)."""
+        yaw, _ = self._heading()
+        dx = self.qpos[:, 0] - self.T.origin[self.tile, 0]
+        err = torch.remainder((0.3 * dx).clamp(-0.4, 0.4) - yaw + math.pi, 2 * math.pi) - math.pi
+        self.cmd[:, 2] = torch.where(self.still > 0.5, torch.zeros_like(err), (1.5 * err).clamp(-1, 1))
+
     def _clock(self):
         """sin and cos of each leg's phase (the right half a cycle on), and how much each leg is in stance (smooth, duty 0.6)."""
         ph = torch.stack([self.phase, self.phase + 0.5], -1) * 2 * math.pi
@@ -328,19 +361,41 @@ class WalkGpuEnv:
         if noise and self.st['dr']:
             jq = jq + (self._rand(n, jq.shape[1]) * 2 - 1) * 0.01; jv = jv + (self._rand(n, jv.shape[1]) * 2 - 1) * 0.1
         sc, _ = self._clock()
-        return torch.cat([qp[:, 1:2], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None]], -1)
+        grid, gp = self._scan_ground()
+        fg = self._ground(self.gxpos[:, self.foot_gs, 0], self.gxpos[:, self.foot_gs, 2])
+        scan = torch.cat([grid, fg], -1) - qp[:, 1:2]
+        if noise and self.st['dr']:  # (§4.4: each point ±2 cm, the whole scan ±3 cm)
+            scan = scan + (self._rand(n, scan.shape[1]) * 2 - 1) * 0.02 + (self._rand(n, 1) * 2 - 1) * 0.03
+        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5)], -1)
+
+    @property
+    def tile(self): return self.kind * LEVELS + self.level
+
+    def _ground(self, x, z, tile=None):
+        """The ground under world points [n, P] (each walker on its own tile, or on these; 0 on the flat floor)."""
+        if not self.terrain: return torch.zeros_like(x)
+        return self.T.ground(self.tile if tile is None else tile, x, z)
+
+    def _scan_ground(self):
+        """The ground under the height scan's grid (the heading frame about the pelvis) and under the pelvis."""
+        qp = self.qpos; yaw, _ = self._heading()
+        lx, lz = self.T.scan_local[:, 0], self.T.scan_local[:, 2]
+        c, s = yaw.cos()[:, None], yaw.sin()[:, None]
+        px = qp[:, 0:1] + lx * c + lz * s; pz = qp[:, 2:3] - lx * s + lz * c
+        g = self._ground(torch.cat([px, qp[:, 0:1]], -1), torch.cat([pz, qp[:, 2:3]], -1))
+        return g[:, :-1], g[:, -1]
 
     def _feet(self):
-        g = self.gid
-        def foot(s):
-            h = torch.stack([self.gxpos[:, g['heel' + s], 1] - 0.035, self.gxpos[:, g['sole' + s], 1] - 0.03, self.gxpos[:, g['fore' + s], 1] - 0.03], -1)
-            return h.min(-1).values, self.gxpos[:, g['sole' + s]], self.gxpos[:, g['fore' + s], 1] - 0.03
-        hl, pl, fl = foot('L'); hr, pr, fr = foot('R')
-        return torch.stack([hl, hr], -1), torch.stack([pl, pr], 1), torch.stack([fl, fr], -1)
+        """Each foot's lowest point above the ground under it, its sole's position, its forefoot above the ground, its heel
+        above the ground; the ground under its heel, sole and forefoot ([n, 2, 3])."""
+        gp = self.gxpos[:, self.foot_gs]                                   # [n, 6, 3]
+        gnd = self._ground(gp[..., 0], gp[..., 2])                         # [n, 6]
+        h = (gp[..., 1] - self.foot_r - gnd).view(-1, 2, 3)
+        return h.min(-1).values, gp[:, [1, 4]], h[..., 2], h[..., 0], gnd.view(-1, 2, 3)
 
     @property
     def priv(self):
-        low, _, _ = self._feet()
+        low = self._feet()[0]
         down = (low < 0.02).float()
         return torch.cat([torch.full((self.n, 1), self.assist, device=self.dev), self.kps[:, None], self.fs[:, None], down[:, 0:1], down[:, 1:2], low[:, 0:1], low[:, 1:2],
                           torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev), self.fric[:, None], self.lat.float()[:, None], self.mscale[:, None]], -1)
@@ -380,8 +435,10 @@ class WalkGpuEnv:
         r_vel = torch.exp(-ev / 0.25); r_turn = torch.exp(-ew / 0.5)  # (legged_gym's widths, not the design's 0.25 m/s: at 0.25 a standing walker told 0.8 m/s gets e^-10, nothing to climb)
         chest_up = qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3))[:, 1].clamp(-1, 1)
         r_up = 1 - torch.acos(chest_up) / math.pi
-        low, sole, fore = self._feet()
+        low, sole, fore, heel, g3 = self._feet()
         down = (low < 0.02).float()
+        # foot support (§4.2): a foot down with some of its heel, sole or forefoot over a drop (half off a step)
+        p_support = (down * ((g3.amax(-1, keepdim=True) - g3) > 0.03).float().mean(-1)).sum(-1)
         vfoot = (sole - self.feet_prev) / DT; vfoot = torch.where(self.fresh[:, None, None], torch.zeros_like(vfoot), vfoot)
         self.feet_prev.copy_(sole)
         self.fresh2 = self.fresh | self.fresh_1; self.fresh_1 = self.fresh.clone()  # (just reset, or one decision since: no acceleration yet)
@@ -413,33 +470,45 @@ class WalkGpuEnv:
         stale = self.fresh2
         p_head = torch.where(stale, torch.zeros_like(p_head), p_head); p_angmom = torch.where(stale, torch.zeros_like(p_angmom), p_angmom)
         self.head_v.copy_(torch.where(self.fresh[:, None], torch.zeros_like(hv), hv)); self.head_p.copy_(hp); self.head_q.copy_(hq); self.xi_prev.copy_(self.xipos)
-        heel_down = torch.stack([self.gxpos[:, self.gid['heelL'], 1], self.gxpos[:, self.gid['heelR'], 1]], -1) - 0.035 < 0.02
-        head = self.xpos[:, self.bid['neck'], 1] + 0.19
+        heel_down = heel < 0.02
+        _, gpel = self._scan_ground() if self.terrain else (None, torch.zeros(n, device=dv))
+        head = self.xpos[:, self.bid['neck'], 1] + 0.19 - gpel  # (above the ground under the pelvis)
         fell = (head < 0.75) | (chest_up < 0.3)
         rew = (W['vel'] * r_vel + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * p_energy
-               - W['head'] * p_head - W['angmom'] * p_angmom)
+               - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support)
         self.fresh.zero_()
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
-        trunc = (self.t >= EP_LEN) & ~fell
+        prog = self.zstart - qp[:, 2]  # (across the tile: forward is -z)
+        crossed = (prog >= 2 * START) if self.terrain else torch.zeros_like(fell)
+        off = ((qp[:, 0] - self.T.origin[self.tile, 0]).abs() > HALF + 0.2) if self.terrain else torch.zeros_like(fell)
+        trunc = ((self.t >= EP_LEN) | crossed | off) & ~fell
         done = fell | trunc
         # ---- episode metrics
         ms = self.ms
         ms['ret'] += rew; ms['verr'] += ev.sqrt(); ms['werr'] += ew.sqrt(); ms['cot_w'] += S['work']; ms['cot_d'] += fwd.clamp_min(0) * DT; ms['len'] += 1
         ms['effort'] += S['effort']; ms['ankle'] += S['ankle']; ms['head'] += p_head; ms['angmom'] += p_angmom
         ms['heel'] += (heel_down & (down > 0.5)).float().sum(-1); ms['stance'] += down.sum(-1)  # (of the time a foot's down, the share its heel is)
+        ms['dcmd'] += self.cmd[:, 0] * DT; ms['support'] += p_support
         info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean(), 'energy': p_energy.mean(),
-                'head': p_head.mean(), 'angmom': p_angmom.mean()}
+                'head': p_head.mean(), 'angmom': p_angmom.mean(), 'support': p_support.mean()}
         if done.any():
             idx = done.nonzero().squeeze(-1)
             info['final_obs'] = self._observe(noise=False)
             L = ms['len'][idx]
             info['ep'] = dict(len=L, fell=fell[idx].float(), verr=ms['verr'][idx] / L, werr=ms['werr'][idx] / L, ret=ms['ret'][idx],
                               cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
-                              effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L)
+                              effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L,
+                              crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L)
+            if self.terrain:  # (the curriculum: across, a level up (from the top, anywhere); fallen or well short, a level down)
+                up = crossed[idx]; dn = (fell[idx] | (prog[idx] < 0.5 * ms['dcmd'][idx])) & ~up
+                lv = self.level[idx] + up.long() - dn.long()
+                lv = torch.where(lv >= LEVELS, (self._rand(idx.numel()) * LEVELS).long(), lv).clamp(0, LEVELS - 1)
+                self.level[idx] = torch.where(self.kind[idx] == 0, self.level[idx], lv)
             self._reset(idx)
         # new commands now and then
         nc = (self.tcmd <= 0).nonzero().squeeze(-1)
         if nc.numel(): self._commands(nc)
+        if self.terrain: self._steer()
         obs = self._observe()
         return obs, rew, done, info

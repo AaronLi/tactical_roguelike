@@ -2,14 +2,19 @@
 states and, beside them, their mirror images (bodygym/mirror.py's qpos and qvel maps, the commands, the clock and the
 last actions mirrored). The mirrored states' observations must be the mirror of the originals', and a step with
 mirrored actions must give the same rewards and keep the two worlds mirror images. Exits 1 on a failure.
-    python test/walkmirror.py            (from gym/; the built game: npx tsc -p . at the root)"""
+    python test/walkmirror.py            (from gym/; the built game: npx tsc -p . at the root)
+    python test/walkmirror.py --terrain  (the same on the stairs tiles: each mirror reflected about its tile's middle)"""
 import os, sys
 import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from bodygym.walkgpu import WalkGpuEnv  # noqa: E402
 
 K = 64
-env = WalkGpuEnv(n=2 * K, graphs=False, stage=2)
+TER = '--terrain' in sys.argv
+env = WalkGpuEnv(n=2 * K, graphs=False, stage=3 if TER else 2)
+if TER:  # (every pair on a stairs tile, the same difficulty)
+    from bodygym.terrain import KINDS, LEVELS  # noqa: E402
+    env.kind[:] = KINDS.index('stairs'); env.level[:K] = torch.arange(K, device='cuda') % LEVELS; env.level[K:] = env.level[:K]
 env.reset()
 g = torch.Generator(device='cuda'); g.manual_seed(5)
 R = lambda *s: torch.rand(*s, device='cuda', generator=g) * 2 - 1
@@ -31,11 +36,21 @@ for j in env.J:
         from bodygym.mjgpu import from_rotvec
         q[:, j['qa']:j['qa'] + 4] = from_rotvec(R(K, 3) * 0.3)
 q[:, 0] = R(K) * 3; q[:, 2] = R(K) * 3; q[:, 1] = env.h0 + 0.02
+if TER:  # (somewhere on the flight, standing on the ground there)
+    ox, oz = env.T.origin[env.tile[:K], 0], env.T.origin[env.tile[:K], 1]
+    q[:, 0] = ox + R(K) * 1.5; q[:, 2] = oz + R(K) * 3
+    q[:, 1] = env._ground(q[:, 0:1], q[:, 2:3], env.tile[:K])[:, 0] + env.h0 + 0.02
 v[:] = R(K, env.mjm.nv) * 0.5
 env.qpos[:K] = q; env.qvel[:K] = v
+if TER:  # (lifted until both feet are clear of the steps: no walker starting inside a box)
+    import mujoco_warp as mjw  # noqa: E402
+    env.qpos[:K] = q; mjw.kinematics(env.m, env.d)
+    q[:, 1] += (0.01 - env._feet()[0][:K].min(-1).values).clamp_min(0); env.qpos[:K] = q
 env.qpos[K:] = Mq(q); env.qvel[K:] = Mv(v)
+if TER: env.qpos[K:, 0] += 2 * ox
 for nm in ('last', 'filt', 'prev_act'):
     x = getattr(env, nm); x[:K] = R(K, env.ACT); x[K:] = env.act_mirror(x[:K])
+env.zstart[K:] = env.zstart[:K]
 env.cmd[:K] = torch.stack([R(K).abs() * 1.5, R(K) * 0.3, R(K)], -1); env.cmd[K:] = env.cmd[:K] * torch.tensor([1.0, -1.0, -1.0], device='cuda')
 env.freq[K:] = env.freq[:K]
 env.phase[:K] = R(K).abs(); env.phase[K:] = (env.phase[:K] + 0.5) % 1.0
@@ -68,10 +83,16 @@ for nm, m in (('observation', env.obs_mirror), ('action', env.act_mirror)):
 # three steps: mirrored actions, the same rewards (the head and spin terms from the third), mirror-image worlds
 for k in range(3):
     a = R(K, env.ACT) * 0.5
+    if TER: env.cmd[K:, 2] = -env.cmd[:K, 2]  # (the steering: mirrored)
     _, rew, done, info = env.step(torch.cat([a, env.act_mirror(a)]))
-    dr = (rew[:K] - rew[K:]).abs().max()
-    dq = (env.qpos[K:] - Mq(env.qpos[:K])).abs().max()
-    check(f'step {k + 1}: mirrored steps give the same rewards', dr < 1e-3, f'max {float(dr):.1e}  (energy {float(info["energy"]):.3f} head {float(info["head"]):.3f} angmom {float(info["angmom"]):.3f})')
-    check(f'step {k + 1}: ... and keep the worlds mirror images', dq < 1e-3, f'qpos max {float(dq):.1e}')
+    dr = (rew[:K] - rew[K:]).abs(); mq = Mq(env.qpos[:K])
+    if TER: mq[:, 0] += 2 * ox
+    dq = (env.qpos[K:] - mq).abs().amax(-1)
+    if TER:  # (a foot on a step's edge: box-on-box contact isn't exactly mirror-symmetric, so a few worlds part, more each step; 80% must not)
+        ok_ = (dq < 1e-3) & (dr < 1e-3)
+        check(f'step {k + 1}: mirrored steps on the stairs: same rewards and mirror-image worlds', float(ok_.float().mean()) >= 0.8, f'{int(ok_.sum())} of {K} worlds')
+    else:
+        check(f'step {k + 1}: mirrored steps give the same rewards', float(dr.max()) < 1e-3, f'max {float(dr.max()):.1e}  (energy {float(info["energy"]):.3f} head {float(info["head"]):.3f} angmom {float(info["angmom"]):.3f})')
+        check(f'step {k + 1}: ... and keep the worlds mirror images', float(dq.max()) < 1e-3, f'qpos max {float(dq.max()):.1e}')
 print('all passed' if not fails else f'{len(fails)} failed')
 sys.exit(1 if fails else 0)

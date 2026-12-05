@@ -23,6 +23,7 @@ import torch
 import torch.nn as nn
 
 from .walkgpu import WalkGpuEnv, STAGES, EP_LEN, DT
+from .terrain import KINDS
 from .ppo_mj import TorchNorm
 
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
@@ -51,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -70,7 +71,8 @@ class Episodes:
                     surv20=float(np.mean(L >= EP_LEN)), verr=float(np.mean(self.d['verr'])), werr=float(np.mean(self.d['werr'])),
                     ret=float(np.mean(self.d['ret'])), cot=float(np.median(cot)) if len(cot) else float('nan'),
                     effort=float(np.mean(self.d['effort'])), ankle=float(np.mean(self.d['ankle'])), heel=float(np.mean(np.array(self.d['heel'])[walk])) if walk.any() else float('nan'),
-                    head=float(np.mean(self.d['head'])), angmom=float(np.mean(self.d['angmom'])))
+                    head=float(np.mean(self.d['head'])), angmom=float(np.mean(self.d['angmom'])), support=float(np.mean(self.d['support'])),
+                    crossed={int(k): float(np.mean(np.array(self.d['crossed'])[np.array(self.d['kind']) == k])) for k in set(self.d['kind'])})
 
 
 def main():
@@ -122,15 +124,25 @@ def main():
         print(f'resumed {ck}: update {update}, {total:,} steps, stage {stage}, assist {assist:.2f}', flush=True)
     elif a.init:
         s = torch.load(a.init, map_location=dev, weights_only=False)
-        sd = s['agent']; k0 = 'critic.0.weight'; p0 = sd[k0].shape[1] - s['obs']
-        if p0 < env.PRIV:  # (new extras: their inputs start at zero weight, the critic as it was)
-            wgt = torch.zeros(sd[k0].shape[0], env.OBS + env.PRIV, device=dev); wgt[:, :sd[k0].shape[1]] = sd[k0]; sd[k0] = wgt
-        agent.load_state_dict(sd); norm.load(s['norm']); ret_var.load(s['ret'])
-        pn = s['pnorm']; pnorm.mean[:p0] = torch.as_tensor(pn['mean'], device=dev); pnorm.var[:p0] = torch.as_tensor(pn['var'], device=dev); pnorm.count = pn['count']
+        # (inputs added since, at the ends of the observation and of the critic's extras, start at zero weight: the
+        # networks as they were; their norms start at a guess (the height scan's: about the pelvis's height below))
+        sd = s['agent']; o0 = s['obs']; p0 = sd['critic.0.weight'].shape[1] - o0
+        wa = torch.zeros(sd['actor.0.weight'].shape[0], env.OBS, device=dev); wa[:, :o0] = sd['actor.0.weight']; sd['actor.0.weight'] = wa
+        wc0 = sd['critic.0.weight']; wc = torch.zeros(wc0.shape[0], env.OBS + env.PRIV, device=dev)
+        wc[:, :o0] = wc0[:, :o0]; wc[:, env.OBS:env.OBS + p0] = wc0[:, o0:]; sd['critic.0.weight'] = wc
+        agent.load_state_dict(sd); ret_var.load(s['ret'])
+        for nm_, tn, k0, guess in ((norm, s['norm'], o0, (-0.95, 0.09)), (pnorm, s['pnorm'], p0, (0.0, 1.0))):
+            nm_.mean[:] = guess[0]; nm_.var[:] = guess[1]
+            nm_.mean[:k0] = torch.as_tensor(tn['mean'], device=dev); nm_.var[:k0] = torch.as_tensor(tn['var'], device=dev)
+            nm_.count = min(tn['count'], 5e6) if k0 < nm_.mean.numel() else tn['count']  # (new inputs: let the norms move)
         stage = s['stage'] if a.stage < 0 else a.stage; assist = s['assist']; lr = s['lr']
-        print(f'from {a.init}: update {s["update"]}, {s["total"]:,} steps, stage {stage}; extras {p0} -> {env.PRIV}', flush=True)
+        print(f'from {a.init}: update {s["update"]}, {s["total"]:,} steps, stage {stage}; observation {o0} -> {env.OBS}, extras {p0} -> {env.PRIV}', flush=True)
     if stage >= 2: assist = 0.0
-    e_start = (s.get('e_start', total) if a.resume and os.path.exists(ck) else total) if stage >= 2 else None  # (the energy term's ramp starts with the walking alone)
+    e_start = None
+    if stage >= 2:  # (the energy term's ramp starts with the walking alone; a run from another's checkpoint carries on its ramp)
+        if a.resume and os.path.exists(ck): e_start = s.get('e_start', total)
+        elif a.init and s.get('e_start') is not None: e_start = s['e_start'] - s['total']
+        else: e_start = total
     env.set_stage(stage, assist)
 
     def save(path):
@@ -148,7 +160,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -260,12 +272,15 @@ def main():
         row += ([sm['n'], round(sm['len_s'], 2), round(sm['fall'], 3), round(sm['surv10'], 3), round(sm['surv20'], 3), round(sm['verr'], 3), round(sm['werr'], 3), round(sm['ret'], 1), round(sm['cot'], 3)]
                 if sm else [0] + [''] * 8)
         row += [round(std, 3), round(float(np.mean(kls)), 4), f'{lr:.1e}', round(float(np.mean(vls)), 3), round(float(np.mean(sls)), 4), round(rv / S, 3), round(rc / S, 3)]
-        row += [round(env.energy_k, 3)] + ([round(sm[k], 4) for k in ('effort', 'ankle', 'heel', 'head', 'angmom')] if sm else [''] * 5)
+        row += [round(env.energy_k, 3)] + ([round(sm[k], 4) for k in ('effort', 'ankle', 'heel', 'head', 'angmom', 'support')] if sm else [''] * 6)
+        tr = env.kind > 0
+        row += [round(float(env.level[tr].float().mean()), 2) if env.terrain else '', round(float(np.mean(eps.d['crossed'])), 3) if eps.d['crossed'] else '']
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
                   (f'ep {sm["len_s"]:.1f}s fall {sm["fall"]:.2f} surv10 {sm["surv10"]:.2f} surv20 {sm["surv20"]:.2f} verr {sm["verr"]:.2f} werr {sm["werr"]:.2f} cot {sm["cot"]:.2f} | ' if sm else '') +
                   f'std {std:.2f} kl {np.mean(kls):.4f} lr {lr:.1e} sym {np.mean(sls):.4f} r_vel {rv / S:.2f} r_clock {rc / S:.2f}' +
+                  (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
