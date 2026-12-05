@@ -37,10 +37,10 @@ interface SvMission {
   resp: Map<number, number>; salv: number[]; // (resp: the breach response squads' people, and the hull each is aboard; salv: the salvage taken, by its number)
   vac: Set<number>; sealT: Map<number, number>; doorRooms: Map<number, number[]> | null; vacT: number; armSay: number;
 }
-// A run in space's side of the server, made fresh for every run (freshSpaceSv, from js/server.ts startRun, whichever game the run
+// A run in space's side of the server, made fresh for every run (js/runrules.ts makeRun, from js/server.ts startRun, whichever game the run
 // is): everything it keeps (the board, the ship, the mission, the zone, the battle, what's cached) is made with it, so nothing of
 // one run's is left to answer for the next's, whatever it was left in. Only the squad's ships (the host's fleet) are carried over.
-function makeSpaceSv(carry?: { fleet?: any }) {
+export function makeSpaceSv(carry?: { fleet?: any }) {
   const SD = SpaceData;
   const st = {
     board: { seed: 1, level: 1, picked: [] as number[], done: [] as number[], gone: [] as number[] }, // (gone: flown, done or not: off the board)
@@ -95,12 +95,12 @@ function makeSpaceSv(carry?: { fleet?: any }) {
     st.rank = 1; st.fleet = SD.cleanFleet(fleet || st.fleet); st.seats = {}; st.M = null;
     st.board = { seed: (Math.random() * 2 ** 31) | 0, level: st.rank, picked: [], done: [], gone: [] };
     st.ship = { docked: true, at: null, ctl: null, pose: null, hatch: true };
-    sv.level = 1; sv.team = { ver: 0, items: [] }; sv.arms = {};
+    sv.level = 1; sv.team = { ver: 0, items: [] }; sv.run.arms = {};
     net().broadcast({ t: 'newrun' });
     if (dbg) { sv.toShop(); return; }
     // first everyone's sidearm (the route screen's picker, with no route under it: js/game.ts armsOnly); the base once the
     // whole squad has one (js/server.ts checkArms)
-    sv.route = null; sv.routeMap = null; sv.phase = 'route';
+    sv.run.route = null; sv.run.routeMap = null; sv.phase = 'route';
     for (const p of sv.players.values()) p.ready = false;
     net().broadcast({ t: 'phase', phase: 'route', level: 1, route: null });
     sv.sendRoster();
@@ -159,12 +159,12 @@ function makeSpaceSv(carry?: { fleet?: any }) {
   function warm(k: number, on: boolean) {
     const sv = S(); if (on) nearK.add(k); else nearK.delete(k);
     if (!Z || sv.phase !== 'level' || !st.M) return;
-    const c0 = sv.ctxs.get(k);
+    const c0 = sv.run.ctxs.get(k);
     if (!on) { if (c0) c0.warm = false; return; }
     if (c0) { c0.warm = true; return; }
-    if (k === Z.active || !SD.zone(Z.ms)[k] || [...sv.ctxs.values()].filter((c) => c.warm).length >= 2) return;
+    if (k === Z.active || !SD.zone(Z.ms)[k] || [...sv.run.ctxs.values()].filter((c) => c.warm).length >= 2) return;
     const home = sv.ctxSave(); sv.quiet = true;
-    try { bringUp(k); const c = sv.ctxSave(); c.warm = true; sv.ctxs.set(k, c); } finally { sv.quiet = false; sv.ctxLoad(home); }
+    try { bringUp(k); const c = sv.ctxSave(); c.warm = true; sv.run.ctxs.set(k, c); } finally { sv.quiet = false; sv.ctxLoad(home); }
   }
   function beginIn(ms: SpMission) {
     const sv = S();
@@ -996,7 +996,7 @@ function makeSpaceSv(carry?: { fleet?: any }) {
     if (M.meta) M.blastsWas = (M.meta.blasts || []).map((q) => q.slice());
     M.keep = keepOf();
     if (M.ms.obj === 'visit') (Z.kept = Z.kept || new Map()).set(k, M); else Z.main = M;
-    sv.ctxs.delete(k);
+    sv.run.ctxs.delete(k);
   }
   // ---- the battle (js/svbattle.ts): the zone's, on the server. Made with a boarding mission's level, made again when the level's
   // another of the zone's ships (tboard) or come back to, dropped when the zone's over (home, a new run). Stepped once a server step,
@@ -1015,12 +1015,12 @@ function makeSpaceSv(carry?: { fleet?: any }) {
         const inside = here.filter((q: any) => q.st && q.st.p && !q.st.dd && (() => { const r = sv.roomOf(q.st.p[0], q.st.p[1] || 0, q.st.p[2]); return r >= 0 && M.meta!.hullOf[r] != null; })());
         for (const q of here as any[]) q.lv = inside.includes(q) ? was : undefined;
         (zz.casBy = zz.casBy || {})[was] = casNow(); // (what it cost aboard the ship being left, as it's left)
-        if (inside.length || nearK.has(was)) { const c = sv.ctxSave(); c.warm = nearK.has(was); sv.ctxs.set(was, c); } else putAway(); // (still near it: kept live too, warm)
+        if (inside.length || nearK.has(was)) { const c = sv.ctxSave(); c.warm = nearK.has(was); sv.run.ctxs.set(was, c); } else putAway(); // (still near it: kept live too, warm)
         { // (at once: nothing's drawn over it. Each screen carries the squad's ship across as she is: js/space.ts carry)
           zz.active = k;
-          const live = sv.ctxs.get(k);
+          const live = sv.run.ctxs.get(k);
           if (live) { // (the ship gone to is live already (someone's been left aboard it): it's the loaded level again, and they're with it)
-            sv.ctxs.delete(k); sv.ctxLoad(live); zz.active = k; st.ship.docked = false;
+            sv.run.ctxs.delete(k); sv.ctxLoad(live); zz.active = k; st.ship.docked = false;
             for (const q of sv.players.values() as Iterable<any>) if (q.lv === k) q.lv = undefined;
             sv.toLevel(sv.phaseMsg(true, true)); return;
           }
@@ -1032,7 +1032,7 @@ function makeSpaceSv(carry?: { fleet?: any }) {
   function battle(dt: number) {
     const sv = S(), M = st.M, map = sv.map;
     // (wherever she is in space: the hub (no level of the server's: the page's own), a boarding zone's level, a base's)
-    const kind = (sv as any).run.kind !== 'space' ? null : sv.phase === 'shop' ? 'hub' : sv.phase === 'level' && Z && M && map ? (Z.ms.kind === 'board' ? (M.meta && map.sp && map.sp.hull ? 'board' : null) : 'assault') : null;
+    const kind = (sv as any).run.mode.kind !== 'space' ? null : sv.phase === 'shop' ? 'hub' : sv.phase === 'level' && Z && M && map ? (Z.ms.kind === 'board' ? (M.meta && map.sp && map.sp.hull ? 'board' : null) : 'assault') : null;
     if (!kind) { bat = null; SvBattle.hullReset(); return; } // (her hull: the pilot's page's word again in the next battle)
     const board = kind === 'board' && Z && M ? { Z, M } : null, k = board ? board.Z.active : 0, bmap = kind === 'hub' ? null : map;
     if (!bat || bat.kind !== kind || bat.map !== bmap || bat.k !== k) bat = SvBattle.make(bmap, board ? board.Z.ms : null, k, M ? M.ms : null, st.fleet, bat, kind);
@@ -1040,9 +1040,9 @@ function makeSpaceSv(carry?: { fleet?: any }) {
     const docked = kind === 'hub' ? !!st.ship.docked : !!(M && M.docked);
     if (kind === 'hub' && docked) SvBattle.repair(); // (docked at home: her hull made good, as the page has it)
     // (her helm's: the fleet, the board's anchors, the pods on the hull, docking as the pilot's page asked it to: dock)
-    const hc = { fleet: st.fleet, board: st.board, gone: (i: number) => goneOf(st.board).includes(i), raid: (M && M.raid) || [], done: !!(M && M.done), say: (m: any) => net().broadcast(m), jump: (to: number) => (st.ship.ctl ? jump(to, st.ship.ctl) : false), tboard: (k: number) => tboardTo(k), warm: (k: number, on: boolean) => warm(k, on), ready: (k: number) => !!sv.ctxs.get(k),
+    const hc = { fleet: st.fleet, board: st.board, gone: (i: number) => goneOf(st.board).includes(i), raid: (M && M.raid) || [], done: !!(M && M.done), say: (m: any) => net().broadcast(m), jump: (to: number) => (st.ship.ctl ? jump(to, st.ship.ctl) : false), tboard: (k: number) => tboardTo(k), warm: (k: number, on: boolean) => warm(k, on), ready: (k: number) => !!sv.run.ctxs.get(k),
       docked: kind === 'hub' ? !!st.ship.docked : !!(M && M.docked), at: st.ship.at, near: !!(Z && st.M && (Z.active !== 0 || !!st.M.revisit)), act: Z ? Z.active : 0, site: (M && M.site) || null, dock: (on: boolean, at?: number[]) => { if (st.ship.ctl) dock(on, st.ship.ctl, at); return sv.phase === 'shop' ? !!st.ship.docked : !!(st.M && st.M.docked); }, shipName: (M && M.ms && M.ms.name) || 'THE SHIP', blast: (at: number[], v: number[]) => torpBlast(at, v) };
-    SvBattle.step(bat, dt, sv.stepN, crew, docked, board ? board.Z.zt : 0, (kk) => { const c = sv.ctxs.get(kk); return c ? (c.sv.map as any) || null : null; }, hc); // (a zone ship's level, made: her real hull for the radars)
+    SvBattle.step(bat, dt, sv.stepN, crew, docked, board ? board.Z.zt : 0, (kk) => { const c = sv.run.ctxs.get(kk); return c ? (c.sv.map as any) || null : null; }, hc); // (a zone ship's level, made: her real hull for the radars)
     SvBattle.out(bat, sv.stepN, board ? board.Z.zt : 0, (m) => net().broadcast(m), (b, ch) => net().fast(null, b, ch));
     // (her hull gone, by the server's count: the drive jumps her home by itself, as the pilot's page did (js/space.ts damage))
     if (sv.stepN % 6 === 0 && st.ship.ctl) { const a = SvBattle.flyAck(); if (a) net().fast(st.ship.ctl, new TextEncoder().encode(JSON.stringify({ k: bat.k, s: a.s, h: a.h })).buffer as ArrayBuffer, 5); } // (where the server has her, to her pilot: js/space.ts c2Ack)
@@ -1069,5 +1069,4 @@ function makeSpaceSv(carry?: { fleet?: any }) {
   function ctxLoad(c: any) { if (!c) return; st.M = c.M; if (Z) Z.active = c.active; hostShip = c.hostShip; breachedOf = c.breachedOf; }
   return { battle, battleSum, putAway, ctxSave, ctxLoad, st, offLimits, startRun, populate, crew, restore, tick, handle, left, glass, mayOpen, crewMayOpen, shopMsg, levelMsg, genOf, msMsg, vent };
 }
-export let SpaceSv = makeSpaceSv();
-export function freshSpaceSv() { SpaceSv = makeSpaceSv({ fleet: SpaceSv.st.fleet }); return SpaceSv; }
+export type SpaceSvT = ReturnType<typeof makeSpaceSv>;

@@ -88,7 +88,6 @@ import { Radar } from './radar.js';
 import { RadarView } from './radarview.js';
 import { SuiteView } from './suiteview.js';
 import { SpaceData } from './spacedata.js';
-import { SpaceSv } from './spaceserver.js';
 import { CombatLab } from './combatlab.js';
 import { LabUI } from './labui.js';
 import { SpaceUI } from './spaceui.js';
@@ -113,8 +112,8 @@ import { Zip } from './zip.js';
   sightH, ROUND_LIFE, ballistics, flight, zeroSlope, CLICK, boreTip, ballFor, loadFor, AMMO_RARITY, rollAmmo, ammoOk, roundDef, gearTier, ENEMY_GEAR,
   Gunsmith, Scars, Damage, LevelDesc, World, ShipGen, Furniture, Homes, Level, Materials, SpaceData, Sim, Stickers, Gear, Ballistics, Med, Zip,
   Callsigns, Arsenal, Acoustics, Ambience, GunAudio, Footsteps, Audio, GunMaterials, Models, GunRig, HumanData, Humans, Headgear, FurnSpec, FurnMesh,
-  LightGrid, GpuAo, Probes, EntShadows, ProxyDraw, GunAo, LevelView, Wind, Rig, VMAnim, Highlights, R, Viewmodel, GunModels, Icons, Bolts, Route, Shop, Recorder, SpaceSv, CombatLab, LabUI, Server, ServerHost,
+  LightGrid, GpuAo, Probes, EntShadows, ProxyDraw, GunAo, LevelView, Wind, Rig, VMAnim, Highlights, R, Viewmodel, GunModels, Icons, Bolts, Route, Shop, Recorder, CombatLab, LabUI, Server, ServerHost,
   ServerLink, SmokeFx, Net, Career, CloudConfig, Handling, Loot, Casings, Range, Course, GunsmithUI, Hangar, ZeroUI, ShopUI, InvUI, Touch, Pad, Landing, Prep,
   ShipModel, InteriorCull, SpaceUI, Radar, RadarView, SuiteView, Space, Me, Cloud, MenuShow, Prof, Game, Glare, Views, ShotLog, HUD, Loadout, Demo, DebugStart,
 };
-Object.defineProperty((window as any).G, 'SpaceSv', { get: () => SpaceSv, configurable: true, enumerable: true }); // (made anew each run: js/spaceserver.ts freshSpaceSv)
+Object.defineProperty((window as any).G, 'SpaceSv', { get: () => Server.run.sp, configurable: true, enumerable: true }); // (made anew each run: js/runrules.ts makeRun)

@@ -81,7 +81,7 @@ async function run(sc) {
     if (th < 0) throw new Error('no theme ' + sc.th);
     S.handle({ t: 'startRun', dbg: { classic: true, th, lvl: sc.lvl, seed: sc.seed, leader: !!sc.leader, night: !!sc.night } }, ME);
     if (S.phase !== 'route') throw new Error('not on the route map: ' + S.phase);
-    const opt = G.Route.options(S.routeMap, S.route.path[S.route.path.length - 1])[0];
+    const opt = G.Route.options(S.run.routeMap, S.run.route.path[S.run.route.path.length - 1])[0];
     S.handle({ t: 'pick', n: opt }, ME);
   }
   for (let i = 0; i < 120 && S.phase !== 'level'; i++) advance(0.05);

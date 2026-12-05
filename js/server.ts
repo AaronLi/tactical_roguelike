@@ -18,8 +18,7 @@ import { Stickers } from './stickers.js';
 import { U as G_U } from './util.js';
 import { World } from './world.js';
 import { ServerHost } from './serverhost.js';
-import { SpaceSv, freshSpaceSv } from './spaceserver.js';
-import { Runs, RunRules } from './runrules.js';
+import { Run, makeRun } from './runrules.js';
 import { SpaceNet } from './spacenet.js';
 import { SnapDelta } from './snapdelta.js';
 import { CombatLab } from './combatlab.js';
@@ -48,7 +47,7 @@ interface Loot { id: number; x: number; y: number; z: number; item: any; yaw: nu
 interface Cab { open: boolean; ver: number; items: any[][] }
 interface EnemyBody { id: number; type: EnemyKind; def: EnemyDef; x: number; y: number; z: number; yaw: number; civ: boolean; secured: boolean; rec: Enemy; pre?: boolean } // (the dead, until secured)
 interface ServerReport { incap: number; bleedouts: number; bleedBy: Record<string, number>; arrests: number; rescued: number; civKilled: number; unauth: number; evidence: number; bodies: number; allRescued?: boolean; stronghold?: boolean }
-interface ServerRoute { seed: number; act: number; path: number[]; votes: Record<string, number> }
+export interface ServerRoute { seed: number; act: number; path: number[]; votes: Record<string, number> }
 interface TeamLocker { ver: number; items: any[][] }
 interface WeaponCase { code: string; mag: number; reserve: number; am: any; rl?: string; alt?: { rl: string; n: number; am: string } }
 interface AttachBox { open: boolean; uses: Record<string, { items: string[]; taken: string | null }> }
@@ -81,7 +80,6 @@ export const Server = {
   level: 0,
   seed: 0,
   night: false, // (the level being played is a night level: isNight, as it starts)
-  shopSeed: 0,
   map: null as LvMap | null,
   enemies: new Map<number | string, Enemy>(), // (by id: a number; js/hud.ts looks them up by an id that may be a string)
   cleared: new Map<number, number>(), // (rooms a stack has breached and cleared, by index in map.rooms, and when: a blind ship searches on from them, js/spaceserver.ts)
@@ -102,12 +100,8 @@ export const Server = {
   // made as the run and the level go on (undefined until then)
   stepN: 0, // (the server's steps so far: js/serverhost.ts step)
   clock: undefined as unknown as number, // the level's time, in seconds (set by the level's first tick)
-  route: undefined as ServerRoute | null | undefined,
-  routeMap: undefined as ReturnType<typeof Route.gen> | null | undefined,
   theme: undefined as number | null | undefined,
   leaving: undefined as object | null | undefined, // (set while the screens go black for the next place: overBlack)
-  arms: undefined as Record<string, string> | undefined,
-  stock: undefined as unknown as ShopStock,
   liftT: undefined as number | null | undefined, // the helicopter's spin-up countdown
   report: undefined as unknown as ServerReport,
   evidence: undefined as unknown as Evidence[],
@@ -141,16 +135,15 @@ export const Server = {
     'nadeT', 'noiseT', 'teamT', 'live', 'windT', 'windSend', 'clock', 'report', 'evidence', 'loot', 'bodies', 'glassBroken',
     'glassCracked', 'holes', 'fallen', 'wcase', 'caseOpen', 'cabs', 'abox', 'sbox', 'unitsSeen', 'kickAt', 'aiProp', 'bores', 'team', 'topId',
     'proxies', 'pirFlow', 'civT', 'liftT'] as const,
-  // The other levels live beside the one loaded (ctxs: by the zone ship each is; the loaded one's own is SpaceSv's active), each
+  // The other levels live beside the one loaded (run.ctxs: by the zone ship each is; the loaded one's own is run.sp's active), each
   // stepped in its turn (update), and the messages of whoever's aboard one handled with it loaded (handle). While one's loaded,
   // the players are only those aboard it (lvOf: a player's level, the loaded one's if not set), so its crew sees no one from
   // another, in another's frame. What's sent while it's loaded says which it is (L: js/serverhost.ts broadcast), but for what's
   // everyone's (GLOBAL_T: the space side, the run's; but the squad's ship's pose (spose), which is in its level's frame).
-  ctxs: new Map<number, LvCtx>(),
   quiet: false, // (a level being made ahead (js/spaceserver.ts warm): nobody told, nobody's state touched)
   allPlayers: null as Map<string, Player> | null,
   GLOBAL_T: new Set(['jumpNo', 'sdbgq', 'sdmg', 'smatch', 'sin', 'seats', 'mdone', 'fleet', 'sdock', 'sxpdr', 'strk', 'ssec', 'srcue', 'shit', 'shatch', 'sfire', 'schaff', 'storp', 'sss', 'sev', 'sboom', 'newrun', 'chat', 'phase', 'board', 'ship', 'lobby', 'hello', 'welcome', 'join', 'left', 'ready', 'route', 'shop', 'prof', 'skins', 'stickers', 'labOn', 'labRec', 'labEnd', 'labTk']),
-  curK() { return SpaceSv.ctxSave().active; },
+  curK() { return this.run.sp.ctxSave().active; },
   lvOf(p: Player) { return (p as any).lv == null ? this.curK() : (p as any).lv; },
   // (the players aboard the loaded level only, while fn runs)
   scoped(fn: () => void) {
@@ -161,14 +154,14 @@ export const Server = {
   // fn with level k loaded (and its players), then the one that was loaded back
   inCtx(k: number, fn: () => void) {
     if (k === this.curK()) { this.scoped(fn); return; }
-    const c = this.ctxs.get(k); if (!c) return;
+    const c = this.run.ctxs.get(k); if (!c) return;
     const home = this.ctxSave(); this.ctxLoad(c);
-    try { this.scoped(fn); } finally { const was = this.ctxs.get(k); if (was) { const n = this.ctxSave(); n.warm = was.warm; this.ctxs.set(k, n); } this.ctxLoad(home); } // (unless it was put away meanwhile)
+    try { this.scoped(fn); } finally { const was = this.run.ctxs.get(k); if (was) { const n = this.ctxSave(); n.warm = was.warm; this.run.ctxs.set(k, n); } this.ctxLoad(home); } // (unless it was put away meanwhile)
   },
-  ctxSave(): LvCtx { const sv: Record<string, unknown> = {}, me = this as unknown as Record<string, unknown>; for (const k of this.LVL_KEYS) sv[k] = me[k]; return { sv, sp: SpaceSv.ctxSave() }; },
-  ctxLoad(c: LvCtx) { const me = this as unknown as Record<string, unknown>; for (const k of this.LVL_KEYS) me[k] = c.sv[k]; SpaceSv.ctxLoad(c.sp); },
+  ctxSave(): LvCtx { const sv: Record<string, unknown> = {}, me = this as unknown as Record<string, unknown>; for (const k of this.LVL_KEYS) sv[k] = me[k]; return { sv, sp: this.run.sp.ctxSave() }; },
+  ctxLoad(c: LvCtx) { const me = this as unknown as Record<string, unknown>; for (const k of this.LVL_KEYS) me[k] = c.sv[k]; this.run.sp.ctxLoad(c.sp); },
   reset() {
-    this.players.clear(); this.enemies.clear(); this.ctxs.clear(); this.allPlayers = null;
+    this.players.clear(); this.enemies.clear(); this.allPlayers = null;
     this.phase = 'lobby'; this.level = 0; this.map = null; this.leaving = null;
   },
   roster() {
@@ -191,7 +184,7 @@ export const Server = {
     if (SvNet.myId) SvNet.sendTo(SvNet.myId, { ...m });
   },
   handle(m: NetMsg, from: string) {
-    { const q = (this.allPlayers || this.players).get(from); if (!this.allPlayers && q && this.lvOf(q) !== this.curK() && this.ctxs.has(this.lvOf(q))) { this.inCtx(this.lvOf(q), () => this.handle(m, from)); return; } } // (someone aboard another level: theirs loaded)
+    { const q = (this.allPlayers || this.players).get(from); if (!this.allPlayers && q && this.lvOf(q) !== this.curK() && this.run.ctxs.has(this.lvOf(q))) { this.inCtx(this.lvOf(q), () => this.handle(m, from)); return; } } // (someone aboard another level: theirs loaded)
     const p = this.players.get(from) || (this.allPlayers ? this.allPlayers.get(from) : undefined); // (whoever sent it, even while their level isn't the one loaded)
     switch (m.t) {
       case 'hello': {
@@ -207,9 +200,9 @@ export const Server = {
         // anon: signed in to the cloud saves as a guest (js/cloud.ts; optional: an older client sends nothing, and shows nothing)
         (this.allPlayers || this.players).set(from, { id: from, name, color, animal, look: Sim.cleanLook(m.look), ready: false, st: null, anon: m.anon === 1 ? 1 : 0 });
         SvNet.sendTo(from, {
-          t: 'welcome', id: from, roster: this.roster(), phase: this.phase, level: this.level, spOn: this.run.kind === 'space' ? 1 : 0,
-          sp: this.run.joinMsg(this), // (the game in space: js/spaceserver.ts)
-          seed: this.seed, shopSeed: this.shopSeed, th: this.theme, night: this.night ? 1 : 0, route: this.routeMsg(), stock: this.phase === 'shop' ? this.stock : null,
+          t: 'welcome', id: from, roster: this.roster(), phase: this.phase, level: this.level, spOn: this.run.mode.kind === 'space' ? 1 : 0,
+          sp: this.run.mode.joinMsg(this), // (the game in space: js/spaceserver.ts)
+          seed: this.seed, shopSeed: this.run.shopSeed, th: this.theme, night: this.night ? 1 : 0, route: this.routeMsg(), stock: this.phase === 'shop' ? this.run.stock : null,
           doors: this.map && this.phase === 'level' ? this.map.doors.map((d: Door) => (d.open ? 1 : 0)) : null,
           holes: this.phase === 'level' ? this.holes || null : null, fallen: this.phase === 'level' ? this.fallen || null : null,
           evidence: this.phase === 'level' && this.evidence ? this.evidence.filter((v: Evidence) => !v.taken).map((v: Evidence) => [v.i, v.wpn, v.x, v.z, v.secured ? 1 : 0, v.y || 0]) : null,
@@ -315,12 +308,12 @@ export const Server = {
         break;
       // a vote on the route map for where to go next
       case 'arm': // a player's own sidearm for the run (not a vote: everyone's told who took what)
-        if (p && Arsenal.has(m.id)) { this.arms = this.arms || {}; this.arms[from] = m.id; SvNet.broadcast({ t: 'arms', a: this.arms }); this.checkArms(); }
+        if (p && Arsenal.has(m.id)) { this.run.arms = this.run.arms || {}; this.run.arms[from] = m.id; SvNet.broadcast({ t: 'arms', a: this.run.arms }); this.checkArms(); }
         break;
       case 'pick':
-        if (p && this.phase === 'route' && this.route && this.routeMap && Route.options(this.routeMap!, this.route!.path[this.route!.path.length - 1]).includes(m.n)) {
-          this.route!.votes[from] = m.n;
-          SvNet.broadcast({ t: 'rvotes', v: this.route!.votes });
+        if (p && this.phase === 'route' && this.run.route && this.run.routeMap && Route.options(this.run.routeMap!, this.run.route!.path[this.run.route!.path.length - 1]).includes(m.n)) {
+          this.run.route!.votes[from] = m.n;
+          SvNet.broadcast({ t: 'rvotes', v: this.run.route!.votes });
           this.checkPicks();
         }
         break;
@@ -352,7 +345,7 @@ export const Server = {
       }
       case 'useDoor': {
         const d = this.map && this.phase === 'level' ? this.map.doors[m.i] : null;
-        if (d && p && p.st && Math.hypot(p.st.p[0] - d.x, p.st.p[2] - d.z) < 2.8 && Math.abs(p.st.p[1] - (d.fy || 0)) < 2 && SpaceSv.mayOpen(d, from)) {
+        if (d && p && p.st && Math.hypot(p.st.p[0] - d.x, p.st.p[2] - d.z) < 2.8 && Math.abs(p.st.p[1] - (d.fy || 0)) < 2 && this.run.sp.mayOpen(d, from)) {
           this.setDoor(d.id, !d.open);
           if (d.kind === 'vault' || Level.slides(d)) { // both leaves together
             const partner = d.mirror ? this.map!.doors[d.id - 1] : this.map!.doors[d.id + 1] && this.map!.doors[d.id + 1].mirror ? this.map!.doors[d.id + 1] : null;
@@ -441,12 +434,12 @@ export const Server = {
       case 'cuff': if (p && p.st && this.phase === 'level') this.cuff(m.e, p as LivePlayer, from, m.at); break;
       // the store's shared stock (js/shop.ts take): one off the shelf if there's one left; put back if it couldn't be paid for
       case 'stake': {
-        const ok = p && this.phase === 'shop' && this.stock && this.stock[m.k] > 0;
-        if (ok) { this.stock[m.k]--; SvNet.broadcast({ t: 'stock', s: this.stock }); }
+        const ok = p && this.phase === 'shop' && this.run.stock && this.run.stock[m.k] > 0;
+        if (ok) { this.run.stock[m.k]--; SvNet.broadcast({ t: 'stock', s: this.run.stock }); }
         SvNet.sendTo(from, { t: 'took', q: m.q, ok: ok ? 1 : 0 });
         break;
       }
-      case 'sgive': if (p && this.phase === 'shop' && this.stock && m.k in this.stock) { this.stock[m.k]++; SvNet.broadcast({ t: 'stock', s: this.stock }); } break;
+      case 'sgive': if (p && this.phase === 'shop' && this.run.stock && m.k in this.run.stock) { this.run.stock[m.k]++; SvNet.broadcast({ t: 'stock', s: this.run.stock }); } break;
       case 'secure': if (p && p.st && this.phase === 'level') this.secure(m.i, p as LivePlayer, from); break;
       // ---- the host's own word, from its own screen (never anyone else's: from is who the message came from)
       // the lobby's Deploy (and a debug start's, js/debugstart.ts: dbg, what it wants of the first level), the game over table's New Run
@@ -467,7 +460,7 @@ export const Server = {
       }
       // the F9 readout's look at a suspect (js/hud.ts): their record as it is here
       case 'eInfo': if (from === SvNet.myId) SvNet.sendTo(from, { t: 'eInfo', id: m.id, e: this.eInfo(m.id) }); break;
-      default: SpaceSv.handle(m, from, p); // (the missions board, the ship, a mission's own things: js/spaceserver.ts)
+      default: this.run.sp.handle(m, from, p); // (the missions board, the ship, a mission's own things: js/spaceserver.ts)
     }
   },
   // A suspect's record (or the dead one's, as they died) for the F9 readout: what it shows, as plain data
@@ -491,60 +484,65 @@ export const Server = {
     SvNet.broadcast({ t: 'chat', id: null, m: p.name + ' left the squad.' });
     this.sendRoster();
     this.checkReady();
-    SpaceSv.left(id);
-    if (this.route) { delete this.route.votes[id]; this.checkPicks(); }
+    this.run.sp.left(id);
+    if (this.run.route) { delete this.run.route.votes[id]; this.checkPicks(); }
     this.checkArms();
   },
 
   // --------------------------------------------------------------- phases
   runMode: 'space' as 'space' | 'classic', // (which game this run is: maritime security, in space, or terrestrial ops; the lobby's pick)
-  run: Runs.space as RunRules, // (that game's rules, js/runrules.ts: wherever the two differ, it's asked)
-  // A run begins, whichever game: the space side made anew (js/spaceserver.ts freshSpaceSv: nothing of the last run's mission, zone
-  // or battle left over, whatever it was left in), and the run's own state here (runFresh); then the game's own first steps.
+  // The run: what's this run's alone (its route, the sidearms picked, the shop's stock, the levels beside the loaded one, the space
+  // side's state) and its game's rules (mode: wherever the two games differ, it's asked), js/runrules.ts. Made new by startRun, so
+  // nothing of one run is left in the next; what's the session's (the players, the net, ids) stays on Server, and the level that's
+  // loaded is LVL_KEYS (swapped as a whole: ctxSave/ctxLoad). Made when first asked for (the modules' load order: a cycle).
+  _run: null as Run | null,
+  get run(): Run { return this._run || (this._run = makeRun('space')); },
+  set run(r: Run) { this._run = r; },
+  // A run begins, whichever game: a new Run (js/runrules.ts makeRun: nothing of the last run's route, stock, mission, zone or battle
+  // left over, whatever it was left in), the loaded level's leftovers cleared (runFresh); then the game's own first steps.
   startRun() {
-    freshSpaceSv(); this.runFresh();
-    this.run = this.runMode === 'classic' ? Runs.classic : Runs.space;
-    SpaceData.setOn(this.run.kind === 'space'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
-    this.run.begin(this);
+    this.run = makeRun(this.runMode, this.run); this.runFresh();
+    SpaceData.setOn(this.run.mode.kind === 'space'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
+    this.run.mode.begin(this);
   },
   // What a run keeps here that a level doesn't put right as it starts (LVL_KEYS are the level's, set in startLevel): put back
-  // as it is when a run starts. (The space side's is made new instead: freshSpaceSv.)
+  // as it is when a run starts. (The space side's is made new instead: freshthis.run.sp.)
   runFresh() {
-    this.ctxs.clear(); this.enemies.clear(); this.cleared.clear(); this.doorUse.clear(); this.contacts.clear(); this.bores.clear();
-    this.extract = { active: false, votes: new Set() }; this.route = null; this.routeMap = null; this.theme = null; this.liftT = null;
+    this.enemies.clear(); this.cleared.clear(); this.doorUse.clear(); this.contacts.clear(); this.bores.clear();
+    this.extract = { active: false, votes: new Set() }; this.theme = null; this.liftT = null;
   },
   // ---------------------------------------------------------------- the route map
   // Before each level the squad picks where to go on the act's map (a new map every ten levels, the last
   // the boss). Everyone votes; when all have, the most votes wins (a tie is settled at random).
   toRoute() {
     const act = Route.actOf(this.level);
-    if (!this.route || this.route.act !== act) {
-      this.route = { seed: (Math.random() * 2 ** 31) | 0, act, path: [], votes: {} };
-      this.routeMap = Route.gen(this.route.seed, act);
+    if (!this.run.route || this.run.route.act !== act) {
+      this.run.route = { seed: (Math.random() * 2 ** 31) | 0, act, path: [], votes: {} };
+      this.run.routeMap = Route.gen(this.run.route.seed, act);
     }
-    this.route.votes = {};
+    this.run.route.votes = {};
     this.phase = 'route';
     for (const p of this.players.values()) p.ready = false;
     SvNet.broadcast({ t: 'phase', phase: 'route', level: this.level, route: this.routeMsg() });
     this.sendRoster();
   },
-  routeMsg() { return this.route ? { seed: this.route.seed, act: this.route.act, path: this.route.path, votes: this.route.votes } : null; },
+  routeMsg() { return this.run.route ? { seed: this.run.route.seed, act: this.run.route.act, path: this.run.route.path, votes: this.run.route.votes } : null; },
   // The game in space: a run starts on the sidearm picker alone (js/spaceserver.ts startRun), and goes to the base once all the
   // squad have picked theirs.
   checkArms() {
-    if (!this.run.armsFirst || this.phase !== 'route' || this.route || !this.players.size || this.leaving) return;
-    for (const id of this.players.keys()) if (!(this.arms && this.arms[id])) return;
+    if (!this.run.mode.armsFirst || this.phase !== 'route' || this.run.route || !this.players.size || this.leaving) return;
+    for (const id of this.players.keys()) if (!(this.run.arms && this.run.arms[id])) return;
     this.overBlack(() => this.toShop());
   },
   checkPicks() {
     if (this.phase !== 'route' || !this.players.size || this.leaving) return;
-    for (const id of this.players.keys()) if (this.route!.votes[id] == null) return;
+    for (const id of this.players.keys()) if (this.run.route!.votes[id] == null) return;
     const tally: Record<string, number> = {};
-    for (const n of Object.values(this.route!.votes)) tally[n] = (tally[n] || 0) + 1;
+    for (const n of Object.values(this.run.route!.votes)) tally[n] = (tally[n] || 0) + 1;
     const top = Math.max(...Object.values(tally)), best = Object.keys(tally).filter((n) => tally[n] === top);
     const n = +best[Math.floor(Math.random() * best.length)];
-    this.route!.path.push(n);
-    this.theme = this.routeMap!.nodes.get(n)!.th;
+    this.run.route!.path.push(n);
+    this.theme = this.run.routeMap!.nodes.get(n)!.th;
     this.overBlack(() => this.startLevel());
   },
   // Building the next place stalls the host, and it's built before anyone's told: so everyone's screen goes black first
@@ -561,17 +559,17 @@ export const Server = {
   },
   // is the level being played a stronghold (a flag on its route node: js/route.ts)
   isStronghold() {
-    const at = this.route && this.route.path[this.route.path.length - 1], n = this.routeMap && at != null ? this.routeMap.nodes.get(at) : null;
+    const at = this.run.route && this.run.route.path[this.run.route.path.length - 1], n = this.run.routeMap && at != null ? this.run.routeMap.nodes.get(at) : null;
     return !!(n && n.stronghold);
   },
   // and a night level (its lights out: js/level.ts nightify)
   isNight() {
-    const at = this.route && this.route.path[this.route.path.length - 1], n = this.routeMap && at != null ? this.routeMap.nodes.get(at) : null;
+    const at = this.run.route && this.run.route.path[this.run.route.path.length - 1], n = this.run.routeMap && at != null ? this.run.routeMap.nodes.get(at) : null;
     return !!(n && n.night);
   },
   startLevel(ms?: SpMission) { // (ms: a mission's level, js/spaceserver.ts begin: its seed, place and how hard it is are the mission's)
     if (this.dbgNext) { // (a debug start's: js/debugstart.ts, 'startRun')
-      const d = this.dbgNext, n = this.routeMap && this.route ? this.routeMap.nodes.get(this.route.path[this.route.path.length - 1]) : null;
+      const d = this.dbgNext, n = this.run.routeMap && this.run.route ? this.run.routeMap.nodes.get(this.run.route.path[this.run.route.path.length - 1]) : null;
       this.dbgNext = null;
       if (typeof d.th === 'number' && Number.isInteger(d.th) && THEMES[d.th]) this.theme = d.th;
       if (typeof d.lvl === 'number' && Number.isInteger(d.lvl) && d.lvl >= 1) this.level = d.lvl;
@@ -586,7 +584,7 @@ export const Server = {
     this.seed = ms ? ms.seed : want != null ? want : (Math.random() * 2 ** 31) | 0;
     if (ms) { this.level = ms.diff; this.theme = ms.th; }
     this.night = ms ? ms.night : this.isNight();
-    this.map = Level.generate(this.seed, this.level, this.theme as number, this.night, ms ? SpaceSv.genOf(ms) : null);
+    this.map = Level.generate(this.seed, this.level, this.theme as number, this.night, ms ? this.run.sp.genOf(ms) : null);
     if (!this.quiet) ServerHost.born(this.map); // (what it was built with: ServerLink.digest)
     this.aiMask(this.map);
     this.enemies = new Map(); this.cleared = new Map(); // (new, not cleared: a level context kept holds the one it had, js/server.ts ctxSave)
@@ -601,8 +599,8 @@ export const Server = {
     this.bodies = new Map(); // the dead, until secured: id -> { id, type, x, z, yaw, civ, secured }
     if (!this.quiet) for (const p of this.players.values()) { p.ready = false; p.st = null; } // (made ahead, quietly: nobody's in it yet)
     // (a ship has her own complement, by her class: js/spaceserver.ts crew)
-    if (ms && this.map.sp) SpaceSv.crew(); else this.spawnEnemies();
-    if (ms) SpaceSv.populate();
+    if (ms && this.map.sp) this.run.sp.crew(); else this.spawnEnemies();
+    if (ms) this.run.sp.populate();
     this.wcase = this.map.case ? this.rollCase() : null;
     this.cabs = (this.map.cabinets || []).map(() => ({ open: false, ver: 0, items: this.layCab(this.rollCab()) }));
     this.caseOpen = false;
@@ -611,14 +609,14 @@ export const Server = {
     const sn = Stickers.names;
     this.sbox = this.map.sbox && sn.length ? { s: sn[Math.floor(Math.random() * sn.length)], by: null } : null;
     // (a ship of the zone's come back to: as she was left, js/spaceserver.ts restore; and everyone's told all of it, as whoever joins is)
-    const kept = !!ms && SpaceSv.restore();
+    const kept = !!ms && this.run.sp.restore();
     this.toLevel(this.phaseMsg(!!ms, kept)); // (to those in the loaded level: whoever's aboard another of the zone's ships stays there)
   },
   // the level as it is, for a screen coming into it: everything if it's been played (kept: come back to, or live), else its start
   phaseMsg(space: boolean, kept: boolean) {
     const was = kept ? { doors: this.map!.doors.map((d: Door) => (d.open ? 1 : 0)), holes: this.holes, fallen: this.fallen, evidence: this.evidence.filter((v: Evidence) => !v.taken).map((v: Evidence) => [v.i, v.wpn, v.x, v.z, v.secured ? 1 : 0, v.y || 0]),
       loot: [...this.loot.values()].map((l) => this.lootMsg(l)), glass: [...this.glassBroken], cracked: this.glassCracked } : {};
-    return { t: 'phase', phase: 'level', level: this.level, seed: this.seed, th: this.theme, night: this.night ? 1 : 0, route: this.routeMsg(), wcase: this.caseMsg(), wc: this.caseGun(), cabs: this.cabMsg(), abox: this.aboxMsg(), sbox: this.sboxMsg(), sp: space ? SpaceSv.levelMsg() : undefined, ...was,
+    return { t: 'phase', phase: 'level', level: this.level, seed: this.seed, th: this.theme, night: this.night ? 1 : 0, route: this.routeMsg(), wcase: this.caseMsg(), wc: this.caseGun(), cabs: this.cabMsg(), abox: this.aboxMsg(), sbox: this.sboxMsg(), sp: space ? this.run.sp.levelMsg() : undefined, ...was,
       bodies: this.bodies.size ? [...this.bodies.values()].map((b) => [b.id, b.type, b.x, b.z, b.yaw, b.secured ? 1 : 0, b.y || 0, (b.rec && b.rec.title) || 0, (b.rec && b.rec.wear) || 0]) : undefined }; // (the dead she's come back to with: js/spaceserver.ts populate)
   },
   // a message to everyone in the loaded level (all of them, but those aboard another of the zone's levels)
@@ -820,11 +818,11 @@ export const Server = {
   caseGun() { return this.wcase ? this.wcase.code : null; },
   toShop() {
     this.phase = 'shop';
-    this.shopSeed = (Math.random() * 2 ** 31) | 0;
-    this.stock = Shop.scaleStock(Shop.baseStock(this.level, this.shopSeed), this.players.size); // (as many of each as there are of you)
+    this.run.shopSeed = (Math.random() * 2 ** 31) | 0;
+    this.run.stock = Shop.scaleStock(Shop.baseStock(this.level, this.run.shopSeed), this.players.size); // (as many of each as there are of you)
     this.liftT = null; this.snapT = 0;
     for (const p of this.players.values()) p.ready = false;
-    SvNet.broadcast({ t: 'phase', phase: 'shop', level: this.level, shopSeed: this.shopSeed, report: this.run.shopReport(this), stock: this.stock, sp: this.run.shopSp() });
+    SvNet.broadcast({ t: 'phase', phase: 'shop', level: this.level, shopSeed: this.run.shopSeed, report: this.run.mode.shopReport(this), stock: this.run.stock, sp: this.run.mode.shopSp(this) });
     SvNet.broadcast(this.teamMsg());
     this.sendRoster();
   },
@@ -844,7 +842,7 @@ export const Server = {
   },
   toLobby() {
     this.phase = 'lobby';
-    this.route = null; this.routeMap = null; this.theme = null;
+    this.run.route = null; this.run.routeMap = null; this.theme = null;
     this.enemies.clear();
     for (const p of this.players.values()) p.ready = false;
     SvNet.broadcast({ t: 'phase', phase: 'lobby' });
@@ -924,7 +922,7 @@ export const Server = {
       this.addEnemy('civ', (tx + 0.5) * Level.TS, (tz + 0.5) * Level.TS, fy(tf));
       placed++;
     }
-    if (Route.isBoss(L) && !SpaceSv.st.M) {
+    if (Route.isBoss(L) && !this.run.sp.st.M) {
       const ex = this.map!.extract;
       const b = this.addEnemy('warden', ex.x, ex.z);
       b.guard = true;
@@ -1000,7 +998,7 @@ export const Server = {
       if (d >= bd || Math.hypot(o.x - st.p[0], o.z - st.p[2]) < Math.min(4, de - 2)) continue;
       let n = 0; for (const b of this.enemies.values()) if (b !== e && b.shieldBy === o.id && this.able(b)) n++;
       if (n >= 2 || !L.los(map, e.x, ey, e.z, o.x, (o.y || 0) + 1, o.z)) continue;
-      if (this.run.offLimits(e, o.x, o.z)) continue;
+      if (this.run.mode.offLimits(this, e, o.x, o.z)) continue;
       best = o; bd = d;
     }
     return best;
@@ -1287,7 +1285,7 @@ export const Server = {
     const L = Level, map = this.map!, TS = L.TS;
     let best: HideSpot | null = null, bs = 1e9;
     const taken = (x: number, z: number) => { for (const o of this.enemies.values()) if (o !== e && ((o.hide && Math.hypot(o.hide.x - x, o.hide.z - z) < 1.1) || (o.cover && Math.hypot(o.cover.x - x, o.cover.z - z) < 1.1))) return true; return false; };
-    const ey = e.y || 0, fy = from.y || 0, here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - ey) < 1.5 && !(this.run.offLimits(e, q.x, q.z)); // (a spot on their own floor; not in the room a ship's people are sheltering in, unless they're one of them: js/spaceserver.ts)
+    const ey = e.y || 0, fy = from.y || 0, here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - ey) < 1.5 && !(this.run.mode.offLimits(this, e, q.x, q.z)); // (a spot on their own floor; not in the room a ship's people are sheltering in, unless they're one of them: js/spaceserver.ts)
     for (const c of map.cover as FlPt[]) {
       const d = Math.hypot(c.x - e.x, c.z - e.z);
       if (d > 14 || !here(c)) continue;
@@ -1403,7 +1401,7 @@ export const Server = {
   // restored the squad can vote to leave (Y); the level ends when every officer still alive has voted.
   checkClear() {
     const left = this.remaining(false);
-    if (SpaceSv.st.M) return; // (a mission isn't left by a vote: the ship leaves, js/spaceserver.ts)
+    if (this.run.sp.st.M) return; // (a mission isn't left by a vote: the ship leaves, js/spaceserver.ts)
     if (left === 0 && !this.extract.active) { this.extract.active = true; SvNet.broadcast({ t: 'clear' }); }
   },
   // every civilian secured, none killed
@@ -1466,7 +1464,7 @@ export const Server = {
     if (!fresh.length) return;
     for (const id of fresh) { ws[id].broken = true; World.windowSolids(this.map!.world, this.map, ws[id]); this.glassBroken.add(id); this.hear(ws[id].x, ws[id].z, 16, ws[id].fy || 0); }
     SvNet.broadcast({ t: 'glass', ids: fresh });
-    SpaceSv.glass(fresh); // (a ship's hull window: the air goes)
+    this.run.sp.glass(fresh); // (a ship's hull window: the air goes)
   },
   // A weapon light in their eyes (the player they're shooting at has one on and pointed at them, close enough):
   // they can hardly see to aim. Returns a multiplier on their hit chance.
@@ -1838,7 +1836,7 @@ export const Server = {
       for (const o of this.enemies.values()) if (!o.def.civ && o.state === 'normal' && Math.hypot(o.x - e.x, o.z - e.z) < 15) o.morale -= 0.2 * (o.def.steady || 1);
       let cr = 0, why = null;
       const inc = !e.def.civ && !!e.incap; // (counted already: incapacitated when they went down)
-      if (e.def.civ) { cr = -this.run.civCost(this.level); why = 'civ'; this.report.civKilled++; } // (no credits off for it: what a civilian's death costs is reputation, to come; counted here for it)
+      if (e.def.civ) { cr = -this.run.mode.civCost(this.level); why = 'civ'; this.report.civKilled++; } // (no credits off for it: what a civilian's death costs is reputation, to come; counted here for it)
       else if (inc) { if (m.bo) { this.report.bleedouts++; const by = e.incap!.by; if (by) this.report.bleedBy[by] = (this.report.bleedBy[by] || 0) + 1; } } // (bled out: kept, by who put them down)
       else ({ cr, why } = this.incapacitate(e, from, m.bo ? e.hitState || e.state : e.state));
       // and what makes it one for the highlights (js/highlights.ts): taken by surprise, would have given up if told to,
@@ -1866,7 +1864,7 @@ export const Server = {
   // doing when shot). Lethal force pays least. If they bleed out afterwards, that's kept (report.bleedouts, and
   // bleedBy: by the officer who put them down), not counted again.
   // what's paid on the spot: nothing on a mission (its fee is paid when it's done, js/spaceserver.ts); what a wrong costs still is
-  pay(cr: number) { return this.run.pay(cr); },
+  pay(cr: number) { return this.run.mode.pay(this, cr); },
   incapacitate(e: Enemy, by: string | null, st: string) {
     e.incap = { by: by || null, t: this.clock || 0 };
     if (st !== 'normal') { this.report.unauth++; return { cr: -Math.round(e.def.cr * 2), why: 'unauth' }; }
@@ -1925,16 +1923,16 @@ export const Server = {
     if (this.phase === 'shop') return this.updateHub(dt);
     if (!this.allPlayers) { // (each level stepped, the loaded one first, with only its own players)
       this.scoped(() => this.update(dt));
-      for (const k of [...this.ctxs.keys()]) this.inCtx(k, () => { const c = this.ctxs; this.ctxs = new Map(); try { this.update(dt); } finally { this.ctxs = c; } });
+      for (const k of [...this.run.ctxs.keys()]) this.inCtx(k, () => { const c = this.run.ctxs; this.run.ctxs = new Map(); try { this.update(dt); } finally { this.run.ctxs = c; } });
       // (a level kept live that nobody's in any more: put away as it is (dormant, js/spaceserver.ts keepOf), to come back to)
-      for (const k of [...this.ctxs.keys()]) { let n = 0; for (const p of this.players.values()) if (this.lvOf(p) === k) n++; if (!n && !this.ctxs.get(k)!.warm) this.inCtx(k, () => SpaceSv.putAway()); } // (but one made ahead, the squad's ship near)
+      for (const k of [...this.run.ctxs.keys()]) { let n = 0; for (const p of this.players.values()) if (this.lvOf(p) === k) n++; if (!n && !this.run.ctxs.get(k)!.warm) this.inCtx(k, () => this.run.sp.putAway()); } // (but one made ahead, the squad's ship near)
       return;
     }
     if (this.phase !== 'level' || !this.map) return;
     this.clock = (this.clock || 0) + dt;
     if (Smoke.count) Smoke.step(this.clock);
     if (this.utilQ.length) this.utilTick();
-    SpaceSv.tick(dt);
+    this.run.sp.tick(dt);
     if (this.phase !== 'level') return;
     this.windTick(dt);
     const map = this.map!, L = Level;
@@ -2528,7 +2526,7 @@ export const Server = {
     if (q.phase === 'set') {
       turn(q.yaw, 5);
       if (q.t > 0) return true;
-      if (!q.d.open && !q.d.fallen && SpaceSv.crewMayOpen(q.d, e)) { this.setDoor(q.d.id, true); q.phase = 'open'; q.t = 0.5; return true; }
+      if (!q.d.open && !q.d.fallen && this.run.sp.crewMayOpen(q.d, e)) { this.setDoor(q.d.id, true); q.phase = 'open'; q.t = 0.5; return true; }
       q.phase = 'look'; q.t = 1.4 + Math.random();
     }
     if (q.phase === 'open') {
@@ -2617,7 +2615,7 @@ export const Server = {
       const fm: any = f ? map.floors[f] : map;
       if (fm.t[i] !== 3) return false;
       const d = (fm.doorAt || map.doorAt) && (fm.doorAt || map.doorAt).get(i);
-      return !!d && !d.open && !SpaceSv.crewMayOpen(d);
+      return !!d && !d.open && !this.run.sp.crewMayOpen(d);
     };
   },
   // A flow field to a point and the cells beside it (the point itself may be under a crate or in a doorframe)
@@ -2910,7 +2908,7 @@ export const Server = {
     if (e.named) return (e.title = e.named); // (someone with a name of their own: a liner's security beside the squad, js/spaceserver.ts)
     const T = e.wear && !e.def.civ ? (SpaceData.TITLES as Record<string, Record<string, string>>)[e.wear] : null;
     if (!T) return e.def.name;
-    const M = SpaceSv.st.M, lead = this.leads(e) && [...this.enemies.values()].some((o) => o !== e && o.team === e.id);
+    const M = this.run.sp.st.M, lead = this.leads(e) && [...this.enemies.values()].some((o) => o !== e && o.team === e.id);
     const t = M && M.hvt === e.id ? T.hvt : this.topId === e.id ? T.top : e.def.leader ? T.leader : lead ? T.tl
       : (e.grade || 0) >= 0.85 && !e.def.timid ? `${T.vet} ${T[e.type] || e.def.name}` : T[e.type] || e.def.name;
     return (e.title = t);
@@ -3085,7 +3083,7 @@ export const Server = {
   // someone the others answer to: a Leader, the gang's boss, the ship's top man or the officer she's boarded for, or a fireteam's
   // leader with anyone in it (for the sidearm challenges, js/arsenal.ts: leader kills)
   leadsMen(e: Enemy) {
-    const M = SpaceSv.st.M;
+    const M = this.run.sp.st.M;
     return !e.def.civ && (!!e.def.leader || !!e.def.boss || this.topId === e.id || !!(M && M.hvt === e.id)
       || (this.leads(e) && [...this.enemies.values()].some((o) => o !== e && o.team === e.id)));
   },
@@ -3117,7 +3115,7 @@ export const Server = {
   },
   teamForm() {
     const T = this.TEAM, all = [...this.enemies.values()].filter((e) => this.teamable(e) && this.able(e));
-    { const M = SpaceSv.st.M, hv = M && M.hvt != null ? this.enemies.get(M.hvt) : null; let top: Enemy | null = null; // (who's at the top of her)
+    { const M = this.run.sp.st.M, hv = M && M.hvt != null ? this.enemies.get(M.hvt) : null; let top: Enemy | null = null; // (who's at the top of her)
       if (!hv || !this.able(hv)) for (const e of this.enemies.values()) if (e.wear && !e.def.civ && !e.def.timid && this.able(e) && (!top || (e.rank || 0) > (top.rank || 0))) top = e; // (posted guards too: a liner's best guard is her chief)
       this.topId = top ? top.id : null; }
     const size = new Map<number, number>(), rank = (e: Enemy) => e.rank || 0;
@@ -3438,7 +3436,7 @@ export const Server = {
     { const a = this.apart(e, mx, mz); mx = a[0]; mz = a[1]; }
     const ahead = map.world && World.raycast(map.world, e.x, (e.y || 0) + 1.0, e.z, mx, 0, mz, 0.9, { move: true }); // (what they'd walk into)
     const d = ahead && ahead.solid && ahead.solid.kind === 'door' ? ahead.solid.door : null;
-    if (d && !d.open) { if (!SpaceSv.crewMayOpen(d, e)) return; this.setDoor(d.id, true); e.doorWait = 0.5; return; } // (a locked or sealed door: they hold where they are)
+    if (d && !d.open) { if (!this.run.sp.crewMayOpen(d, e)) return; this.setDoor(d.id, true); e.doorWait = 0.5; return; } // (a locked or sealed door: they hold where they are)
     if (e.collapsed) return; // legs gone: they're on the floor
     speed *= this.injSpeed(e) * (e.str == null || e.str >= 0.6 ? 1 : 0.3 + 0.7 * e.str / 0.6); // a broken leg limps; blood loss slows
     e.x += mx * speed * dt; e.z += mz * speed * dt; e.movedAt = this.clock; // (on the move: their aim's the worse for it, doctrine's moveFire)
@@ -3610,7 +3608,7 @@ export const Server = {
     const L = Level, map = this.map!, def = e.def, ground = this.ground(), now = Math.hypot(e.x - st.p[0], e.z - st.p[2]); // (now: how far off the police are)
     let best: EnemyCover | null = null, bs = 1e9;
     const rch = e.doc && e.doc.sk.reach && !e.order ? this.effOf(e) * 0.7 : 0;
-    const here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - (e.y || 0)) < 1.5 && !(this.run.offLimits(e, q.x, q.z)); // (on their own floor; not in a ship's shelter unless they're of it)
+    const here = (q: { x: number; y?: number; z: number }) => Math.abs((q.y || 0) - (e.y || 0)) < 1.5 && !(this.run.mode.offLimits(this, e, q.x, q.z)); // (on their own floor; not in a ship's shelter unless they're of it)
     for (const c of map.cover as FlPt[]) {
       const d = Math.hypot(c.x - e.x, c.z - e.z);
       if (d > far || !here(c)) continue;
@@ -4225,7 +4223,7 @@ export const Server = {
     let fa: number | null = null;
     if (e.doc && e.doc.sk.flank && e.id % 2 && now > 6) { const ms = this.mates(e, 25); if (ms.length) { let mx = 0, mz = 0; for (const o of ms) { mx += o.x; mz += o.z; } fa = Math.atan2(mx / ms.length - tp[0], mz / ms.length - tp[2]); } }
     for (const c of map.cover as FlPt[]) {
-      if (Math.abs((c.y || 0) - (e.y || 0)) > 1.5 || (this.run.offLimits(e, c.x, c.z))) continue;
+      if (Math.abs((c.y || 0) - (e.y || 0)) > 1.5 || (this.run.mode.offLimits(this, e, c.x, c.z))) continue;
       const d = Math.hypot(c.x - e.x, c.z - e.z); if (d < 1.5 || d > 9) continue;
       const dt = Math.hypot(c.x - tp[0], c.z - tp[2]); if (dt > now - 2.5 || dt < 2.5) continue;
       const score = Math.abs(d - 5) + dt * 0.5 - (fa == null ? 0 : 3 * Math.min(1.2, Math.abs(G_U.angDiff(fa, Math.atan2(c.x - tp[0], c.z - tp[2])))));

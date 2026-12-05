@@ -42,7 +42,6 @@ import { LevelDesc } from './leveldesc.js';
 import { Recorder } from './recorder.js';
 import { Server } from './server.js';
 import { Stickers } from './stickers.js';
-import { SpaceSv } from './spaceserver.js';
 import { SvBattle } from './svbattle.js';
 // The host's simulation (Server, js/server.ts) on a thread: what feeds it, ticks it and carries its word out. The same code
 // in both places it can run (docs/threads.md): the server's own thread (js/serverworker.ts loads it there) or, as a fallback,
@@ -93,7 +92,7 @@ export const ServerHost = {
       case 'leave': if (this.remotes.delete(String(c.id)) && this.on) Server.onLeave(String(c.id)); break;
       case 'stickers': if (Array.isArray(c.names)) Stickers.names = c.names.filter((n: unknown) => typeof n === 'string'); break;
       case 'digest': { const parts: Record<string, string> = {}, m = Server.map; this.ctl!.postMessage({ k: 'digest', q: c.q, d: m ? this.digest(m, parts) : null, parts, json: c.json && m && m.desc ? JSON.stringify(m.desc) : null, seed: Server.seed, level: Server.level, th: Server.theme, night: Server.night }); break; }
-      case 'sworld': this.ctl!.postMessage({ k: 'sworld', q: c.q, w: SpaceSv.battleSum(), prof: this.prof.last }); break; // (the server's battle, summed up: js/svbattle.ts summary)
+      case 'sworld': this.ctl!.postMessage({ k: 'sworld', q: c.q, w: Server.run.sp.battleSum(), prof: this.prof.last }); break; // (the server's battle, summed up: js/svbattle.ts summary)
       case 'stat': this.ctl!.postMessage({ k: 'stat', q: c.q, clock: Server.clock || 0, ticks: this.ticks, phase: Server.phase, level: Server.level, enemies: Server.enemies.size, players: Server.players.size }); break;
     }
   },
@@ -127,7 +126,7 @@ export const ServerHost = {
     const t0 = performance.now();
     Server.stepN++; // (the step's number: what runs once a step, not once a level context (js/spaceserver.ts tick's zone clock))
     Server.update(this.STEP);
-    SpaceSv.battle(this.STEP); // (the space battle's step: once a step, after every level's, js/spaceserver.ts battle)
+    Server.run.sp.battle(this.STEP); // (the space battle's step: once a step, after every level's, js/spaceserver.ts battle)
     Recorder.tick(Server, this.STEP);
     const P = this.prof, took = performance.now() - t0;
     this.ticks++; P.n++; P.ms += took; if (took > P.max) P.max = took;
