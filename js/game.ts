@@ -54,6 +54,7 @@ import { ShotLog } from './shotlog.js';
 import { Sim } from './sim.js';
 import { Space } from './space.js';
 import { SpaceData } from './spacedata.js';
+import { makeClientRun, ClientRun } from './clientrun.js';
 import { Stickers } from './stickers.js';
 import { Touch } from './touch.js';
 import { Hooks, U } from './util.js';
@@ -111,6 +112,8 @@ export const Game = {
   softLocked: false, // (playing on a controller or a touch screen, with no pointer lock to be had: counts as locked; js/gamepad.ts, js/touch.ts)
   holoCursor: false, // (focused on the sensor station's hologram: the mouse let go to point at it, still counted as locked: js/space.ts holoFocus)
   runStarted: false,
+  // the run: what's this one's alone and its game's rules on the page (js/clientrun.ts), made new as one starts ('mode') or is joined ('welcome')
+  run: makeClientRun('space') as ClientRun,
   // the rest of what it keeps, made as it goes (init and the methods below): all here, so its whole shape is in one place. Those marked (init)
   // are always set before anything reads them.
   settings: undefined as unknown as Record<GmSetting, number>, // (init)
@@ -141,8 +144,6 @@ export const Game = {
   abox: undefined as GmAbox | null | undefined,
   sbox: undefined as GmSbox | null | undefined,
   cabs: undefined as GmCab[] | undefined,
-  arms: undefined as Record<string, string> | undefined, // (each player's sidearm pick)
-  armSel: undefined as string | null | undefined,
   armLook: undefined as string | null | undefined,
   loThr: null as number | null, // (a throwable box being filled: the throwables' own view, in place of the tree)
   loTab: 's' as string, loLook: {} as Record<string, string>, loAtt: null as null | { sl: string; box: number }, loRanks: false, // (loRanks: the ranks' timeline in the tree's place) // (loAtt: an attachment box being filled: its own view, in place of the tree) // (the loadout screen's tab, and what's looked at on each tree)
@@ -156,11 +157,8 @@ export const Game = {
   aboxT: undefined as unknown as number,
   aboxIcons: undefined as Record<string, string> | undefined,
   cabGrids: undefined as GGrid[] | undefined,
-  tGrid: undefined as GGrid | null | undefined,
   teamBusy: undefined as boolean | undefined,
   tidN: undefined as number | undefined,
-  routeMap: undefined as ReturnType<typeof Route.gen> | undefined,
-  routeSt: undefined as { path: number[]; votes: Record<string, number> } | undefined,
 
   init() {
     ServerLink.boot(); // (the host's simulation's thread, loading now so it's there when you host: js/serverlink.ts)
@@ -469,9 +467,9 @@ export const Game = {
     el.addEventListener('pointermove', ((e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       const g = (e.target as HTMLElement).closest<HTMLElement>('[data-node]');
-      if (!g || !this.routeMap || !this.routeSt) { tipEl.classList.add('hidden'); tipOn = null; return; }
+      if (!g || !this.run.routeMap || !this.run.routeSt) { tipEl.classList.add('hidden'); tipOn = null; return; }
       const id = +g.dataset.node!;
-      if (id !== tipOn) { tipOn = id; tipEl.innerHTML = Route.tip(this.routeMap, id, Object.assign(this.routeTipSt(), { view })); }
+      if (id !== tipOn) { tipOn = id; tipEl.innerHTML = Route.tip(this.run.routeMap, id, Object.assign(this.routeTipSt(), { view })); }
       tipEl.classList.remove('hidden');
       tipAt(e.clientX, e.clientY);
     }) as EventListener);
@@ -480,10 +478,10 @@ export const Game = {
     el.addEventListener('click', ((e: MouseEvent) => {
       if (!Touch.active()) return;
       const g = (e.target as HTMLElement).closest<HTMLElement>('[data-node]'), id = g ? +g.dataset.node! : null;
-      if (id == null || !this.routeMap || !this.routeSt || id === tipHeld) { tipEl.classList.add('hidden'); tipOn = tipHeld = null; return; }
+      if (id == null || !this.run.routeMap || !this.run.routeSt || id === tipHeld) { tipEl.classList.add('hidden'); tipOn = tipHeld = null; return; }
       e.stopPropagation();
       tipOn = tipHeld = id;
-      tipEl.innerHTML = Pad.text(Route.tip(this.routeMap, id, Object.assign(this.routeTipSt(), { view })));
+      tipEl.innerHTML = Pad.text(Route.tip(this.run.routeMap, id, Object.assign(this.routeTipSt(), { view })));
       tipEl.classList.remove('hidden');
       const r = g!.getBoundingClientRect(); tipAt(r.left + r.width / 2, r.top + r.height / 2);
     }) as EventListener, true);
@@ -875,14 +873,14 @@ export const Game = {
   onMsg(m: any) { // (m: straight off the wire, so as dynamic as the host's word: its kind is checked, below)
     if (m && m.L != null && m.L !== Space.levelK()) return; // (another level's: someone else's, aboard another of the zone's ships, docs/zone-levels.md)
     switch (m.t as GmMsgKind) {
-      case 'mode': SpaceData.setOn(!!m.on); break; // (the run's game: maritime security or terrestrial ops, the host's pick)
+      case 'mode': this.run = makeClientRun(m.on ? 'space' : 'classic'); break; // (the run's game: maritime security or terrestrial ops, the host's pick)
       case 'welcome':
-        if (m.spOn != null) SpaceData.setOn(!!m.spOn);
+        if (m.spOn != null) this.run = makeClientRun(m.spOn ? 'space' : 'classic');
         Stickers.joined(m.skins); // (the stickers on the squad's guns: js/stickers.ts)
         this.roster = m.roster;
         if (this.roster[Net.myId!]) this.setAnimal(this.roster[Net.myId!].animal);
         Views.syncRoster(this.roster);
-        if (m.route) this.setRoute(m.route); else if (m.phase === 'route') this.routeSt = undefined;
+        if (m.route) this.setRoute(m.route); else if (m.phase === 'route') this.run.routeSt = undefined;
         if ((m.phase === 'route' || m.phase === 'level' || m.phase === 'shop') && !Career.run) Career.runStart(m.level || 1); // (joined a run already going: yours from here)
         Career.squad(Object.keys(this.roster).length);
         if (m.phase === 'route') (this.enterRoute as (level: number, route?: unknown) => void)(m.level, m.route);
@@ -910,16 +908,16 @@ export const Game = {
         if (this.phase === 'route') this.renderRoute();
         break;
       }
-      case 'arms': this.arms = m.a || {}; if (this.phase === 'route') { this.sidearmPick(); this.renderRoute(); } break;
-      case 'rvotes': if (this.routeSt) { this.routeSt.votes = m.v || {}; if (this.phase === 'route') this.renderRoute(); } break;
+      case 'arms': this.run.arms = m.a || {}; if (this.phase === 'route') { this.sidearmPick(); this.renderRoute(); } break;
+      case 'rvotes': if (this.run.routeSt) { this.run.routeSt.votes = m.v || {}; if (this.phase === 'route') this.renderRoute(); } break;
       case 'newrun':
         Career.runStart(); // (your career's record of it: js/career.ts)
-        this.tGrid = null; this.arms = {}; this.armSel = null;
+        this.run.arms = {}; // (the rest of the run's: made new with it, 'mode')
         G_Me.newRun();
             break;
       case 'veil': if (m.k === 'ftl') Space.joinJump(typeof m.to === 'number' ? m.to : -1); if (m.k === 'ftl' && Space.jumping()) break; Space.veilKind(m.k); this.veil(true); break; // (a jump with you aboard: the pod and the tunnel, no veil: js/space.ts) // (k 'ftl': a jump's light, not the black panel: js/spaceui.ts)
       case 'phase':
-        if (m.route) this.setRoute(m.route); else if (m.phase === 'route') this.routeSt = undefined; // (none: the game in space's sidearm picker)
+        if (m.route) this.setRoute(m.route); else if (m.phase === 'route') this.run.routeSt = undefined; // (none: the game in space's sidearm picker)
         if (m.phase === 'route') (this.enterRoute as (level: number, route?: unknown) => void)(m.level, m.route);
         else if (m.phase === 'level') { BarkPlay.warm(); this.aboxHide(); this.enterLevel(m.level, m.seed, m.th, !!m.night, m.wc, m.sp); this.setCase(m.wcase); this.abox = m.abox || null; this.sbox = m.sbox || null; this.cabs = m.cabs || []; Views.syncCabs(); if (m.bodies) m.bodies.forEach(([id, type, x, z, yaw, sec, y, nm, wr]: [number, string, number, number, number, number, number, string | 0, string | 0]) => Views.addBody(id, type, x, z, yaw, sec, y, nm || null, wr || null));
           if (m.doors) { this.levelWas(m); if (m.loot) { Loot.clear(); for (const a of m.loot) Loot.add(...(a as [any, any, any, any, any, any, any])); } this.glassWas(m); } } // (a ship come back to, as she was left: js/spaceserver.ts restore)
@@ -1442,8 +1440,8 @@ export const Game = {
   // host what changed. base: the tids the host has; gone: those you've taken out (and not had back yet);
   // sent: what you've put in that the host hasn't answered yet.
   teamGrid() {
-    if (!this.tGrid) Object.assign((this.tGrid = Gear.grid(Sim.TEAM_W, Sim.TEAM_H, null, 'Team locker')), { locker: true, team: true, ver: 0, lay: '', base: new Set(), gone: new Set(), sent: new Set() });
-    return this.tGrid;
+    if (!this.run.tGrid) Object.assign((this.run.tGrid = Gear.grid(Sim.TEAM_W, Sim.TEAM_H, null, 'Team locker')), { locker: true, team: true, ver: 0, lay: '', base: new Set(), gone: new Set(), sent: new Set() });
+    return this.run.tGrid;
   },
   teamLay(items: (string | number)[][]) { return items.map((e) => e.slice(0, 4).join(':')).sort().join('|'); },
   teamSet(m: any) {
@@ -1466,7 +1464,7 @@ export const Game = {
   },
   // after a change in the stash: how you left the team locker, to the host
   teamSync() {
-    const g = this.tGrid;
+    const g = this.run.tGrid;
     if (!g || !this.hub) return;
     const keep = [], put = [], here = new Set();
     for (const p of g.items) {
@@ -1487,13 +1485,13 @@ export const Game = {
   // the host's route: { seed, act, path, votes }, with the act's map rebuilt from its seed
   // is the level being played (or just cleared) a stronghold: the route node the squad is on
   stronghold() {
-    const st = this.routeSt, at = st && st.path[st.path.length - 1], n = this.routeMap && at != null ? this.routeMap.nodes.get(at) : null;
+    const st = this.run.routeSt, at = st && st.path[st.path.length - 1], n = this.run.routeMap && at != null ? this.run.routeMap.nodes.get(at) : null;
     return !!(n && n.stronghold);
   },
   setRoute(r: GmRoute | null) {
     if (!r) return;
-    if (!this.routeMap || this.routeMap.seed !== r.seed || this.routeMap.act !== r.act) this.routeMap = Route.gen(r.seed, r.act);
-    this.routeSt = { path: r.path || [], votes: r.votes || {} };
+    if (!this.run.routeMap || this.run.routeMap.seed !== r.seed || this.run.routeMap.act !== r.act) this.run.routeMap = Route.gen(r.seed, r.act);
+    this.run.routeSt = { path: r.path || [], votes: r.votes || {} };
   },
   // The models of every gun on the sidearm web, stock and pro builds (models parse on first show: js/glb.ts), counted on the loading veil's line.
   armLoad(): Promise<unknown> {
@@ -1540,7 +1538,7 @@ export const Game = {
     // First the models of every gun on the trees (models parse on first show: js/glb.ts), behind a loading screen, so the web opens with every
     // picture drawn; anything still missing after that shows a spinner until it comes in ('gunicons')
     if (this.armModels !== 'ready') { el.classList.add('hidden'); this.armLoad().then(() => { if (this.phase === 'route') this.sidearmPick(); }); return; }
-    if (!SpaceData.ON) this.loTab = 's'; // (a run on the ground: the sidearm alone, taken at once)
+    if (!this.run.mode.loadout) this.loTab = 's'; // (a run on the ground: the sidearm alone, taken at once)
     if (!this.armView) this.armView = this.loCentre(this.loTab);
     this.loWeb(el); this.armBind(el);
   },
@@ -1601,7 +1599,7 @@ export const Game = {
         const q = L.by(sl).get(ln.dataset.lonode!)!; this.loLook[sl] = q.id;
         const [x, y] = L.at(sl, q); go(-x, -y); Audio.click(); return this.sidearmPick();
       }
-      if (e.target.closest('[data-lotake]')) { L.pick(sl, look); Audio.click(); if (!SpaceData.ON) return this.loDeploy(); return this.sidearmPick(); } // (on the ground, taken at once)
+      if (e.target.closest('[data-lotake]')) { L.pick(sl, look); Audio.click(); if (!this.run.mode.loadout) return this.loDeploy(); return this.sidearmPick(); } // (on the ground, taken at once)
       if (e.target.closest('[data-loclear]')) { L.pick(sl, null); Audio.click(); return this.sidearmPick(); }
       const cb = e.target.closest('[data-locol]') as HTMLElement | null;
       if (cb) { const v = cb.dataset.locol; L.setCol(sl, v ? +v : null); Audio.click(); return this.sidearmPick(); }
@@ -1616,7 +1614,7 @@ export const Game = {
   // what's in it and its points), the points against the budget and Deploy; under it the slot's tree (loWeb). On the ground, the sidearm's
   // tree alone.
   loBar() {
-    if (!SpaceData.ON) return '';
+    if (!this.run.mode.loadout) return '';
     const L = Loadout, r = L.rank(), x = L.xp(), lo = L.rankAt(r), hi = L.rankAt(r + 1), pct = Math.round(((x - lo) / (hi - lo)) * 100);
     const val = (sl: string) => { const id = L.sel(sl); return id ? L.name(sl, id) : 'Issue kit'; };
     // a slot: its tab, and under it the two attachment boxes of what's taken in it (each opens its own view: loAttView)
@@ -1637,8 +1635,8 @@ export const Game = {
   // a slot's tree, drawn as a web: the piece in the middle, paths out from it; under the piece you're looking at (once it's yours), its two
   // attachment boxes; beside it all, what it is, what it takes, what's next
   loWeb(el: HTMLElement) {
-    if (this.loRanks && SpaceData.ON) return this.loRankView(el);
-    if (this.loThr != null && SpaceData.ON) return this.loThrView(el);
+    if (this.loRanks && this.run.mode.loadout) return this.loRankView(el);
+    if (this.loThr != null && this.run.mode.loadout) return this.loThrView(el);
     if (this.loAtt && Loadout.sel(this.loAtt.sl)) return this.loAttView(el);
     this.loAtt = null;
     const L = Loadout, sl = this.loTab, T = L.TREES[sl], BY = L.by(sl), gun = sl === 'p' || sl === 's';
@@ -1666,13 +1664,13 @@ export const Game = {
     const soon = all.filter((a) => !a.open).sort((x, y) => (y.have / y.n) - (x.have / x.n)).filter((a, i, xs) => xs.findIndex((b) => b.k === a.k) === i).slice(0, 4); // (the nearest to earn, one of a kind)
     const attInfo = got && all.length ? `<h4>Attachments</h4><p class="lo-note">Up to two, in its boxes in the bar above (once it's taken). ${all.filter((a) => a.open).length} of ${all.length} earned with it.</p>${soon.length ? `<ul class="web-next">${soon.map((a) => `<li><b>${U.esc(a.name)}</b> ${a.have}/${a.n} ${U.esc(a.what)}</li>`).join('')}</ul>` : ''}` : '';
     const nextOn = T.NODES.filter((c) => c.from === look && !L.open(sl, c.id)).map((c) => `<li><b>${U.esc(L.name(sl, c.id))}</b> ${U.esc(L.need(sl, c))}${c.how ? `<small>${U.esc(c.how)}</small>` : ''}</li>`).join('');
-    const roster = this.roster || {}, others = Object.keys(roster).filter((pid) => pid !== Net.myId), waiting = others.filter((pid) => !(this.arms || {})[pid]).length, c = L.cost(sl, look);
+    const roster = this.roster || {}, others = Object.keys(roster).filter((pid) => pid !== Net.myId), waiting = others.filter((pid) => !(this.run.arms || {})[pid]).length, c = L.cost(sl, look);
     const was = el.querySelector('.web-world');
     el.innerHTML = `<div class="web-full">${this.loBar()}<div class="web-view"><div class="web-world"><svg viewBox="${-W} ${-W} ${W * 2} ${W * 2}" style="left:${-W}px;top:${-W}px;width:${W * 2}px;height:${W * 2}px" aria-hidden="true"><g class="web-lines">${web}</g>${strands}</svg>${paths}${nodes}</div>
         <div class="web-head"><h2>Your ${T.title.toLowerCase()}</h2><p>${Pad.text('Drag to move · scroll to zoom · click to look')}</p></div><button class="btn web-home" data-armhome>Back to the middle</button></div>
-      <aside class="web-side"><img src="${pic(look)}" alt=""><h3>${U.esc(L.name(sl, look))}</h3>${SpaceData.ON ? `<div class="lo-cost">${c} point${c === 1 ? '' : 's'}</div>` : ''}${about}${ask}${attInfo}${nextOn ? `<h4>From here</h4><ul class="web-next">${nextOn}</ul>` : ''}
+      <aside class="web-side"><img src="${pic(look)}" alt=""><h3>${U.esc(L.name(sl, look))}</h3>${this.run.mode.loadout ? `<div class="lo-cost">${c} point${c === 1 ? '' : 's'}</div>` : ''}${about}${ask}${attInfo}${nextOn ? `<h4>From here</h4><ul class="web-next">${nextOn}</ul>` : ''}
         <div class="web-foot"><p>Earned for good: kept between runs, whatever squad you're in.${sl === 'h' || sl === 'a' ? ' With nothing taken you wear the issue kit: a worn bump helmet and concealable vest.' : ''}</p>${others.length ? `<p class="arm-note">${waiting ? `${waiting} of the squad still choosing.` : 'The squad have all chosen.'}</p>` : ''}
-        <button class="btn primary arm-ok" data-lotake ${got && (!mine || !SpaceData.ON) ? '' : 'disabled'}>${!got ? 'Not yet yours' : !SpaceData.ON ? `Take the ${U.esc(L.name(sl, look))}` : mine ? 'In your loadout' : 'Take it'}</button>${SpaceData.ON && sl !== 's' && L.sel(sl) ? `<button class="btn lo-clear" data-loclear>${sl === 'p' ? 'Go without a primary' : 'Use the issue kit'}</button>` : ''}</div></aside></div>`;
+        <button class="btn primary arm-ok" data-lotake ${got && (!mine || !this.run.mode.loadout) ? '' : 'disabled'}>${!got ? 'Not yet yours' : !this.run.mode.loadout ? `Take the ${U.esc(L.name(sl, look))}` : mine ? 'In your loadout' : 'Take it'}</button>${this.run.mode.loadout && sl !== 's' && L.sel(sl) ? `<button class="btn lo-clear" data-loclear>${sl === 'p' ? 'Go without a primary' : 'Use the issue kit'}</button>` : ''}</div></aside></div>`;
     el.classList.remove('hidden');
     const place = () => { const v = this.armView, w = el.querySelector<HTMLElement>('.web-world'); if (w) w.style.transform = `translate(${v.x.toFixed(1)}px, ${v.y.toFixed(1)}px) scale(${v.z.toFixed(3)})`; };
     this.armPlace = place;
@@ -1766,7 +1764,7 @@ export const Game = {
   },
   // Deploy: the sidearm (told the squad: the host waits on everyone's), and the rest put on you (on the ground, the sidearm alone)
   loDeploy() {
-    const L = Loadout, ON = !!SpaceData.ON;
+    const L = Loadout, ON = this.run.mode.loadout;
     if (ON && L.total() > L.BUDGET) { Audio.deny(); return; }
     L.apply(G_Me, !ON);
     const id = L.sel('s') || 'p9';
@@ -1777,19 +1775,19 @@ export const Game = {
   // the route's state as the map draws it (js/route.ts svg, tip)
 
   routeTipSt() {
-    const st = this.routeSt!, rm = this.routeMap!;
+    const st = this.run.routeSt!, rm = this.run.routeMap!;
     return { path: st.path, opts: Route.options(rm, st.path[st.path.length - 1]), votes: st.votes, mine: st.votes[Net.myId!] };
   },
   renderRoute() {
     if (this.armsOnly()) { // (the game in space: the picker alone, before the base)
-      const ids = Object.keys(this.roster || {}), arms = this.arms || {}, roster = this.roster || {}, got = ids.filter((id) => arms[id]).length;
+      const ids = Object.keys(this.roster || {}), arms = this.run.arms || {}, roster = this.roster || {}, got = ids.filter((id) => arms[id]).length;
       this.$('routeMap').innerHTML = '';
       this.$('routeTitle').innerHTML = 'A new run <span>— your sidearm</span>';
       this.$('routeMsg').innerHTML = !G_Me.sidearmChosen ? 'Choose the sidearm you start with.' : got < ids.length ? `Waiting for the squad to choose (${got}/${ids.length})…` : 'To the base...';
       if (ids.length > 1) this.$('routeMsg').innerHTML += `<div class="arm-squad">Sidearms (each your own): ${ids.map((id) => `<i style="color:${U.hex(roster[id].color)}">${U.esc(roster[id].name)}</i> ${arms[id] ? U.esc(WEAPONS[arms[id]].name) : '<small>choosing…</small>'}`).join(' · ')}</div>`;
       return;
     }
-    const rm = this.routeMap, st = this.routeSt;
+    const rm = this.run.routeMap, st = this.run.routeSt;
     if (!rm || !st) return;
     const opts = Route.options(rm, st.path[st.path.length - 1]), colors: Record<string, number> = {};
     for (const [id, p] of Object.entries(this.roster || {})) colors[id] = p.color;
@@ -1812,14 +1810,14 @@ export const Game = {
       : ids.length > 1 ? `Voted. Waiting for the squad (${voted}/${ids.length}); most votes wins, ties are a coin toss.` : 'Deploying...';
     if (opts.some((o) => rm.nodes.get(o)!.stronghold)) this.$('routeMsg').innerHTML += `<div class="arm-squad"><b class="red">! Stronghold</b> (red badge): no civilians, about half as many suspects again, +¢${Route.strongholdPay(this.level)} for clearing it.</div>`;
     if (opts.some((o) => rm.nodes.get(o)!.night)) this.$('routeMsg').innerHTML += `<div class="arm-squad"><b>☾ Night</b> (moon badge): the lights are out bar the emergency lights. Suspects can hardly see you in the dark, unless you show a light; you'll want yours.</div>`;
-    const arms = this.arms || {}, roster = this.roster || {};
+    const arms = this.run.arms || {}, roster = this.roster || {};
     if (this.level === 1 && ids.length > 1 && G_Me.sidearmChosen) this.$('routeMsg').innerHTML += `<div class="arm-squad">Sidearms (each your own): ${ids.map((id) => `<i style="color:${U.hex(roster[id].color)}">${U.esc(roster[id].name)}</i> ${arms[id] ? U.esc(WEAPONS[arms[id]].name) : '<small>choosing…</small>'}`).join(' · ')}</div>`;
   },
   // the route screen is only the sidearm picker: a run in space starting (js/spaceserver.ts startRun sends no route)
-  armsOnly(): boolean { return this.phase === 'route' && !!SpaceData.ON && !this.routeSt; },
+  armsOnly(): boolean { return this.phase === 'route' && this.run.mode.armsFirst && !this.run.routeSt; },
   pickRoute(n: number) {
     if (!G_Me.sidearmChosen) return; // (pick your sidearm first)
-    if (this.phase !== 'route' || !this.routeMap || !Route.options(this.routeMap, this.routeSt!.path[this.routeSt!.path.length - 1]).includes(n)) return;
+    if (this.phase !== 'route' || !this.run.routeMap || !Route.options(this.run.routeMap, this.run.routeSt!.path[this.run.routeSt!.path.length - 1]).includes(n)) return;
     Audio.click();
     Net.toHost({ t: 'pick', n });
   },
@@ -1883,7 +1881,7 @@ export const Game = {
   // about it, the squad is there, and rays, steps and sound are all the ordinary ones; the host just doesn't send
   // enemies. this.hub marks it (the phase is still 'level' here).
   enterShop(level: number, seed: number, report: GmReport | null, stock: any, spc?: any) { // (spc: the game in space, js/spaceserver.ts shopMsg: the board, the fleet, where the ship is)
-    const jump = SpaceData.ON && Space.jumping(); // (home by the jump, aboard: the pod and the tunnel, no veil)
+    const jump = this.run.mode.jumping(); // (home by the jump, aboard: the pod and the tunnel, no veil)
     if (!jump) this.veil(true, true);
     Space.leave();
     this.toggleInv(false);
@@ -1894,7 +1892,7 @@ export const Game = {
     ShopUI.report = report || null;
     let paid = 0;
     this.lastBonus = 0;
-    if (G_Me.pos && !SpaceData.ON) { // (in space a mission's fee is what's paid, when it's done: js/space.ts mdone)
+    if (G_Me.pos && this.run.mode.extractBonus) { // (in space a mission's fee is what's paid, when it's done: js/space.ts mdone)
       const clean = report && report.unauth === 0; // (a civilian killed no longer costs the clean bonus: it'll cost reputation)
       const bonus = Math.round((250 + 75 * level + (clean ? 200 : 0) + (report && report.allRescued ? 150 + 50 * level : 0) + (report && report.stronghold ? Route.strongholdPay(level) : 0)));
       G_Me.credits += bonus;
@@ -1918,16 +1916,15 @@ export const Game = {
     const i = Math.max(0, Object.keys(this.roster).sort().indexOf(Net.myId!)), sp = Hangar.spawnAt(i);
     G_Me.spawn(sp.x, sp.z);
     G_Me.yaw = 0; // (facing the hall)
-    if (SpaceData.ON) Space.enterHub(this.map, spc); // (the squad's ship on the pad, or out by an anchor with you aboard; the rock round the base)
+    this.run.mode.enterHub(this.map, spc); // (the squad's ship on the pad, or out by an anchor with you aboard; the rock round the base)
     this.screen(null);
     HUD.show(true);
-    if (SpaceData.ON) { if (!spc || !spc.ship || spc.ship.docked) HUD.toast('THE BASE', 'The missions board is by the pad · your ship is on it', 4); }
-    else HUD.toast('THE HANGAR', `Level ${level} cleared · look at what you want and press <b>F</b>`, 4);
+    this.run.mode.hubToast(level, spc);
     ShopUI.wishNotice(); // (starred parts in this visit's stock)
     if (this.lastBonus) HUD.chat(null, 0, `Mission bonus: +¢${this.lastBonus}`);
     if (!this.locked) this.$('clickToPlay').classList.remove('hidden');
     this.veilSay('Placing everyone');
-    if (SpaceData.ON) Space.debrief(); // (the mission just flown, if there was one: js/space.ts)
+    this.run.mode.debrief(); // (the mission just flown, if there was one: js/space.ts)
   },
   // out of the hangar for good (a level, the lobby, the menu)
   leaveHub() {

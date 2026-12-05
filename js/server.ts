@@ -502,7 +502,7 @@ export const Server = {
   // left over, whatever it was left in), the loaded level's leftovers cleared (runFresh); then the game's own first steps.
   startRun() {
     this.run = makeRun(this.runMode, this.run); this.runFresh();
-    SpaceData.setOn(this.run.mode.kind === 'space'); SvNet.broadcast({ t: 'mode', on: SpaceData.ON ? 1 : 0 }); // (every screen's the same: js/game.ts)
+    SvNet.broadcast({ t: 'mode', on: this.run.mode.kind === 'space' ? 1 : 0 }); // (every screen's the same: js/game.ts)
     this.run.mode.begin(this);
   },
   // What a run keeps here that a level doesn't put right as it starts (LVL_KEYS are the level's, set in startLevel): put back

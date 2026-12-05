@@ -95,7 +95,7 @@ await page.evaluate(async () => {
   if (G.Game.needModels) await new Promise((r) => G.Game.needModels(() => { G.Game.solo(); r(); })); else G.Game.solo();
   await sleep(0.8);
   G.Server.startRun();
-  await until(() => G.Game.phase === 'route' && G.Game.routeMap);
+  await until(() => G.Game.phase === 'route' && G.Game.run.routeMap);
   G.Me.sidearmChosen = true; // (the route waits on the sidearm choice)
   const g0 = G.Game; g0.pickRoute(G.Route.options(g0.routeMap, g0.routeSt.path[g0.routeSt.path.length - 1])[0]);
   await until(() => G.Game.phase === 'level' && G.Me.kit);

@@ -350,7 +350,7 @@ export const ShopUI = {
   // been, the levels it can go to next, every node's card on hover (strongholds, night, the boss). Picking is the route
   // screen's, once you've boarded the helicopter.
   routeHtml() {
-    const g = Game, rm = g.routeMap, st = g.routeSt;
+    const g = Game, rm = g.run.routeMap, st = g.run.routeSt;
     if (!rm || !st) return '<div class="shop-route-empty dim">No route yet: it is drawn when the run starts.</div>';
     const at = st.path[st.path.length - 1], opts = Route.options(rm, at), colors: Record<string, number> = {};
     for (const [id, p] of Object.entries(g.roster || {})) colors[id] = (p as any).color;

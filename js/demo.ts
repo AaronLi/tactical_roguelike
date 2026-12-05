@@ -97,8 +97,8 @@ export const Demo = (() => {
     const up = Me.update; Me.update = function (dt) { const r = up.call(this, dt); tick(dt); return r; };
     Game.solo(); await sleep(0.8);
     Net.toHost({ t: 'startRun', dbg: { classic: true } }); // (the host's simulation, in its own thread: js/serverlink.ts)
-    await untilReal(() => Game.phase === 'route' && Game.routeMap);
-    const g0 = Game; g0.pickRoute(Route.options(g0.routeMap!, g0.routeSt!.path[g0.routeSt!.path.length - 1])[0]);
+    await untilReal(() => Game.phase === 'route' && Game.run.routeMap);
+    const g0 = Game; g0.pickRoute(Route.options(g0.run.routeMap!, g0.run.routeSt!.path[g0.run.routeSt!.path.length - 1])[0]);
     await untilReal(() => Game.phase === 'level' && Me.kit);
     await wait(1.0);
     // nobody else in it, and the game playing as if the mouse were captured

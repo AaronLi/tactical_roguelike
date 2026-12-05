@@ -181,10 +181,10 @@ export const DebugStart = (() => {
     } else {
       // the level the route would build: its place and number set as it starts (js/server.ts startLevel: dbg)
       Net.toHost({ t: 'startRun', dbg: { classic: true, th: th == null ? undefined : th, lvl: lvl == null ? undefined : lvl, leader: q.has('leader'), stronghold: q.has('stronghold'), night: q.has('night'), seed: q.has('seed') ? +q.get('seed')! : undefined } });
-      await until(() => Game.phase === 'route' && Game.routeMap);
+      await until(() => Game.phase === 'route' && Game.run.routeMap);
       arm();
       const g0 = Game;
-      g0.pickRoute(Route.options(g0.routeMap!, g0.routeSt!.path[g0.routeSt!.path.length - 1])[0]);
+      g0.pickRoute(Route.options(g0.run.routeMap!, g0.run.routeSt!.path[g0.run.routeSt!.path.length - 1])[0]);
       await until(() => Game.phase === 'level' && G_Me.pos && Game.map);
       if (q.get('gun') || q.get('gear')) arm(); // (the level's kit is dealt as it starts: the gun and gear again on top of it)
       // out of the helicopter: the flight skipped, then out of the seat (js/landing.ts interact: F held long enough)
