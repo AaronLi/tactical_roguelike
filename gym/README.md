@@ -423,6 +423,9 @@ killhouse with it (`&mjw=` picks the weights).
   same every time: standing and kneeling held for 20 s, kneeling and standing in turn, and a push ladder (5.5 to
   44 N s from four sides, standing and kneeling), armed and unarmed, at full strength and 60%. A table of what
   passed and the hardest push survived. Each progress video gets one beside it (`<name>_tests.md`).
+- `python test/mirror.py`: the walker's mirror maps (`bodygym/mirror.py`) on its MuJoCo model: each undone by itself, a
+  mirrored pose the mirror image body for body, and mirrored dynamics (a mirrored state under mirrored joint forces)
+  the mirror image a second later.
 - `python test/mjparity.py [unarmed]`: the GPU gym's observation against the game's, on the same states (armed, or
   unarmed going from hands up to hands behind the back).
 

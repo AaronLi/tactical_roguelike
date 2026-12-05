@@ -344,7 +344,8 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
 
 ## 11. Milestones
 
-1. `walker.xml`, its warp throughput, and `mirror.py` with its tests.
+1. `walker.xml`, its warp throughput, and `mirror.py` with its tests. (Done: `walker.xml`, `mirror.py`, `test/mirror.py`.
+   Left: the warp throughput with terrain boxes.)
 2. `walkgpu.py` stages 0–2 with the fixed clock and plain torque clamps: a policy that walks at all commanded speeds.
 3. `gaitstats.py` with scorecards and contact sheets.
 4. The energy ramp and the MTG (stage 3): the first scorecard compared with the human ranges.

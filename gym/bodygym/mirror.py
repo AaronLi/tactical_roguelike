@@ -93,7 +93,7 @@ class Layout:
         return self._add(perm, sign)
 
     def __call__(self, x):
-        if hasattr(x, 'device'):  # torch
+        if not isinstance(x, np.ndarray):  # torch (numpy 2's arrays have a .device too)
             import torch
             k = (x.device, x.dtype)
             if k not in self._t:
