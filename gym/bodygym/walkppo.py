@@ -52,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -72,6 +72,8 @@ class Episodes:
                     ret=float(np.mean(self.d['ret'])), cot=float(np.median(cot)) if len(cot) else float('nan'),
                     effort=float(np.mean(self.d['effort'])), ankle=float(np.mean(self.d['ankle'])), heel=float(np.mean(np.array(self.d['heel'])[walk])) if walk.any() else float('nan'),
                     head=float(np.mean(self.d['head'])), angmom=float(np.mean(self.d['angmom'])), support=float(np.mean(self.d['support'])),
+                    herr=float(np.mean(self.d['herr'])), herr_deep=(lambda m: float(np.mean(np.array(self.d['herr'])[m])) if m.any() else float('nan'))(np.array(self.d['depth']) > 0.5),
+                    fall_crouch=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['depth']) > 0.3),
                     crossed={int(k): float(np.mean(np.array(self.d['crossed'])[np.array(self.d['kind']) == k])) for k in set(self.d['kind'])})
 
 
@@ -162,7 +164,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -277,13 +279,15 @@ def main():
         row += [round(env.energy_k, 3)] + ([round(sm[k], 4) for k in ('effort', 'ankle', 'heel', 'head', 'angmom', 'support')] if sm else [''] * 6)
         tr = env.kind > 0
         row += [round(float(env.level[tr].float().mean()), 2) if env.terrain else '', round(float(np.mean(eps.d['crossed'])), 3) if eps.d['crossed'] else '']
+        row += [round(sm[k], 4) for k in ('herr', 'herr_deep', 'fall_crouch')] if sm else [''] * 3
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
                   (f'ep {sm["len_s"]:.1f}s fall {sm["fall"]:.2f} surv10 {sm["surv10"]:.2f} surv20 {sm["surv20"]:.2f} verr {sm["verr"]:.2f} werr {sm["werr"]:.2f} cot {sm["cot"]:.2f} | ' if sm else '') +
                   f'std {std:.2f} kl {np.mean(kls):.4f} lr {lr:.1e} sym {np.mean(sls):.4f} r_vel {rv / S:.2f} r_clock {rc / S:.2f}' +
                   (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
-                  (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') + note, flush=True)
+                  (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
+                  (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)

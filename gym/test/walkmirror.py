@@ -55,6 +55,7 @@ env.cmd[:K] = torch.stack([R(K).abs() * 1.5, R(K) * 0.3, R(K)], -1); env.cmd[K:]
 env.freq[K:] = env.freq[:K]
 env.phase[:K] = R(K).abs(); env.phase[K:] = (env.phase[:K] + 0.5) % 1.0
 env.still.zero_(); env.tcmd[:] = 10 ** 6; env.t[:] = 0
+env.depth[:K] = R(K).abs(); env.depth[K:] = env.depth[:K]  # (the stance: the same depth)
 env.kps[K:] = env.kps[:K]; env.fs[K:] = env.fs[:K]  # (the randomized motors: the same either side)
 # (the randomized links' masses: each world's mirror has its left and right links' swapped; friction and the delay the same)
 names = [env.mjm.body(i).name for i in range(env.mjm.nbody)]

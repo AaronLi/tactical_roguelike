@@ -39,14 +39,18 @@ FILT = 0.03             # the action's low-pass filter, its time constant (s)
 GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
 # the reward's weights (§4.2). energy: its full weight, reached as env.energy_k goes 0 to 1 (the trainer's ramp)
-W = dict(vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, fall=10.0)
+W = dict(height=0.5, vel=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, fall=10.0)
+# the stance (crouching): the pelvis's height above the ground under it, told as a depth 0 (walking height) to 1 (deep)
+H_WALK, H_DEEP, H_BAND = 0.90, 0.38, 0.03   # (target = H_WALK - H_DEEP x depth; within ±H_BAND counts as on it)
 EFFORT = 0.3            # the energy term's activation part: 0.3 x the mean over joints of (torque / its limit)^2
 # the stages (§6): commands, the assist (up and upright on the pelvis) and the pull (toward the commanded velocity)
 STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=False),
           dict(name='walk, helped', vmin=0.4, vmax=1.2, side=0.0, turn=0.0, still=0.0, pull=1.0, dr=False),
           dict(name='walk, alone', vmin=0.0, vmax=1.8, side=0.3, turn=1.0, still=0.1, pull=0.0, dr=True),
           # (the design's stage 4: the terrain tiles, each walker kept heading across its tile by a steering command)
-          dict(name='terrain', vmin=0.4, vmax=1.2, side=0.0, turn=0.0, still=0.05, pull=0.0, dr=True, terrain=True)]
+          dict(name='terrain', vmin=0.4, vmax=1.2, side=0.0, turn=0.0, still=0.05, pull=0.0, dr=True, terrain=True),
+          # (crouching on the terrain: half the commands a depth, uniform 0-1; the top speed halved at the deepest)
+          dict(name='crouch', vmin=0.3, vmax=1.2, side=0.0, turn=0.0, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5)]
 
 
 def node(js):
@@ -138,6 +142,7 @@ class WalkGpuEnv:
         mo.piece(ma.perm, ma.sign).piece(ma.perm, ma.sign)  # (the last action, the filtered command)
         mo.scalar(1).neg(2).swap(2).scalar(1)                # (the command: forward, side, turn; the clock; standing still)
         mo.grid(len(SCAN_F), len(SCAN_X)).swap(3)            # (the height scan; the ground under each foot's heel, sole and forefoot)
+        mo.scalar(1)                                         # (the stance: crouch depth)
         self.OBS = mo.size
         self.mo, self.ma = mo, ma
         self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale)
@@ -157,7 +162,7 @@ class WalkGpuEnv:
         n, dv = self.n, self.dev
         z = lambda *s: torch.zeros(n, *s, device=dv)
         self.filt, self.last, self.prev_act = z(self.ACT), z(self.ACT), z(self.ACT)
-        self.cmd = z(3); self.still = z(); self.phase = z(); self.freq = z()
+        self.cmd = z(3); self.still = z(); self.depth = z(); self.phase = z(); self.freq = z()
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
         self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
@@ -165,7 +170,7 @@ class WalkGpuEnv:
         self.fric = torch.ones(n, device=dv); self.mscale = torch.ones(n, device=dv)
         nb = self.mjm.nbody
         self.head_p, self.head_v, self.head_q, self.xi_prev = z(3), z(3), z(4), z(nb, 3)
-        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support')
+        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support', 'herr', 'depth')
         # the terrain: each walker's tile kind (fixed; a fifth on the flat), its difficulty (moves with success), where it started
         L_ = torch.long
         if self.terrain:
@@ -192,10 +197,11 @@ class WalkGpuEnv:
         """New commands for these envs (§4.1): forward speed, side speed and turn rate; a share told to stand still."""
         k, st = idx.numel(), self.st
         still = self._rand(k) < st['still']
-        v = st['vmin'] + (st['vmax'] - st['vmin']) * self._rand(k)
+        dep = torch.where(self._rand(k) < st.get('crouch', 0.0), self._rand(k), torch.zeros(k, device=self.dev))
+        v = (st['vmin'] + (st['vmax'] - st['vmin']) * self._rand(k)) * (1 - 0.5 * dep)
         sd = (self._rand(k) * 2 - 1) * st['side']; tr = (self._rand(k) * 2 - 1) * st['turn']
         c = torch.stack([v, sd, tr], -1) * (~still)[:, None]
-        self.cmd[idx] = c; self.still[idx] = still.float()
+        self.cmd[idx] = c; self.still[idx] = still.float(); self.depth[idx] = dep
         # the clock (§4.3): a stride a cycle, quicker the faster (about 1 Hz, 2 steps a second, at 1.3 m/s)
         self.freq[idx] = 0.75 + 0.2 * c[:, 0].abs() + 0.1 * c[:, 2].abs()
         self.tcmd[idx] = (180 + 180 * self._rand(k)).long()  # (3 to 6 s)
@@ -367,7 +373,7 @@ class WalkGpuEnv:
         scan = torch.cat([grid, fg], -1) - qp[:, 1:2]
         if noise and self.st['dr']:  # (§4.4: each point ±2 cm, the whole scan ±3 cm)
             scan = scan + (self._rand(n, scan.shape[1]) * 2 - 1) * 0.02 + (self._rand(n, 1) * 2 - 1) * 0.03
-        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5)], -1)
+        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None]], -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
@@ -475,7 +481,10 @@ class WalkGpuEnv:
         _, gpel = self._scan_ground() if self.terrain else (None, torch.zeros(n, device=dv))
         head = self.xpos[:, self.bid['neck'], 1] + 0.19 - gpel  # (above the ground under the pelvis)
         fell = (head < 0.75) | (chest_up < 0.3)
-        rew = (W['vel'] * r_vel + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
+        # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
+        herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND).clamp_min(0)
+        r_height = 0.5 * torch.exp(-herr ** 2 / 0.01) + 0.5 * (1 - herr / 0.4).clamp_min(0)
+        rew = (W['height'] * r_height + W['vel'] * r_vel + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support)
         self.fresh.zero_()
@@ -491,6 +500,7 @@ class WalkGpuEnv:
         ms['effort'] += S['effort']; ms['ankle'] += S['ankle']; ms['head'] += p_head; ms['angmom'] += p_angmom
         ms['heel'] += (heel_down & (down > 0.5)).float().sum(-1); ms['stance'] += down.sum(-1)  # (of the time a foot's down, the share its heel is)
         ms['dcmd'] += self.cmd[:, 0] * DT; ms['support'] += p_support
+        ms['herr'] += herr; ms['depth'] += self.depth
         info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean(), 'energy': p_energy.mean(),
                 'head': p_head.mean(), 'angmom': p_angmom.mean(), 'support': p_support.mean()}
         if done.any():
@@ -500,7 +510,7 @@ class WalkGpuEnv:
             info['ep'] = dict(len=L, fell=fell[idx].float(), verr=ms['verr'][idx] / L, werr=ms['werr'][idx] / L, ret=ms['ret'][idx],
                               cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
                               effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L,
-                              crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L)
+                              crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L, herr=ms['herr'][idx] / L, depth=ms['depth'][idx] / L)
             if self.terrain and not self.hold:  # (the curriculum: across, a level up (from the top, anywhere); fallen or well short, a level down)
                 up = crossed[idx]; dn = (fell[idx] | (prog[idx] < 0.5 * ms['dcmd'][idx])) & ~up
                 lv = self.level[idx] + up.long() - dn.long()
