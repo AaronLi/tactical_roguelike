@@ -1,0 +1,542 @@
+//! The game's frame drawn by Bevy's renderer (docs/bevy-render.md). The game stays in TypeScript and keeps three.js's scene
+//! graph as its picture of the world; js/bevyview.ts walks that scene each frame and sends what changed here: meshes and
+//! textures when they're new or rewritten, materials when they change, the objects' matrices, the lights, the cameras. This
+//! module keeps a Bevy world in step with it and draws it into the page's canvas, one `frame` call per frame.
+//!
+//! Bevy runs as a library: no window system (winit) and no runner. The page gives the canvas; `poll` finishes starting the
+//! renderer (asynchronous in a browser) and `frame` runs one update of the app, which draws.
+//!
+//! Matrices come as three's world matrices and go straight into `GlobalTransform` (Bevy's `TransformPlugin` is left out, so
+//! nothing recomputes them): whatever three's scene graph says is where a thing is.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::{Arc, Mutex};
+
+use bevy::app::PluginsState;
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::camera::{ClearColorConfig, Exposure};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::math::Affine3A;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat};
+use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
+use bevy::render::view::Msaa;
+use bevy::render::RenderPlugin;
+use bevy::transform::TransformPlugin;
+use bevy::window::{ExitCondition, PrimaryWindow, RawHandleWrapper, RawHandleWrapperHolder, WindowResolution, WindowWrapper};
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WebCanvasWindowHandle, WebDisplayHandle,
+    WindowHandle,
+};
+use wasm_bindgen::prelude::*;
+
+// ---- the canvas as a window ----
+
+/// The page's canvas, as the raw handle wgpu makes its surface from (a pointer to the canvas's `JsValue`, kept for good).
+struct Canvas(NonNull<c_void>);
+// (one thread in a page: nothing else ever holds it)
+unsafe impl Send for Canvas {}
+unsafe impl Sync for Canvas {}
+impl HasWindowHandle for Canvas {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(self.0))) })
+    }
+}
+impl HasDisplayHandle for Canvas {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(unsafe { DisplayHandle::borrow_raw(RawDisplayHandle::Web(WebDisplayHandle::new())) })
+    }
+}
+
+/// Puts the canvas's handle on the primary window, between the window plugin (which makes the window) and the render plugin
+/// (which makes its surface from the handle).
+struct CanvasPlugin(Mutex<Option<Canvas>>);
+impl Plugin for CanvasPlugin {
+    fn build(&self, app: &mut App) {
+        let canvas = self.0.lock().unwrap().take().expect("the canvas, once");
+        let wrapper = RawHandleWrapper::new(&WindowWrapper::new(canvas)).expect("a canvas handle");
+        let world = app.world_mut();
+        let e = world.query_filtered::<Entity, With<PrimaryWindow>>().single(world).expect("the primary window");
+        world.entity_mut(e).insert((wrapper.clone(), RawHandleWrapperHolder(Arc::new(Mutex::new(Some(wrapper))))));
+    }
+}
+
+// ---- what the page sends ----
+
+// The frame's stream of operations (js/bevyview.ts OP): each an opcode, then its numbers.
+const OP_CAM: u32 = 1; // layer, world matrix (16), fov (deg, vertical), aspect, near, far, background (r g b, r < 0: none), fog (0 none, 1 linear, 2 exp², r g b, near or density, far), ambient (r g b)
+const OP_ITEM: u32 = 2; // id, mesh, material, layer, flags (1 cast shadow, 2 receive shadow, 4 no culling), bounds (min xyz, max xyz)
+const OP_XFORM: u32 = 3; // id, world matrix (16)
+const OP_VIS: u32 = 4; // id, visible
+const OP_DROP: u32 = 5; // id
+const OP_LIGHT: u32 = 6; // id, kind (1 point, 2 spot, 3 directional), layer, r g b, intensity, position xyz, direction xyz, distance, decay, angle, penumbra, shadow
+const OP_LIGHT_DROP: u32 = 7; // id
+
+#[derive(Default)]
+struct Store {
+    meshes: HashMap<u32, Handle<Mesh>>,
+    mats: HashMap<u32, Handle<StandardMaterial>>,
+    images: HashMap<u32, Handle<Image>>,
+    items: HashMap<u32, Entity>,
+    lights: HashMap<u32, (u32, Entity)>,
+    cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
+}
+
+#[wasm_bindgen]
+pub struct Host {
+    app: App,
+    ready: bool,
+    store: Store,
+    size: (u32, u32),
+}
+
+fn mat4(a: &[f32]) -> Mat4 {
+    Mat4::from_cols_array(&<[f32; 16]>::try_from(&a[..16]).unwrap())
+}
+fn gt(a: &[f32]) -> GlobalTransform {
+    GlobalTransform::from(Affine3A::from_mat4(mat4(a)))
+}
+
+#[wasm_bindgen]
+impl Host {
+    /// A renderer on the canvas, its drawing buffer w × h. Not ready to draw until `poll` says so.
+    #[wasm_bindgen(constructor)]
+    pub fn new(canvas: web_sys::HtmlCanvasElement, w: u32, h: u32, webgpu: bool) -> Host {
+        let js: Box<JsValue> = Box::new(canvas.into());
+        let ptr = NonNull::from(Box::leak(js)).cast::<c_void>();
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .build()
+                .disable::<TransformPlugin>()
+                .set(WindowPlugin {
+                    primary_window: Some(Window { resolution: WindowResolution::new(w, h).with_scale_factor_override(1.0), ..default() }),
+                    exit_condition: ExitCondition::DontExit,
+                    close_when_requested: false,
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                        backends: Some(if webgpu { Backends::BROWSER_WEBGPU } else { Backends::GL }),
+                        ..default()
+                    })),
+                    ..default()
+                })
+                .add_after::<WindowPlugin>(CanvasPlugin(Mutex::new(Some(Canvas(ptr))))),
+        );
+        Host { app, ready: false, store: Store::default(), size: (w, h) }
+    }
+
+    /// True once the renderer has started (the GPU device is asynchronous in a page): call each frame until it is.
+    pub fn poll(&mut self) -> bool {
+        if self.ready {
+            return true;
+        }
+        if self.app.plugins_state() == PluginsState::Ready {
+            self.app.finish();
+            self.app.cleanup();
+            self.ready = true;
+            self.setup();
+        }
+        self.ready
+    }
+
+    fn setup(&mut self) {
+        let world = self.app.world_mut();
+        for layer in 0..2usize {
+            let e = world
+                .spawn((
+                    Camera3d::default(),
+                    Camera {
+                        order: layer as isize,
+                        clear_color: if layer == 0 { ClearColorConfig::Custom(Color::BLACK) } else { ClearColorConfig::None },
+                        ..default()
+                    },
+                    Projection::Perspective(PerspectiveProjection::default()),
+                    Msaa::Sample4,
+                    Tonemapping::None,
+                    Exposure { ev100: -(1.2f32.log2()) }, // (exposure 1: three's lights' units as they are)
+                    AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
+                    RenderLayers::layer(layer),
+                    GlobalTransform::IDENTITY,
+                ))
+                .id();
+            self.store.cams.push(e);
+        }
+    }
+
+    /// The drawing buffer's size changed.
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if self.size == (w, h) {
+            return;
+        }
+        self.size = (w, h);
+        let world = self.app.world_mut();
+        let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        if let Ok(mut win) = q.single_mut(world) {
+            win.resolution.set_physical_resolution(w, h);
+        }
+    }
+
+    /// A mesh (key: the page's, per geometry, group and the attributes it was asked with): triangles, positions and the rest as
+    /// three has them, unpacked to floats. Again with the same key: replaced.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mesh(
+        &mut self,
+        key: u32,
+        pos: Vec<f32>,
+        nrm: Option<Vec<f32>>,
+        uv: Option<Vec<f32>>,
+        uv1: Option<Vec<f32>>,
+        col: Option<Vec<f32>>,
+        idx: Option<Vec<u32>>,
+        tangents: bool,
+    ) {
+        let v3 = |a: &[f32]| a.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect::<Vec<[f32; 3]>>();
+        let v2 = |a: &[f32]| a.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<[f32; 2]>>();
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, v3(&pos));
+        if let Some(i) = idx {
+            m.insert_indices(Indices::U32(i));
+        }
+        match nrm {
+            Some(n) => m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, v3(&n)),
+            None => m.compute_normals(),
+        }
+        if let Some(u) = uv {
+            m.insert_attribute(Mesh::ATTRIBUTE_UV_0, v2(&u));
+        }
+        if let Some(u) = uv1 {
+            m.insert_attribute(Mesh::ATTRIBUTE_UV_1, v2(&u));
+        }
+        if let Some(c) = col {
+            m.insert_attribute(Mesh::ATTRIBUTE_COLOR, c.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect::<Vec<[f32; 4]>>());
+        }
+        if tangents && m.attribute(Mesh::ATTRIBUTE_UV_0).is_some() {
+            if let Err(e) = m.generate_tangents() {
+                warn!("mesh {key}: no tangents ({e})");
+            }
+        }
+        let mut meshes = self.app.world_mut().resource_mut::<Assets<Mesh>>();
+        match self.store.meshes.get(&key) {
+            Some(h) => {
+                let _ = meshes.insert(h.id(), m);
+            }
+            None => {
+                let h = meshes.add(m);
+                self.store.meshes.insert(key, h);
+            }
+        }
+    }
+    pub fn drop_mesh(&mut self, key: u32) {
+        self.store.meshes.remove(&key);
+    }
+
+    /// A texture: w × h RGBA8 rows (already the right way up), sRGB or not, wrap (0 repeat, 1 clamp, 2 mirror) and filter
+    /// (0 nearest, 1 linear), mipmapped here if asked.
+    #[allow(clippy::too_many_arguments)]
+    pub fn texture(&mut self, id: u32, w: u32, h: u32, data: Vec<u8>, srgb: bool, wrap_s: u32, wrap_t: u32, mag: u32, min: u32, mips: bool) {
+        let mut levels = 1u32;
+        let mut all = data;
+        if mips && w > 1 && h > 1 {
+            let (mut lw, mut lh, mut off) = (w, h, 0usize);
+            while lw > 1 || lh > 1 {
+                let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
+                let mut next = vec![0u8; (nw * nh * 4) as usize];
+                for y in 0..nh {
+                    for x in 0..nw {
+                        for c in 0..4 {
+                            let mut s = 0u32;
+                            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                                let sx = (x * 2 + dx).min(lw - 1);
+                                let sy = (y * 2 + dy).min(lh - 1);
+                                s += all[off + ((sy * lw + sx) * 4 + c) as usize] as u32;
+                            }
+                            next[((y * nw + x) * 4 + c) as usize] = ((s + 2) / 4) as u8;
+                        }
+                    }
+                }
+                off = all.len();
+                all.extend_from_slice(&next);
+                lw = nw;
+                lh = nh;
+                levels += 1;
+            }
+        }
+        let fmt = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
+        let mut img = Image::new(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, all, fmt, RenderAssetUsages::RENDER_WORLD);
+        img.texture_descriptor.mip_level_count = levels;
+        let wrap = |m: u32| match m {
+            1 => ImageAddressMode::ClampToEdge,
+            2 => ImageAddressMode::MirrorRepeat,
+            _ => ImageAddressMode::Repeat,
+        };
+        let filt = |f: u32| if f == 0 { ImageFilterMode::Nearest } else { ImageFilterMode::Linear };
+        img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: wrap(wrap_s),
+            address_mode_v: wrap(wrap_t),
+            mag_filter: filt(mag),
+            min_filter: filt(min),
+            mipmap_filter: if levels > 1 { filt(min) } else { ImageFilterMode::Nearest },
+            anisotropy_clamp: if levels > 1 && min == 1 && mag == 1 { 4 } else { 1 },
+            ..default()
+        });
+        let mut images = self.app.world_mut().resource_mut::<Assets<Image>>();
+        match self.store.images.get(&id) {
+            Some(hd) => {
+                let _ = images.insert(hd.id(), img);
+            }
+            None => {
+                let hd = images.add(img);
+                self.store.images.insert(id, hd);
+            }
+        }
+    }
+    pub fn drop_texture(&mut self, id: u32) {
+        self.store.images.remove(&id);
+    }
+
+    /// A material (js/bevyview.ts matParams): p = colour r g b, opacity, emissive r g b, roughness, metalness, alpha mode
+    /// (0 opaque, 1 blend, 2 mask, 3 add), alpha cutoff, sides (0 front, 1 both, 2 back), unlit, fog, depth bias, normal map y
+    /// flipped, uv transform (6: a b c d e f, three's 3×3 rows' first two), emissive's texture's and the rest's channel (uv1);
+    /// maps: colour, emissive, roughness-metalness, normal, occlusion (texture ids, -1 none).
+    pub fn material(&mut self, id: u32, p: &[f32], maps: &[i32]) {
+        let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
+        let alpha = match p[9] as u32 {
+            1 => AlphaMode::Blend,
+            2 => AlphaMode::Mask(p[10]),
+            3 => AlphaMode::Add,
+            _ => AlphaMode::Opaque,
+        };
+        let sides = p[11] as u32;
+        // (three's uv transform, a 3×3 in rows [a b c; d e f; 0 0 1], as Bevy's: columns (a d) (b e), translation (c f))
+        let uvt = bevy::math::Affine2::from_cols_array(&[p[17], p[20], p[18], p[21], p[19], p[22]]);
+        let m = StandardMaterial {
+            base_color: Color::linear_rgba(p[0], p[1], p[2], p[3]),
+            emissive: LinearRgba::rgb(p[4], p[5], p[6]),
+            perceptual_roughness: p[7],
+            metallic: p[8],
+            alpha_mode: alpha,
+            double_sided: sides == 1,
+            cull_mode: match sides {
+                1 => None,
+                2 => Some(Face::Front),
+                _ => Some(Face::Back),
+            },
+            unlit: p[12] != 0.0,
+            fog_enabled: p[13] != 0.0,
+            depth_bias: p[14],
+            flip_normal_map_y: p[15] != 0.0,
+            base_color_texture: tex(maps[0]),
+            emissive_texture: tex(maps[1]),
+            metallic_roughness_texture: tex(maps[2]),
+            normal_map_texture: tex(maps[3]),
+            occlusion_texture: tex(maps[4]),
+            occlusion_channel: if p[16] != 0.0 { bevy::mesh::UvChannel::Uv1 } else { bevy::mesh::UvChannel::Uv0 },
+            uv_transform: uvt,
+            reflectance: 0.5,
+            ..default()
+        };
+        let mut mats = self.app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+        match self.store.mats.get(&id) {
+            Some(h) => {
+                let _ = mats.insert(h.id(), m);
+            }
+            None => {
+                let h = mats.add(m);
+                self.store.mats.insert(id, h);
+            }
+        }
+    }
+    pub fn drop_material(&mut self, id: u32) {
+        self.store.mats.remove(&id);
+    }
+
+    /// The frame: the operations (OP_*), then one update of the app, which draws it.
+    pub fn frame(&mut self, ops: &[f32]) {
+        if !self.ready {
+            return;
+        }
+        let mut i = 0usize;
+        while i < ops.len() {
+            let op = ops[i] as u32;
+            i += 1;
+            match op {
+                OP_CAM => {
+                    let a = &ops[i..i + 34];
+                    i += 34;
+                    self.camera(a);
+                }
+                OP_ITEM => {
+                    let a = &ops[i..i + 11];
+                    i += 11;
+                    self.item(a);
+                }
+                OP_XFORM => {
+                    let id = ops[i] as u32;
+                    let t = gt(&ops[i + 1..i + 17]);
+                    i += 17;
+                    if let Some(&e) = self.store.items.get(&id) {
+                        if let Ok(mut em) = self.app.world_mut().get_entity_mut(e) {
+                            em.insert(t);
+                        }
+                    }
+                }
+                OP_VIS => {
+                    let (id, v) = (ops[i] as u32, ops[i + 1] != 0.0);
+                    i += 2;
+                    if let Some(&e) = self.store.items.get(&id) {
+                        if let Ok(mut em) = self.app.world_mut().get_entity_mut(e) {
+                            em.insert(if v { Visibility::Inherited } else { Visibility::Hidden });
+                        }
+                    }
+                }
+                OP_DROP => {
+                    let id = ops[i] as u32;
+                    i += 1;
+                    if let Some(e) = self.store.items.remove(&id) {
+                        let _ = self.app.world_mut().despawn(e);
+                    }
+                }
+                OP_LIGHT => {
+                    let a = &ops[i..i + 18];
+                    i += 18;
+                    self.light(a);
+                }
+                OP_LIGHT_DROP => {
+                    let id = ops[i] as u32;
+                    i += 1;
+                    if let Some((_, e)) = self.store.lights.remove(&id) {
+                        let _ = self.app.world_mut().despawn(e);
+                    }
+                }
+                _ => {
+                    warn!("bevyrender: unknown op {op} at {i}");
+                    break;
+                }
+            }
+        }
+        self.app.update();
+    }
+
+    /// How many of each thing it holds (for the page's stats).
+    pub fn counts(&self) -> Vec<u32> {
+        vec![self.store.items.len() as u32, self.store.meshes.len() as u32, self.store.mats.len() as u32, self.store.images.len() as u32, self.store.lights.len() as u32]
+    }
+}
+
+impl Host {
+    fn camera(&mut self, a: &[f32]) {
+        let layer = a[0] as usize;
+        let Some(&e) = self.store.cams.get(layer) else { return };
+        let world = self.app.world_mut();
+        let mut em = world.entity_mut(e);
+        em.insert(gt(&a[1..17]));
+        em.insert(Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: a[18], near: a[19], far: a[20], ..default() }));
+        if layer == 0 {
+            let clear = if a[21] < 0.0 { ClearColorConfig::Custom(Color::BLACK) } else { ClearColorConfig::Custom(Color::linear_rgb(a[21], a[22], a[23])) };
+            if let Some(mut cam) = em.get_mut::<Camera>() {
+                cam.clear_color = clear;
+            }
+        }
+        if a[24] != 0.0 {
+            // (1: three's Fog, linear from near to far; 2: FogExp2, its density)
+            let falloff = if a[24] == 2.0 { FogFalloff::ExponentialSquared { density: a[28] } } else { FogFalloff::Linear { start: a[28], end: a[29] } };
+            em.insert(DistanceFog { color: Color::linear_rgb(a[25], a[26], a[27]), falloff, ..default() });
+        } else {
+            em.remove::<DistanceFog>();
+        }
+        em.insert(AmbientLight { color: Color::linear_rgb(a[30], a[31], a[32]), brightness: 1.0, affects_lightmapped_meshes: true });
+        let _ = a[33];
+    }
+
+    fn item(&mut self, a: &[f32]) {
+        let (id, mk, mi, layer, flags) = (a[0] as u32, a[1] as u32, a[2] as u32, a[3] as usize, a[4] as u32);
+        let (Some(mesh), Some(mat)) = (self.store.meshes.get(&mk).cloned(), self.store.mats.get(&mi).cloned()) else {
+            if let Some(e) = self.store.items.remove(&id) {
+                let _ = self.app.world_mut().despawn(e);
+            }
+            return;
+        };
+        let world = self.app.world_mut();
+        let e = match self.store.items.get(&id) {
+            Some(&e) if world.get_entity(e).is_ok() => e,
+            _ => {
+                let e = world.spawn((Visibility::Inherited, GlobalTransform::IDENTITY)).id();
+                self.store.items.insert(id, e);
+                e
+            }
+        };
+        let mut em = world.entity_mut(e);
+        em.insert((Mesh3d(mesh), MeshMaterial3d(mat), RenderLayers::layer(layer)));
+        if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }
+        if flags & 2 == 0 { em.insert(NotShadowReceiver); } else { em.remove::<NotShadowReceiver>(); }
+        if flags & 4 != 0 {
+            em.insert(NoFrustumCulling);
+        } else {
+            em.remove::<NoFrustumCulling>();
+            em.insert(Aabb::from_min_max(Vec3::new(a[5], a[6], a[7]), Vec3::new(a[8], a[9], a[10])));
+        }
+    }
+
+    fn light(&mut self, a: &[f32]) {
+        let (id, kind, layer) = (a[0] as u32, a[1] as u32, a[2] as usize);
+        let color = Color::linear_rgb(a[3], a[4], a[5]);
+        let intensity = a[6];
+        let pos = Vec3::new(a[7], a[8], a[9]);
+        let dir = Vec3::new(a[10], a[11], a[12]);
+        let (dist, _decay, angle, penumbra, shadow) = (a[13], a[14], a[15], a[16], a[17] != 0.0);
+        let range = if dist > 0.0 { dist } else { 1000.0 };
+        let up = if dir.normalize_or_zero().y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        let tf = GlobalTransform::from(Transform::from_translation(pos).looking_to(dir, up));
+        let world = self.app.world_mut();
+        let e = match self.store.lights.get(&id) {
+            Some(&(k, e)) if k == kind && world.get_entity(e).is_ok() => e,
+            old => {
+                if let Some(&(_, e)) = old {
+                    let _ = world.despawn(e);
+                }
+                let e = world.spawn((Visibility::Inherited, GlobalTransform::IDENTITY)).id();
+                self.store.lights.insert(id, (kind, e));
+                e
+            }
+        };
+        let mut em = world.entity_mut(e);
+        em.insert((tf, RenderLayers::layer(layer)));
+        // (three's point and spot lights are in candela, Bevy's in lumens over the whole sphere: × 4π; directional: lux both)
+        match kind {
+            1 => {
+                em.insert(PointLight { color, intensity: intensity * 4.0 * std::f32::consts::PI, range, radius: 0.0, shadow_maps_enabled: shadow, ..default() });
+            }
+            2 => {
+                let outer = angle.min(std::f32::consts::FRAC_PI_2 - 0.001);
+                em.insert(SpotLight {
+                    color,
+                    intensity: intensity * 4.0 * std::f32::consts::PI,
+                    range,
+                    radius: 0.0,
+                    shadow_maps_enabled: shadow,
+                    outer_angle: outer,
+                    inner_angle: outer * (1.0 - penumbra.clamp(0.0, 1.0)),
+                    ..default()
+                });
+            }
+            _ => {
+                em.insert(DirectionalLight { color, illuminance: intensity, shadow_maps_enabled: shadow, ..default() });
+            }
+        }
+    }
+}
+
+#[wasm_bindgen(start)]
+pub fn start() {
+    std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&format!("bevyrender: {info}").into())));
+}

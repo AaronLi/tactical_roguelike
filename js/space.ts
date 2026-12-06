@@ -278,7 +278,7 @@ export const Space = (() => {
       window.addEventListener('mouseup', (e) => { if (e.button === 0) H.ml = false; if (e.button === 2) H.mr = false; });
       window.addEventListener('wheel', (e) => { if (!H.focus || Math.abs(e.deltaY) < 5) return; H.zi = U.clamp(H.zi + (e.deltaY > 0 ? 1 : -1), 0, HOLO_ZOOM.length - 1); }); // (scrolled: nearer in or further out)
     }
-    const cv = G_R.renderer.domElement, hint = document.getElementById('holo-hint');
+    const cv = G_R.canvas, hint = document.getElementById('holo-hint');
     if (on) {
       H.mx = innerWidth / 2; H.my = innerHeight / 2; H.ml = H.mr = false; me().mouse.l = me().mouse.r = false;
       H.hid = []; // (everything beside the canvas, at every level from it up to the page's body: the HUD's in with it)

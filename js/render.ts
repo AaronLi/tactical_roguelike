@@ -1,5 +1,6 @@
 'use strict';
 import { Gfx } from './gfx.js';
+import { BevyView } from './bevyview.js';
 import { NV } from './nightvision.js';
 import { PostFx } from './postfx.js';
 import { Dyn } from './dynamic.js';
@@ -126,15 +127,17 @@ export const R = {
   pipRT: undefined as THREE.WebGLRenderTarget | undefined,
   _fsz: undefined as THREE.Vector2 | undefined,
   depthOnly: undefined as THREE.MeshBasicMaterial | undefined,
+  canvas: undefined as unknown as HTMLCanvasElement, // (the canvas on the page: three's, or Bevy's under ?gfx=bevy, js/bevyview.ts)
   init() {
-    const r = (this.renderer = Gfx.view('main', { stencil: true, main: true }).r); // (js/gfx.ts)
+    const view = Gfx.view('main', { stencil: true, main: true }), r = (this.renderer = view.r); // (js/gfx.ts)
+    this.canvas = view.canvas;
     this.reverseDepth(r);
     // (a phone's screen is 2 to 3 device pixels to the point, and its GPU isn't a desktop's: the ReplayEnv.HUD is the page's own, sharp at any ratio, so only the 3D is softer)
     const coarse = matchMedia('(hover: none) and (pointer: coarse)').matches;
     this.basePR = Math.min(window.devicePixelRatio, coarse ? (Math.min(screen.width, screen.height) < 600 ? 1 : 1.25) : 1.5);
     r.setPixelRatio(this.basePR * this.scalePct / 100);
     r.setSize(window.innerWidth, window.innerHeight);
-    r.domElement.id = 'c';
+    this.canvas.id = 'c';
     // Light adds up past what a screen can show (a festival's strings of bulbs over lit stalls, a muzzle flash in a lit
     // room, a shelf of packets under a shop's panels). Clipped channel by channel, an over-lit orange goes yellow, then
     // white, and its texture washes out. So the colour is rolled off instead (this.TONE), in linear light, before it's
@@ -144,7 +147,7 @@ export const R = {
     THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', this.TONE + ' vec3 CustomToneMapping( vec3 color ) { return bpTone( toneMappingExposure * color ); }');
     r.toneMapping = THREE.CustomToneMapping;
     r.shadowMap.enabled = true; // (only the weapon lights cast any: this.spots)
-    document.body.prepend(r.domElement);
+    document.body.prepend(this.canvas);
     this.scene = new THREE.Scene();
     // (what's done around every drawing of the level's scene: drawLevel)
     // (was: this.scene.onBeforeRender, the room's reflection, the people's shadows)
@@ -1681,6 +1684,7 @@ export const R = {
     const r = this.renderer;
     this.frameBegin();
     const dbs = r.getDrawingBufferSize(this._fsz || (this._fsz = new THREE.Vector2()));
+    if (BevyView.on) { this.drawBevy(dbs); return; }
     const nv = NV.begin(dbs);
     this.frameFeeds();
     // a fisheye (the death camera): the scene goes into a texture, then to the screen through a barrel distortion
@@ -1699,6 +1703,15 @@ export const R = {
     LightGrid.on(false);
     r.info.autoReset = true;
     this._shaderGuard();
+  },
+  // the frame under ?gfx=bevy (js/bevyview.ts): the level and the hands over it, nothing else yet (no night vision, fisheye, blur,
+  // outlines, the screens' and the scope's pictures, the room's reflection)
+  drawBevy(dbs: THREE.Vector2) {
+    const ek = this.eyeLight();
+    for (const [l, k] of this.vmLights) l.intensity = k * ek;
+    BevyView.draw([{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }], dbs);
+    LightGrid.on(false);
+    this.renderer.info.autoReset = true;
   },
   // the start of a frame: the once-a-frame steps, the counters, rounds and arcs that stopped, the camera and the gun's frame
   frameBegin() {

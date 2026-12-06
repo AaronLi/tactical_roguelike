@@ -560,7 +560,7 @@ export const Game = {
     this.$('btnNewRun').onclick = () => { if (Net.isHost) Net.toHost({ t: 'toLobby' }); };
     this.$('btnMenu').onclick = () => this.toMenu();
     this.$('clickToPlay').onclick = () => this.lock();
-    G_R.renderer.domElement.addEventListener('click', () => { if (this.phase === 'level' && (!this.locked || this.softLocked) && !this.holoCursor) this.lock(); });
+    G_R.canvas.addEventListener('click', () => { if (this.phase === 'level' && (!this.locked || this.softLocked) && !this.holoCursor) this.lock(); });
 
     document.addEventListener('pointerlockchange', () => this.lockChanged());
     // Esc, held and let go: a menu shut with it takes the mouse back once it's up (lock), not while the browser's still treating the
@@ -671,7 +671,7 @@ export const Game = {
   },
   // the mouse captured or let go (or the controller's stand-in for that): into the game, or the pause menu
   lockChanged() {
-    const real = document.pointerLockElement === G_R.renderer.domElement;
+    const real = document.pointerLockElement === G_R.canvas;
     if (real) this.softLocked = false;
     this.locked = real || this.softLocked;
     // a lock asked for a moment ago (closing a menu, a click) can land after another menu has opened (Tab, Tab):
@@ -693,7 +693,7 @@ export const Game = {
     Audio.init();
     if (Pad.active() || Touch.active()) { if (!this.locked) { this.softLocked = true; this.lockChanged(); } return; }
     if (this.escHeld) { this.lockOnEscUp = true; return; } // (a menu shut with Esc: once it's let go)
-    const c = G_R.renderer.domElement;
+    const c = G_R.canvas;
     try {
       const p = c.requestPointerLock({ unadjustedMovement: true });
       if (p && p.catch) p.catch(() => { try { c.requestPointerLock(); } catch (e) { /* ignore */ } });

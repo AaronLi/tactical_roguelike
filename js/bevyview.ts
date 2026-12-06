@@ -1,0 +1,369 @@
+// The game's frame drawn by Bevy (?gfx=bevy, docs/bevy-render.md): three.js stays the game's picture of the world (its scene
+// graph, geometry, materials as data), and Bevy's renderer, in WebAssembly (wasm/bevyrender), draws it. Each frame this walks
+// the scenes the way three's renderer would (what's visible, in the camera's layers) and sends the module what changed:
+//   meshes    a geometry (or a group of it, or a batched mesh's piece) unpacked to floats, sent again when an attribute's
+//             version moves (the Dyn-marked ones, js/dynamic.ts)
+//   textures  RGBA8 pixels, read off the image (a canvas, a bitmap, a data texture), sent again when its version moves
+//   materials three's standard, physical, Lambert, Phong and basic materials as Bevy's standard material, sent when changed
+//   items     one per thing drawn (a mesh, each group of a multi-material one, each instance): its mesh, material, matrix
+//   lights    point, spot and directional each frame; ambient and hemisphere summed into the camera's ambient
+//   cameras   the level's (layer 0) and the hands' (layer 1, drawn over it with its own depth)
+// What it can't draw yet is skipped and counted (BevyView.skipped): three's ShaderMaterials (the game's own shaders), sprites,
+// points, lines, skinned meshes, render targets used as textures.
+export const BevyView = {
+  on: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search),
+  webgpu: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search) && /[?&]webgpu(&|$)/.test(location.search),
+  host: null as any,
+  ready: false,
+  failed: '' as string,
+  canvas: null as HTMLCanvasElement | null,
+  three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
+  frameNo: 0,
+  skipped: {} as Record<string, number>,
+  ms: { walk: 0, frame: 0, uploads: 0 },
+  // ---- ids ----
+  _ids: new WeakMap<object, number>(),
+  _next: 1,
+  id(o: object): number { let i = this._ids.get(o); if (!i) { i = this._next++; this._ids.set(o, i); } return i; },
+  // ---- the frame's operations (wasm/bevyrender/src/lib.rs OP_*) ----
+  ops: new Float32Array(1 << 16),
+  n: 0,
+  put(...v: number[]) { this.room(v.length); for (const x of v) this.ops[this.n++] = x; },
+  putArr(a: ArrayLike<number>) { this.room(a.length); for (let i = 0; i < a.length; i++) this.ops[this.n++] = a[i]; },
+  room(k: number) { if (this.n + k > this.ops.length) { const o = new Float32Array(Math.max(this.ops.length * 2, this.n + k)); o.set(this.ops.subarray(0, this.n)); this.ops = o; } },
+
+  // Starts the module on the page's canvas (js/gfx.ts makes it for the main view). Until it's ready nothing's drawn.
+  async start(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    try {
+      const base = new URL('../../assets/wasm/bevyrender/', import.meta.url);
+      const mod: any = await import(new URL('bevyrender.js', base).href);
+      await mod.default({ module_or_path: new URL('bevyrender_bg.wasm', base) });
+      this.host = new mod.Host(canvas, Math.max(1, canvas.width), Math.max(1, canvas.height), this.webgpu);
+      console.log('[bevy] module loaded' + (this.webgpu ? ' (WebGPU)' : ' (WebGL2)'));
+    } catch (e) { this.failed = String(e); console.error('[bevy] failed to start', e); }
+  },
+
+  // ---- meshes ----
+  _geo: new WeakMap<THREE.BufferGeometry, { ver: number; slots: Map<string, MeshSlot> }>(),
+  _meshKey: 1,
+  geoVer(g: THREE.BufferGeometry) {
+    let v = g.index ? (g.index as any).version : 0;
+    for (const k in g.attributes) v += (g.attributes[k] as any).version * 7 + 1;
+    return v;
+  },
+  // the mesh for a geometry's slot (a group, its draw range, a batched piece: start/count over the index, or the vertices when
+  // it has none), with colours and tangents as asked; uploaded when new or when the geometry's attributes moved on
+  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean): MeshSlot | null {
+    let gi = this._geo.get(g);
+    if (!gi) {
+      gi = { ver: -1, slots: new Map() };
+      this._geo.set(g, gi);
+      g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
+    }
+    const ver = this.geoVer(g), k = slot + (col ? 'c' : '') + (tan ? 't' : '');
+    let s = gi.slots.get(k);
+    if (s && s.ver === ver && s.start === start && s.count === count) return s.ok ? s : null;
+    if (!s) { s = { key: this._meshKey++, ver, start, count, ok: false, min: [0, 0, 0], max: [0, 0, 0], dyn: false }; gi.slots.set(k, s); }
+    s.ver = ver; s.start = start; s.count = count;
+    s.dyn = s.dyn || (gi.ver !== -1 && gi.ver !== ver); // (rewritten after it was first sent: its bounds go stale, so it isn't culled)
+    gi.ver = ver;
+    s.ok = this.upload(g, s, col, tan);
+    return s.ok ? s : null;
+  },
+  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean): boolean {
+    const t0 = performance.now();
+    const P = g.attributes.position as THREE.BufferAttribute | undefined;
+    if (!P || P.count === 0) return false;
+    const N = g.attributes.normal as THREE.BufferAttribute | undefined, U = g.attributes.uv as THREE.BufferAttribute | undefined, U1 = g.attributes.uv1 as THREE.BufferAttribute | undefined;
+    const C = col ? (g.attributes.color as THREE.BufferAttribute | undefined) : undefined;
+    // which vertices, in what order: the index's range (its vertices gathered and renumbered), or the vertices' own range
+    let verts: Uint32Array | null = null, idx: Uint32Array | null = null;
+    const end = Math.min(s.start + s.count, g.index ? g.index.count : P.count);
+    if (g.index) {
+      const I = g.index, n = Math.max(0, end - s.start);
+      if (n < 3) return false;
+      if (s.start === 0 && n === I.count) { idx = new Uint32Array(n); for (let i = 0; i < n; i++) idx[i] = I.getX(i); }
+      else {
+        const map = new Map<number, number>(), vs: number[] = [];
+        idx = new Uint32Array(n);
+        for (let i = 0; i < n; i++) { const v = I.getX(s.start + i); let j = map.get(v); if (j === undefined) { j = vs.length; vs.push(v); map.set(v, j); } idx[i] = j; }
+        verts = Uint32Array.from(vs);
+      }
+    } else {
+      const n = Math.max(0, end - s.start);
+      if (n < 3) return false;
+      if (!(s.start === 0 && n === P.count)) { verts = new Uint32Array(n); for (let i = 0; i < n; i++) verts[i] = s.start + i; }
+    }
+    const nv = verts ? verts.length : P.count;
+    const grab = (A: THREE.BufferAttribute, size: number, fill = 0): Float32Array => {
+      const out = new Float32Array(nv * size), is = A.itemSize;
+      const plain = !verts && A.array instanceof Float32Array && !(A as any).isInterleavedBufferAttribute && is === size && !A.normalized;
+      if (plain) { out.set((A.array as Float32Array).subarray(0, nv * size)); return out; }
+      for (let i = 0; i < nv; i++) {
+        const v = verts ? verts[i] : i;
+        for (let c = 0; c < size; c++) out[i * size + c] = c < is ? A.getComponent(v, c) : fill;
+      }
+      return out;
+    };
+    const pos = grab(P, 3);
+    // (bounds of what's sent, in the geometry's own space)
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.length; i += 3) for (let c = 0; c < 3; c++) { const x = pos[i + c]; if (x < mn[c]) mn[c] = x; if (x > mx[c]) mx[c] = x; }
+    s.min = mn; s.max = mx;
+    const nrm = N ? grab(N, 3) : undefined, uv = U ? grab(U, 2) : undefined, uv1 = U1 ? grab(U1, 2) : undefined, cl = C ? grab(C, 4, 1) : undefined;
+    this.host.mesh(s.key, pos, nrm, uv, uv1, cl, idx || undefined, tan && !!uv && !!nrm);
+    this.ms.uploads += performance.now() - t0;
+    return true;
+  },
+
+  // ---- textures ----
+  _tex: new WeakMap<THREE.Texture, { id: number; ver: number; ok: boolean }>(),
+  _cv: null as OffscreenCanvas | null,
+  tex(t: THREE.Texture | null | undefined): number {
+    if (!t) return -1;
+    let ti = this._tex.get(t);
+    if (ti && ti.ver === t.version) return ti.ok ? ti.id : -1;
+    if (!ti) { ti = { id: this.id(t), ver: -1, ok: false }; this._tex.set(t, ti); t.addEventListener('dispose', () => { this.host && this.host.drop_texture(ti!.id); this._tex.delete(t); }); }
+    const px = this.pixels(t);
+    if (!px) { if ((t as any).isRenderTargetTexture || (t as any).isCompressedTexture || (t as any).isCubeTexture || (t as any).isData3DTexture) { ti.ver = t.version; ti.ok = false; this.skip('texture: ' + (t.constructor as any).name); } return -1; }
+    ti.ver = t.version; ti.ok = true;
+    const wrap = (w: number) => (w === THREE.ClampToEdgeWrapping ? 1 : w === THREE.MirroredRepeatWrapping ? 2 : 0);
+    const near = (f: number) => (f === THREE.NearestFilter || f === THREE.NearestMipmapNearestFilter || f === THREE.NearestMipmapLinearFilter ? 0 : 1);
+    const mips = t.generateMipmaps && t.minFilter !== THREE.NearestFilter && t.minFilter !== THREE.LinearFilter;
+    this.host.texture(ti.id, px.w, px.h, px.data, t.colorSpace === THREE.SRGBColorSpace, wrap(t.wrapS), wrap(t.wrapT), near(t.magFilter), near(t.minFilter), mips);
+    return ti.id;
+  },
+  pixels(t: THREE.Texture): { w: number; h: number; data: Uint8Array } | null {
+    const t0 = performance.now(), img: any = t.image;
+    if (!img || (t as any).isRenderTargetTexture || (t as any).isCompressedTexture || (t as any).isCubeTexture || (t as any).isData3DTexture || (t as any).isDataArrayTexture) return null;
+    let out: { w: number; h: number; data: Uint8Array } | null = null;
+    if ((t as any).isDataTexture) {
+      const d = img.data, w = img.width, h = img.height;
+      if (!d || !w || !h || t.type !== THREE.UnsignedByteType) return null;
+      const comp = t.format === THREE.RGBAFormat ? 4 : t.format === THREE.RedFormat ? 1 : t.format === (THREE as any).RGFormat ? 2 : 0;
+      if (!comp) return null;
+      const data = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        const sy = t.flipY ? h - 1 - y : y;
+        for (let x = 0; x < w; x++) {
+          const s = (sy * w + x) * comp, o = (y * w + x) * 4;
+          if (comp === 4) { data[o] = d[s]; data[o + 1] = d[s + 1]; data[o + 2] = d[s + 2]; data[o + 3] = d[s + 3]; }
+          else if (comp === 1) { data[o] = data[o + 1] = data[o + 2] = d[s]; data[o + 3] = 255; }
+          else { data[o] = d[s]; data[o + 1] = d[s + 1]; data[o + 2] = 0; data[o + 3] = 255; }
+        }
+      }
+      out = { w, h, data };
+    } else {
+      const w0 = img.naturalWidth || img.videoWidth || img.width, h0 = img.naturalHeight || img.videoHeight || img.height;
+      if (!w0 || !h0 || (img instanceof HTMLImageElement && !img.complete)) return null;
+      const k = Math.min(1, 2048 / Math.max(w0, h0)), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+      const cv = this._cv || (this._cv = new OffscreenCanvas(w, h));
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      const cx = cv.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+      cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, w, h);
+      if (t.flipY) cx.setTransform(1, 0, 0, -1, 0, h);
+      try { cx.drawImage(img, 0, 0, w, h); } catch (e) { return null; }
+      const id = cx.getImageData(0, 0, w, h);
+      out = { w, h, data: new Uint8Array(id.data.buffer) };
+    }
+    this.ms.uploads += performance.now() - t0;
+    return out;
+  },
+
+  // ---- materials ----
+  _mat: new WeakMap<THREE.Material, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>(),
+  // three's material as Bevy's standard one's numbers (wasm/bevyrender/src/lib.rs Host::material), or null: not drawable here
+  material(m: any): number {
+    if (!m || m.visible === false || m.colorWrite === false) return -1;
+    if (m.isShaderMaterial || m.isRawShaderMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial || m.isShadowMaterial || m.isSpriteMaterial || m.isPointsMaterial || m.isLineBasicMaterial) {
+      this.skip('material: ' + (m.type || 'shader') + (m.name ? ' ' + m.name : ''));
+      return -1;
+    }
+    let mi = this._mat.get(m);
+    if (!mi) { mi = { id: this.id(m), p: new Float32Array(23), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    const p = new Float32Array(23), maps = new Int32Array(5);
+    const c = m.color || { r: 1, g: 1, b: 1 };
+    p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = m.transparent ? m.opacity : 1;
+    const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
+    if (e) { p[4] = e.r * ei; p[5] = e.g * ei; p[6] = e.b * ei; }
+    if (m.isMeshStandardMaterial) { p[7] = m.roughness; p[8] = m.metalness; }
+    else if (m.isMeshPhongMaterial) { p[7] = Math.sqrt(2 / ((m.shininess || 30) + 2)); p[8] = 0; }
+    else { p[7] = 1; p[8] = 0; }
+    p[9] = m.blending === THREE.AdditiveBlending ? 3 : m.transparent ? 1 : m.alphaTest > 0 ? 2 : 0;
+    p[10] = m.alphaTest || 0.5;
+    p[11] = m.side === THREE.DoubleSide ? 1 : m.side === THREE.BackSide ? 2 : 0;
+    p[12] = m.isMeshBasicMaterial ? 1 : 0;
+    p[13] = m.fog === false ? 0 : 1;
+    p[14] = m.polygonOffset ? -((m.polygonOffsetFactor || 0) + (m.polygonOffsetUnits || 0)) : 0;
+    p[15] = m.normalScale && m.normalScale.y < 0 ? 1 : 0;
+    p[16] = m.aoMap && m.aoMap.channel === 1 ? 1 : 0;
+    const um = m.map;
+    if (um) { if (um.matrixAutoUpdate) um.updateMatrix(); const el = um.matrix.elements; p[17] = el[0]; p[18] = el[3]; p[19] = el[6]; p[20] = el[1]; p[21] = el[4]; p[22] = el[7]; }
+    else { p[17] = 1; p[18] = 0; p[19] = 0; p[20] = 0; p[21] = 1; p[22] = 0; }
+    maps[0] = this.tex(m.map); maps[1] = this.tex(m.emissiveMap); maps[2] = this.tex(m.roughnessMap || m.metalnessMap);
+    maps[3] = this.tex(m.normalMap); maps[4] = this.tex(m.aoMap);
+    let same = mi.sent;
+    if (same) for (let i = 0; i < 23; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
+    if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
+    return mi.id;
+  },
+
+  // ---- items: one per thing drawn ----
+  _items: new Map<number, Item>(),
+  _subs: new WeakMap<object, Map<string, number>>(),
+  itemId(o: object, sub: string): number {
+    let m = this._subs.get(o); if (!m) { m = new Map(); this._subs.set(o, m); }
+    let i = m.get(sub); if (i === undefined) { i = this._next++; m.set(sub, i); } return i;
+  },
+  draw1(o: any, sub: string, ms: MeshSlot, mat: number, layer: number, mw: ArrayLike<number>) {
+    const id = this.itemId(o, sub);
+    let it = this._items.get(id);
+    const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || o.frustumCulled === false ? 4 : 0);
+    if (!it) { it = { mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN }; this._items.set(id, it); }
+    if (it.mesh !== ms.key || it.mat !== mat || it.layer !== layer || it.flags !== flags || it.minx !== ms.min[0]) {
+      this.put(2, id, ms.key, mat, layer, flags, ms.min[0], ms.min[1], ms.min[2], ms.max[0], ms.max[1], ms.max[2]);
+      it.mesh = ms.key; it.mat = mat; it.layer = layer; it.flags = flags; it.minx = ms.min[0];
+      it.m.fill(NaN);
+    }
+    let moved = false;
+    for (let i = 0; i < 16; i++) if (it.m[i] !== mw[i]) { moved = true; break; }
+    if (moved) { it.m.set(mw); this.put(3, id); this.putArr(it.m); }
+    if (!it.vis) { this.put(4, id, 1); it.vis = true; }
+    it.seen = this.frameNo;
+  },
+
+  skip(what: string) { this.skipped[what] = (this.skipped[what] || 0) + 1; },
+
+  // ---- the frame ----
+  _m: null as THREE.Matrix4 | null,
+  _m2: null as THREE.Matrix4 | null,
+  _lights: new Map<number, number>(),
+  // passes: the scenes to draw, each from its camera, in order (0: the level, 1: the hands over it, their depth their own)
+  draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera }[], size: { x: number; y: number }) {
+    if (!this.host) return;
+    if (!this.ready) { this.ready = this.host.poll(); if (!this.ready) return; console.log('[bevy] renderer ready'); }
+    const t0 = performance.now();
+    this.frameNo++;
+    this.n = 0;
+    if (this.canvas && (this.canvas.width !== size.x || this.canvas.height !== size.y)) { this.canvas.width = size.x; this.canvas.height = size.y; }
+    this.host.resize(size.x, size.y);
+    const m = this._m || (this._m = new THREE.Matrix4()), m2 = this._m2 || (this._m2 = new THREE.Matrix4());
+    const r = this.three;
+    passes.forEach((ps, layer) => {
+      const { scene, cam } = ps;
+      if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
+      if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
+      const amb = [0, 0, 0];
+      const visit = (o: any) => {
+        if (!o.visible) return;
+        const inLayer = o.layers.test(cam.layers);
+        if (inLayer) {
+          if (o.isLight) this.light(o, layer, amb);
+          else if (o.isMesh) this.drawMesh(o, scene, cam, layer, m, m2, r);
+          else if (o.isSprite || o.isPoints || o.isLine) this.skip((o.isSprite ? 'Sprite' : o.isPoints ? 'Points' : 'Line'));
+        }
+        const ch = o.children;
+        for (let i = 0; i < ch.length; i++) visit(ch[i]);
+      };
+      visit(scene);
+      // the camera: its matrix, its lens, the background, the fog, the ambient light (three's irradiance / π: Bevy's ambient is
+      // multiplied by the albedo as it is, three's goes through Lambert's 1/π)
+      const bg: any = scene.background, fog: any = scene.fog;
+      const fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / (cam.zoom || 1)) * 180 / Math.PI;
+      this.put(1, layer); this.putArr(cam.matrixWorld.elements);
+      this.put(fov, cam.aspect, cam.near, cam.far);
+      if (bg && bg.isColor) this.put(bg.r, bg.g, bg.b); else this.put(-1, 0, 0);
+      if (fog && fog.isFog) this.put(1, fog.color.r, fog.color.g, fog.color.b, fog.near, fog.far);
+      else if (fog && fog.isFogExp2) this.put(2, fog.color.r, fog.color.g, fog.color.b, fog.density, 0);
+      else this.put(0, 0, 0, 0, 0, 0);
+      this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
+    });
+    // what wasn't drawn this frame: hidden; long gone: dropped
+    for (const [id, it] of this._items) {
+      if (it.seen === this.frameNo) continue;
+      if (it.vis) { this.put(4, id, 0); it.vis = false; }
+      if (this.frameNo - it.seen > 600) { this.put(5, id); this._items.delete(id); }
+    }
+    for (const [id, f] of this._lights) if (f !== this.frameNo) { this.put(7, id); this._lights.delete(id); }
+    const t1 = performance.now();
+    this.host.frame(this.ops.subarray(0, this.n));
+    const t2 = performance.now();
+    this.ms.walk = t1 - t0; this.ms.frame = t2 - t1;
+  },
+
+  drawMesh(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4, r: any) {
+    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { try { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); } catch (e) { /* (a hook that needs three's renderer) */ } }
+    if (!o.visible) return;
+    const g: THREE.BufferGeometry = o.geometry;
+    if (!g || !g.attributes || !g.attributes.position) return;
+    if (o.isSkinnedMesh) { this.skip('SkinnedMesh'); return; }
+    if (o.isBatchedMesh) { this.drawBatched(o, layer, m, m2); return; }
+    const mats = Array.isArray(o.material) ? o.material : null;
+    const draws: { slot: string; start: number; count: number; mat: any }[] = [];
+    const total = g.index ? g.index.count : g.attributes.position.count;
+    const dr = g.drawRange, dStart = dr.start, dEnd = Math.min(total, dr.start + (isFinite(dr.count) ? dr.count : total));
+    if (mats) {
+      g.groups.forEach((gr, gi) => {
+        const s = Math.max(dStart, gr.start), e = Math.min(dEnd, gr.start + gr.count);
+        if (e > s) draws.push({ slot: 'g' + gi, start: s, count: e - s, mat: mats[gr.materialIndex || 0] });
+      });
+    } else draws.push({ slot: 'd', start: dStart, count: dEnd - dStart, mat: o.material });
+    for (const d of draws) {
+      const mat = this.material(d.mat);
+      if (mat < 0) continue;
+      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap);
+      if (!ms) continue;
+      if (o.isInstancedMesh) {
+        const n = o.count;
+        for (let i = 0; i < n; i++) {
+          o.getMatrixAt(i, m2);
+          m.multiplyMatrices(o.matrixWorld, m2);
+          this.draw1(o, d.slot + '#' + i, ms, mat, layer, m.elements);
+        }
+      } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements);
+    }
+  },
+  // a BatchedMesh: each of its instances, its piece of the one geometry (a slot per piece), its matrix
+  drawBatched(o: any, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4) {
+    const mat = this.material(o.material);
+    if (mat < 0) return;
+    const g: THREE.BufferGeometry = o.geometry, n = o._instanceInfo ? o._instanceInfo.length : 0, range: any = {};
+    const col = !!o.material.vertexColors && !!g.attributes.color, tan = !!o.material.normalMap;
+    for (let i = 0; i < n; i++) {
+      const info = o._instanceInfo[i];
+      if (!info || !info.active || !info.visible) continue;
+      const gid = info.geometryIndex;
+      o.getGeometryRangeAt(gid, range);
+      const byIdx = !!g.index;
+      const ms = this.mesh(g, 'b' + gid, byIdx ? range.start : range.start, range.count, col, tan);
+      if (!ms) continue;
+      o.getMatrixAt(i, m2);
+      m.multiplyMatrices(o.matrixWorld, m2);
+      this.draw1(o, '#' + i, ms, mat, layer, m.elements);
+    }
+  },
+
+  // a light: point, spot and directional as Bevy's; ambient and hemisphere into the camera's ambient (the hemisphere's sky and
+  // ground averaged)
+  _p: null as THREE.Vector3 | null,
+  _q: null as THREE.Vector3 | null,
+  light(l: any, layer: number, amb: number[]) {
+    const c = l.color, k = l.intensity;
+    if (l.isAmbientLight) { amb[0] += c.r * k; amb[1] += c.g * k; amb[2] += c.b * k; return; }
+    if (l.isHemisphereLight) { const gc = l.groundColor; amb[0] += (c.r + gc.r) / 2 * k; amb[1] += (c.g + gc.g) / 2 * k; amb[2] += (c.b + gc.b) / 2 * k; return; }
+    if (k <= 0) return;
+    if (!l.isPointLight && !l.isSpotLight && !l.isDirectionalLight) { this.skip('light: ' + l.type); return; }
+    const p = this._p || (this._p = new THREE.Vector3()), q = this._q || (this._q = new THREE.Vector3());
+    p.setFromMatrixPosition(l.matrixWorld);
+    if (l.target) q.setFromMatrixPosition(l.target.matrixWorld).sub(p); else q.set(0, -1, 0);
+    if (q.lengthSq() < 1e-12) q.set(0, -1, 0);
+    q.normalize();
+    const id = this.id(l);
+    this.put(6, id, l.isPointLight ? 1 : l.isSpotLight ? 2 : 3, layer, c.r, c.g, c.b, k, p.x, p.y, p.z, q.x, q.y, q.z, l.distance || 0, l.decay === undefined ? 2 : l.decay, l.angle || 0, l.penumbra || 0, l.castShadow ? 1 : 0);
+    this._lights.set(id, this.frameNo);
+  },
+};
+interface MeshSlot { key: number; ver: number; start: number; count: number; ok: boolean; min: number[]; max: number[]; dyn: boolean }
+interface Item { mesh: number; mat: number; layer: number; flags: number; m: Float32Array; vis: boolean; seen: number; minx: number }

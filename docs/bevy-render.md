@@ -1,0 +1,55 @@
+# The frame drawn by Bevy (`?gfx=bevy`)
+
+The game stays in TypeScript, and three.js stays its picture of the world: the scene graph, geometry and materials as data. Only
+the drawing moves. Bevy's renderer, compiled to WebAssembly (`wasm/bevyrender`), draws the frame into the page's canvas. Every
+frame, `js/bevyview.ts` walks three's scenes the way three's renderer would (what's visible, in the camera's layers) and sends the
+module only what changed. Without the flag nothing changes.
+
+## The pieces
+
+| File | What |
+|---|---|
+| `wasm/bevyrender/` | The crate: Bevy 0.20 as a library, with no window system (winit) and no runner. The page's canvas is the primary window's surface (`CanvasPlugin`, a `WebCanvas` raw handle). `Host::poll` finishes starting the renderer, which is asynchronous in a page. `Host::frame` applies the frame's operations, then runs one `app.update()`, which draws. Bevy's `TransformPlugin` is left out: three's world matrices go straight into `GlobalTransform`, so the scene graph's word is final. |
+| `js/bevyview.ts` | The bridge (`BevyView`): ids for three's objects, uploads of meshes, textures and materials, and the frame's operation stream. |
+| `js/gfx.ts` | Under the flag, the main view's canvas is Bevy's. three's renderer is still made, on a canvas that's never shown, for the other views and the passes Bevy doesn't do yet. |
+| `js/render.ts` `drawBevy` | The frame under the flag: the level, then the hands over it. |
+| `tools/build_bevyrender.mjs` | `cargo build` for wasm32, then `wasm-bindgen --target web`, into `assets/wasm/bevyrender/` (not in the repo). `--web` makes the small build (lto, opt-level s), which is slow to build. Needs wasm-bindgen-cli 0.2.130. Not a step of `npm run build`. |
+
+## What's sent
+
+- **Meshes** are per geometry and slot. A slot is a group, the draw range, or a batched mesh's piece: a range of the index, with its
+  vertices gathered and renumbered. Attributes are unpacked to floats (interleaved and normalized ones included). Colours are
+  sent only for a material with `vertexColors`, tangents only with a normal map (generated in Rust with mikktspace). A mesh is
+  sent again when an attribute's version moves; one that has been rewritten isn't culled, since its bounds go stale.
+- **Textures** are RGBA8 pixels read off the image (a canvas, a bitmap or an `<img>` drawn into an OffscreenCanvas; a byte data
+  texture as it is), flipped for `flipY`, and mipmapped in Rust. They're sent again when the texture's version moves.
+- **Materials:** standard, physical, Lambert, Phong and basic become Bevy's `StandardMaterial`: colour, opacity, emissive,
+  roughness and metalness (Phong's from its shininess), alpha mode (blend, mask, add), sides, unlit, fog, polygon offset as
+  depth bias, the colour, emissive, roughness, normal and occlusion maps, and the map's UV transform. A material is sent when
+  any of these numbers changes.
+- **Items:** one per thing drawn (a mesh, each group of a multi-material mesh, each instance of an instanced or batched mesh).
+  Each carries its mesh, material, layer, shadow flags, bounds and world matrix. Matrices are sent only when they change. What
+  wasn't drawn in a frame is hidden, and after 600 frames unseen it's dropped.
+- **Lights:** point, spot and directional, every frame. Candela becomes lumens (× 4π); directional lux is the same in both.
+  Ambient and hemisphere lights are summed (the hemisphere's sky and ground averaged) and divided by π into the camera's ambient,
+  since Bevy multiplies ambient by the albedo directly and three goes through Lambert's 1/π.
+- **Cameras:** the level's (layer 0) and the hands' (layer 1, drawn over it with its own depth). Each sends its world matrix,
+  vertical field of view (with zoom), aspect, near and far, the background colour, the fog (linear or exp²) and the ambient light.
+  Exposure is set to 1 (ev100 = −log₂ 1.2) so three's light units carry over unchanged. Tone mapping is none for now; MSAA is 4×.
+- **Hooks:** an object's `onBeforeRender` (js/framesteps.ts `perView`: a gun's level of detail, the reticle's size) is called as
+  it's walked.
+
+## Not drawn yet (counted in `BevyView.skipped`)
+
+- **The game's own shaders.** These are three's ShaderMaterials (the sky, screens, the scope's picture, smoke and others) and the
+  `onBeforeCompile` patches: the light grid that lights the levels, wind, the viewmodel's lighting. Until the light grid is ported,
+  levels are lit only by the hemisphere and the few real lights, so they're dark.
+- **Skinned meshes** (the arms, the people), sprites, points and lines.
+- Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
+- The passes: night vision and thermal, the fisheye, the menus' blur, the evidence outlines, the focused layer, the tone curve.
+
+## First run (2026-12-06, headless, software rendering)
+
+`?play=warehouse&level=1&nofoes&mute&gfx=bevy` draws the level and the gun: 12,633 items, 821 meshes, 316 materials, 51 textures.
+Starting the renderer and the first uploads took about 0.6 s of the page's time. Frame times on software rendering mean nothing;
+real measurements wait for the GPU to be free.

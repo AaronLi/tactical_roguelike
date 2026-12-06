@@ -95,7 +95,7 @@ export const SmokeFx = (() => {
     for (const id of [...draws.keys()]) if (!live.has(id)) drop(id);
     // the camera in it: the picture veiled as thickly as the smoke at the eye
     const cp = camera.getWorldPosition(pos), k = S.density(cp.x, cp.y, cp.z);
-    if (!veil) { veil = document.createElement('div'); veil.id = 'smokeVeil'; Object.assign(veil.style, { position: 'fixed', inset: '0', pointerEvents: 'none', background: 'radial-gradient(ellipse at center, rgba(200,199,195,0.88) 0%, rgba(178,177,173,1) 75%)', opacity: '0', transition: 'opacity 0.25s linear' }); const cv = R.renderer.domElement; cv.parentNode!.insertBefore(veil, cv.nextSibling); }
+    if (!veil) { veil = document.createElement('div'); veil.id = 'smokeVeil'; Object.assign(veil.style, { position: 'fixed', inset: '0', pointerEvents: 'none', background: 'radial-gradient(ellipse at center, rgba(200,199,195,0.88) 0%, rgba(178,177,173,1) 75%)', opacity: '0', transition: 'opacity 0.25s linear' }); const cv = R.canvas; cv.parentNode!.insertBefore(veil, cv.nextSibling); }
     const l = LightGrid.built ? (LightGrid.at(cp.x, cp.y, cp.z, lc, 0.5), Math.min(1, Math.max(0.12, (lc.r + lc.g + lc.b) / 3 / 0.15))) : 1;
     veil.style.opacity = (VEIL * Math.min(1, k)).toFixed(3); veil.style.filter = `brightness(${l.toFixed(2)})`;
     // (and the fog: in thick smoke you see SEE_IN metres, thinner smoke further; its colour the smoke's, as lit where you are)

@@ -1,0 +1,6 @@
+# The Rust the Bevy renderer's module is built with (docs/bevy-render.md). Bevy 0.20 needs a newer compiler than the other
+# crates' pin (wasm/gunao, wasm/acoustics).
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

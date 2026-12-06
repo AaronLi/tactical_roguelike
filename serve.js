@@ -6,7 +6,7 @@ const root = process.env.SITE_ROOT ? path.resolve(process.env.SITE_ROOT) : __dir
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.md': 'text/markdown',
-  '.map': 'application/json', '.ts': 'text/plain', // (the source maps, and the TypeScript they point back to: the browser's devtools show js/*.ts)
+  '.map': 'application/json', '.wasm': 'application/wasm', '.ts': 'text/plain', // (the source maps, and the TypeScript they point back to: the browser's devtools show js/*.ts)
 };
 // A level's recording (js/recorder.ts, docs/recording.md): POST /rec?name=..., written to recordings/<name>.json. Only from this
 // machine (it listens on every interface, and anyone on the network could fill the disk otherwise).

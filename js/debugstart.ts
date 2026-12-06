@@ -111,7 +111,7 @@ export const DebugStart = (() => {
   // someone really clicks. Then the first click captures the mouse (and isn't a shot), and from then on it's the real state
   // (Esc lets it go and pauses, as ever).
   function captured() {
-    const g = Game, cv = R.renderer.domElement;
+    const g = Game, cv = R.canvas;
     let real = false;
     Object.defineProperty(g, 'locked', { get: () => (real ? document.pointerLockElement === cv || !!g.softLocked : true), set: () => {}, configurable: true }); // (soft-locked counts: the sensor station's hologram lets the mouse go, js/space.ts holoFocus)
     document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement === cv) real = true; });

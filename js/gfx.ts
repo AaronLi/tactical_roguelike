@@ -10,6 +10,9 @@
 //   gunsmith  the gunsmith's gun (js/gunsmith.ts)
 //   icons     the guns' icons, drawn and copied off one at a time (js/icons.ts)
 // (The highlights' export, on a worker's OffscreenCanvas, still makes its own: js/highlights.ts.)
+import { BevyView } from './bevyview.js';
+// (?gfx=bevy: the main view drawn by Bevy into its canvas, js/bevyview.ts; three's renderer still made, on a canvas of its own
+// that's never shown, for what still draws through it: the other views, the passes Bevy doesn't do yet)
 export interface GfxView {
   kind: string;
   r: THREE.WebGLRenderer; // (three's, under it: the main view's passes still use it directly, js/render.ts)
@@ -21,15 +24,17 @@ export interface GfxView {
 export const Gfx = {
   views: new Set<GfxView>(),
   view(kind: string, o: { canvas?: HTMLCanvasElement; alpha?: boolean; keep?: boolean; stencil?: boolean; main?: boolean } = {}): GfxView {
-    const r = new THREE.WebGLRenderer(Object.assign({ canvas: o.canvas, antialias: true, alpha: !!o.alpha, stencil: !!o.stencil, preserveDrawingBuffer: !!o.keep },
+    const bevy = !!o.main && BevyView.on;
+    const r = new THREE.WebGLRenderer(Object.assign({ canvas: bevy ? document.createElement('canvas') : o.canvas, antialias: true, alpha: !!o.alpha, stencil: !!o.stencil, preserveDrawingBuffer: !!o.keep },
       o.main ? { powerPreference: 'high-performance' as const, reversedDepthBuffer: true } : {}));
     const v: GfxView = {
-      kind, r, canvas: r.domElement,
+      kind, r, canvas: bevy ? (o.canvas || document.createElement('canvas')) : r.domElement,
       draw: (scene, cam) => r.render(scene, cam),
       size: (w, h, css = true) => r.setSize(w, h, css),
       dispose: () => { r.dispose(); Gfx.views.delete(v); },
     };
     Gfx.views.add(v);
+    if (bevy) { BevyView.three = r; BevyView.start(v.canvas); }
     return v;
   },
 };

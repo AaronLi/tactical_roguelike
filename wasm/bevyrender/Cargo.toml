@@ -1,0 +1,31 @@
+[package]
+name = "bevyrender"
+version = "0.1.0"
+edition = "2024"
+description = "The game's frame drawn by Bevy's renderer, in WebAssembly, behind three.js's scene (js/bevyview.ts, docs/bevy-render.md): ?gfx=bevy."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+  "std", "async_executor", "bevy_asset", "bevy_log", "bevy_window", "bevy_render", "bevy_core_pipeline", "bevy_pbr",
+  "bevy_light", "bevy_camera", "bevy_mesh", "bevy_image", "bevy_shader", "bevy_material", "bevy_color", "bevy_mikktspace", "webgl2",
+] }
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"] }
+raw-window-handle = "0.6"
+
+# (the web build: tools/build_bevyrender.mjs; quick to build, small enough: lto and opt-level s are for a release)
+[profile.release]
+opt-level = 2
+codegen-units = 16
+panic = "abort"
+debug = false
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
