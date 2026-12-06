@@ -55,24 +55,24 @@ export const BevyView = {
   },
   // the mesh for a geometry's slot (a group, its draw range, a batched piece: start/count over the index, or the vertices when
   // it has none), with colours and tangents as asked; uploaded when new or when the geometry's attributes moved on
-  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean): MeshSlot | null {
+  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean, skin = false): MeshSlot | null {
     let gi = this._geo.get(g);
     if (!gi) {
       gi = { ver: -1, slots: new Map() };
       this._geo.set(g, gi);
       g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
     }
-    const ver = this.geoVer(g), k = slot + (col ? 'c' : '') + (tan ? 't' : '');
+    const ver = this.geoVer(g), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '');
     let s = gi.slots.get(k);
     if (s && s.ver === ver && s.start === start && s.count === count) return s.ok ? s : null;
     if (!s) { s = { key: this._meshKey++, ver, start, count, ok: false, min: [0, 0, 0], max: [0, 0, 0], dyn: false }; gi.slots.set(k, s); }
     s.ver = ver; s.start = start; s.count = count;
     s.dyn = s.dyn || (gi.ver !== -1 && gi.ver !== ver); // (rewritten after it was first sent: its bounds go stale, so it isn't culled)
     gi.ver = ver;
-    s.ok = this.upload(g, s, col, tan);
+    s.ok = this.upload(g, s, col, tan, skin);
     return s.ok ? s : null;
   },
-  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean): boolean {
+  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean, skin = false): boolean {
     const t0 = performance.now();
     const P = g.attributes.position as THREE.BufferAttribute | undefined;
     if (!P || P.count === 0) return false;
@@ -113,7 +113,9 @@ export const BevyView = {
     for (let i = 0; i < pos.length; i += 3) for (let c = 0; c < 3; c++) { const x = pos[i + c]; if (x < mn[c]) mn[c] = x; if (x > mx[c]) mx[c] = x; }
     s.min = mn; s.max = mx;
     const nrm = N ? grab(N, 3) : undefined, uv = U ? grab(U, 2) : undefined, uv1 = U1 ? grab(U1, 2) : undefined, cl = C ? grab(C, 4, 1) : undefined;
-    this.host.mesh(s.key, pos, nrm, uv, uv1, cl, idx || undefined, tan && !!uv && !!nrm);
+    const SI = skin ? (g.attributes.skinIndex as THREE.BufferAttribute | undefined) : undefined, SW = skin ? (g.attributes.skinWeight as THREE.BufferAttribute | undefined) : undefined;
+    const ji = SI && SW ? grab(SI, 4) : undefined, jw = SI && SW ? grab(SW, 4) : undefined;
+    this.host.mesh(s.key, pos, nrm, uv, uv1, cl, idx || undefined, tan && !!uv && !!nrm, ji, jw);
     this.ms.uploads += performance.now() - t0;
     return true;
   },
@@ -221,14 +223,14 @@ export const BevyView = {
     let m = this._subs.get(o); if (!m) { m = new Map(); this._subs.set(o, m); }
     let i = m.get(sub); if (i === undefined) { i = this._next++; m.set(sub, i); } return i;
   },
-  draw1(o: any, sub: string, ms: MeshSlot, mat: number, layer: number, mw: ArrayLike<number>) {
+  draw1(o: any, sub: string, ms: MeshSlot, mat: number, layer: number, mw: ArrayLike<number>, skin = 0) {
     const id = this.itemId(o, sub);
     let it = this._items.get(id);
-    const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || o.frustumCulled === false ? 4 : 0);
-    if (!it) { it = { mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN }; this._items.set(id, it); }
-    if (it.mesh !== ms.key || it.mat !== mat || it.layer !== layer || it.flags !== flags || it.minx !== ms.min[0]) {
-      this.put(2, id, ms.key, mat, layer, flags, ms.min[0], ms.min[1], ms.min[2], ms.max[0], ms.max[1], ms.max[2]);
-      it.mesh = ms.key; it.mat = mat; it.layer = layer; it.flags = flags; it.minx = ms.min[0];
+    const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || skin || o.frustumCulled === false ? 4 : 0);
+    if (!it) { it = { mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN, skin: 0 }; this._items.set(id, it); }
+    if (it.mesh !== ms.key || it.mat !== mat || it.layer !== layer || it.flags !== flags || it.minx !== ms.min[0] || it.skin !== skin) {
+      this.put(2, id, ms.key, mat, layer, flags, ms.min[0], ms.min[1], ms.min[2], ms.max[0], ms.max[1], ms.max[2], skin);
+      it.mesh = ms.key; it.mat = mat; it.layer = layer; it.flags = flags; it.minx = ms.min[0]; it.skin = skin;
       it.m.fill(NaN);
     }
     let moved = false;
@@ -312,6 +314,7 @@ export const BevyView = {
       if (this.frameNo - it.seen > 600) { this.put(5, id); this._items.delete(id); }
     }
     for (const [id, f] of this._lights) if (f !== this.frameNo) { this.put(7, id); this._lights.delete(id); }
+    for (const [id, j] of this._joints) if (this.frameNo - j.seen > 600) { this.put(9, id); this._joints.delete(id); }
     const t1 = performance.now();
     this.host.frame(this.ops.subarray(0, this.n));
     const t2 = performance.now();
@@ -323,7 +326,8 @@ export const BevyView = {
     if (!o.visible) return;
     const g: THREE.BufferGeometry = o.geometry;
     if (!g || !g.attributes || !g.attributes.position) return;
-    if (o.isSkinnedMesh) { this.skip('SkinnedMesh'); return; }
+    const skin = o.isSkinnedMesh ? this.skinOf(o) : 0;
+    if (o.isSkinnedMesh && !skin) { this.skip('SkinnedMesh without a skeleton'); return; }
     if (o.isBatchedMesh) { this.drawBatched(o, layer, m, m2); return; }
     const mats = Array.isArray(o.material) ? o.material : null;
     const draws: { slot: string; start: number; count: number; mat: any }[] = [];
@@ -338,7 +342,7 @@ export const BevyView = {
     for (const d of draws) {
       const mat = this.material(d.mat);
       if (mat < 0) continue;
-      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap);
+      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap, !!skin);
       if (!ms) continue;
       if (o.isInstancedMesh) {
         const n = o.count;
@@ -347,9 +351,44 @@ export const BevyView = {
           m.multiplyMatrices(o.matrixWorld, m2);
           this.draw1(o, d.slot + '#' + i, ms, mat, layer, m.elements);
         }
-      } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements);
+      } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
   },
+  // ---- skins: a skinned mesh's skin (its inverse bind poses: each bone's inverse × the mesh's bind matrix), and its bones' world
+  // matrices as Bevy's joints, each frame (three: world = M · B⁻¹ · Σ w (bone · boneInverse · B) · p; Bevy: Σ w (joint · inverse
+  // bind) · p. So a joint is M · B⁻¹ · bone, which in three's attached mode (B⁻¹ kept as M's inverse) is the bone itself: then
+  // every mesh on a skeleton shares its bones' joints)
+  _skins: new WeakMap<object, { skel: any; id: number; joints: number[] }>(),
+  _joints: new Map<number, { m: Float32Array; seen: number }>(),
+  _jm: null as THREE.Matrix4 | null,
+  skinOf(o: any): number {
+    const sk = o.skeleton;
+    if (!sk || !sk.bones || !sk.bones.length) return 0;
+    const attached = o.bindMode !== 'detached';
+    let si = this._skins.get(o);
+    if (!si || si.skel !== sk) {
+      const joints = sk.bones.map((b: any, i: number) => (attached ? this.id(b) : this.itemId(o, 'j' + i)));
+      const ib = new Float32Array(16 * sk.bones.length), m = new THREE.Matrix4();
+      sk.bones.forEach((_b: any, i: number) => { m.multiplyMatrices(sk.boneInverses[i], o.bindMatrix); ib.set(m.elements, i * 16); });
+      si = { skel: sk, id: this.itemId(o, 'skin'), joints };
+      this._skins.set(o, si);
+      this.host.skin(si.id, ib, Uint32Array.from(joints));
+    }
+    const jm = this._jm || (this._jm = new THREE.Matrix4());
+    if (!attached) jm.multiplyMatrices(o.matrixWorld, o.bindMatrixInverse);
+    sk.bones.forEach((b: any, i: number) => {
+      const id = si!.joints[i];
+      let j = this._joints.get(id);
+      if (j && j.seen === this.frameNo) return;
+      const e = attached ? b.matrixWorld.elements : this._m!.multiplyMatrices(jm, b.matrixWorld).elements;
+      if (!j) { j = { m: new Float32Array(16).fill(NaN), seen: 0 }; this._joints.set(id, j); }
+      j.seen = this.frameNo;
+      let moved = false; for (let k = 0; k < 16; k++) if (j.m[k] !== e[k]) { moved = true; break; }
+      if (moved) { j.m.set(e); this.put(8, id); this.putArr(j.m); }
+    });
+    return si.id;
+  },
+
   // a BatchedMesh: each of its instances, its piece of the one geometry (a slot per piece), its matrix
   drawBatched(o: any, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4) {
     const mat = this.material(o.material);
@@ -391,4 +430,4 @@ export const BevyView = {
   },
 };
 interface MeshSlot { key: number; ver: number; start: number; count: number; ok: boolean; min: number[]; max: number[]; dyn: boolean }
-interface Item { mesh: number; mat: number; layer: number; flags: number; m: Float32Array; vis: boolean; seen: number; minx: number }
+interface Item { mesh: number; mat: number; layer: number; flags: number; m: Float32Array; vis: boolean; seen: number; minx: number; skin: number }

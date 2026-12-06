@@ -23,7 +23,8 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine3A;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{DistanceFog, ExtendedMaterial, FogFalloff, MaterialExtension, MaterialPlugin};
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
@@ -75,12 +76,14 @@ impl Plugin for CanvasPlugin {
 
 // The frame's stream of operations (js/bevyview.ts OP): each an opcode, then its numbers.
 const OP_CAM: u32 = 1; // layer, world matrix (16), fov (deg, vertical), aspect, near, far, background (r g b, r < 0: none), fog (0 none, 1 linear, 2 exp², r g b, near or density, far), ambient (r g b)
-const OP_ITEM: u32 = 2; // id, mesh, material, layer, flags (1 cast shadow, 2 receive shadow, 4 no culling), bounds (min xyz, max xyz)
+const OP_ITEM: u32 = 2; // id, mesh, material, layer, flags (1 cast shadow, 2 receive shadow, 4 no culling), bounds (min xyz, max xyz), skin (0 none)
 const OP_XFORM: u32 = 3; // id, world matrix (16)
 const OP_VIS: u32 = 4; // id, visible
 const OP_DROP: u32 = 5; // id
 const OP_LIGHT: u32 = 6; // id, kind (1 point, 2 spot, 3 directional), layer, r g b, intensity, position xyz, direction xyz, distance, decay, angle, penumbra, shadow
 const OP_LIGHT_DROP: u32 = 7; // id
+const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three's bone's world matrix, as the skin's formula wants it)
+const OP_JOINT_DROP: u32 = 9; // id
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
 
@@ -140,6 +143,8 @@ struct Store {
     images: HashMap<u32, Handle<Image>>,
     items: HashMap<u32, Entity>,
     lights: HashMap<u32, (u32, Entity)>,
+    joints: HashMap<u32, Entity>,
+    skins: HashMap<u32, (Handle<SkinnedMeshInverseBindposes>, Vec<u32>)>,
     cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
 }
 
@@ -254,6 +259,8 @@ impl Host {
         col: Option<Vec<f32>>,
         idx: Option<Vec<u32>>,
         tangents: bool,
+        joints: Option<Vec<f32>>,
+        weights: Option<Vec<f32>>,
     ) {
         let v3 = |a: &[f32]| a.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect::<Vec<[f32; 3]>>();
         let v2 = |a: &[f32]| a.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<[f32; 2]>>();
@@ -274,6 +281,10 @@ impl Host {
         }
         if let Some(c) = col {
             m.insert_attribute(Mesh::ATTRIBUTE_COLOR, c.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect::<Vec<[f32; 4]>>());
+        }
+        if let (Some(j), Some(w)) = (joints, weights) {
+            m.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(j.chunks_exact(4).map(|c| [c[0] as u16, c[1] as u16, c[2] as u16, c[3] as u16]).collect()));
+            m.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, w.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect::<Vec<[f32; 4]>>());
         }
         if tangents && m.attribute(Mesh::ATTRIBUTE_UV_0).is_some() {
             if let Err(e) = m.generate_tangents() {
@@ -491,8 +502,8 @@ impl Host {
                     self.camera(a);
                 }
                 OP_ITEM => {
-                    let a = &ops[i..i + 11];
-                    i += 11;
+                    let a = &ops[i..i + 12];
+                    i += 12;
                     self.item(a);
                 }
                 OP_XFORM => {
@@ -533,6 +544,28 @@ impl Host {
                         let _ = self.app.world_mut().despawn(e);
                     }
                 }
+                OP_JOINT => {
+                    let id = ops[i] as u32;
+                    let t = gt(&ops[i + 1..i + 17]);
+                    i += 17;
+                    let world = self.app.world_mut();
+                    match self.store.joints.get(&id) {
+                        Some(&e) if world.get_entity(e).is_ok() => {
+                            world.entity_mut(e).insert(t);
+                        }
+                        _ => {
+                            let e = world.spawn((t, Transform::default())).id();
+                            self.store.joints.insert(id, e);
+                        }
+                    }
+                }
+                OP_JOINT_DROP => {
+                    let id = ops[i] as u32;
+                    i += 1;
+                    if let Some(e) = self.store.joints.remove(&id) {
+                        let _ = self.app.world_mut().despawn(e);
+                    }
+                }
                 _ => {
                     warn!("bevyrender: unknown op {op} at {i}");
                     break;
@@ -540,6 +573,16 @@ impl Host {
             }
         }
         self.app.update();
+    }
+
+    /// A skin: its joints (ids of OP_JOINT's bones, in the skeleton's order) and each one's inverse bind pose (16 each).
+    pub fn skin(&mut self, id: u32, ib: Vec<f32>, joints: Vec<u32>) {
+        let mats: Vec<Mat4> = ib.chunks_exact(16).map(mat4).collect();
+        let h = self.app.world_mut().resource_mut::<Assets<SkinnedMeshInverseBindposes>>().add(SkinnedMeshInverseBindposes::from(mats));
+        self.store.skins.insert(id, (h, joints));
+    }
+    pub fn drop_skin(&mut self, id: u32) {
+        self.store.skins.remove(&id);
     }
 
     /// How many of each thing it holds (for the page's stats).
@@ -637,6 +680,18 @@ impl Host {
         }
         if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }
         if flags & 2 == 0 { em.insert(NotShadowReceiver); } else { em.remove::<NotShadowReceiver>(); }
+        let skin = a[11] as u32;
+        let sk = if skin != 0 { self.store.skins.get(&skin).cloned() } else { None };
+        let joints: Option<Vec<Entity>> = sk.as_ref().and_then(|(_, js)| js.iter().map(|j| self.store.joints.get(j).copied()).collect());
+        let mut em = world.entity_mut(e);
+        match (sk, joints) {
+            (Some((h, _)), Some(joints)) => {
+                em.insert(SkinnedMesh { inverse_bindposes: h, joints });
+            }
+            _ => {
+                em.remove::<SkinnedMesh>();
+            }
+        }
         if flags & 4 != 0 {
             em.insert(NoFrustumCulling);
         } else {

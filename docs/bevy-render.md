@@ -36,6 +36,11 @@ module only what changed. Without the flag nothing changes.
 - **Cameras:** the level's (layer 0) and the hands' (layer 1, drawn over it with its own depth). Each sends its world matrix,
   vertical field of view (with zoom), aspect, near and far, the background colour, the fog (linear or exp²) and the ambient light.
   Exposure is set to 1 (ev100 = −log₂ 1.2) so three's light units carry over unchanged. Tone mapping is none for now; MSAA is 4×.
+- **Skins:** a skinned mesh's skin is its inverse bind poses (each bone's inverse × the mesh's bind matrix), sent once, and its
+  bones are Bevy joint entities whose world matrices are sent when they move. three's skinned position is
+  `M · B⁻¹ · Σ w (bone · boneInverse · B) · p` and Bevy's is `Σ w (joint · inverseBind) · p`, so a joint is `M · B⁻¹ · bone`. In three's
+  attached mode (B⁻¹ kept as M's inverse) that's the bone itself, so every mesh on a skeleton shares its bones' joints. Skinned
+  items aren't culled.
 - **Hooks:** an object's `onBeforeRender` (js/framesteps.ts `perView`: a gun's level of detail, the reticle's size) is called as
   it's walked.
 
@@ -57,7 +62,7 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 
 - **The game's own shaders.** These are three's ShaderMaterials (the sky, screens, the scope's picture, smoke and others) and the
   rest of the `onBeforeCompile` patches: wind, the space kinds (pbrVertex, rockLit), and the light grid's remaining parts (below).
-- **Skinned meshes** (the arms, the people), sprites, points and lines.
+- Sprites, points and lines.
 - Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
 - The passes: night vision and thermal, the fisheye, the menus' blur, the evidence outlines, the focused layer, the tone curve.
 
