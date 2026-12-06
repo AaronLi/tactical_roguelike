@@ -21,6 +21,8 @@ export const BevyView = {
   three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
   frameNo: 0,
   post: [0, 1, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down; js/render.ts drawBevy)
+  nv: null as null | { u: number[]; ir: number[] | null }, // (night vision: js/nightvision.ts bevy)
+  _nvOff: new Float32Array(45),
   skipped: {} as Record<string, number>,
   ms: { walk: 0, frame: 0, uploads: 0 },
   // ---- ids ----
@@ -268,6 +270,7 @@ export const BevyView = {
   _m: null as THREE.Matrix4 | null,
   _m2: null as THREE.Matrix4 | null,
   _lights: new Map<number, number>(),
+  IR_ID: 16000000, // (the goggles' IR illuminator's light: an id the counter won't reach)
   // passes: the scenes to draw, each from its camera, in order (0: the level, 1: the hands over it, their depth their own)
   draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera }[], size: { x: number; y: number }) {
     if (!this.host) return;
@@ -280,6 +283,15 @@ export const BevyView = {
     const m = this._m || (this._m = new THREE.Matrix4()), m2 = this._m2 || (this._m2 = new THREE.Matrix4());
     const r = this.three;
     this.put(10, this.post[0], this.post[1], this.post[2], this.post[3]);
+    // night vision: its numbers (OP_NV, wasm/bevyrender/src/nv.rs), its IR illuminator a spotlight on the level (three's lgNv: diffuse ×
+    // w × the cone / (1 + r²), a three light of w·π; its cone's soft half to about 0.35 rad of 0.5)
+    const NVU = this.nv;
+    this.put(11); this.putArr(NVU ? NVU.u : this._nvOff);
+    if (NVU && NVU.ir) {
+      const [x, y, z, dx, dy, dz, w] = NVU.ir;
+      this.put(6, this.IR_ID, 2, 0, 1, 1, 1, w * Math.PI, x, y, z, dx, dy, dz, 18, 2, 0.5, 0.3, 0);
+      this._lights.set(this.IR_ID, this.frameNo);
+    }
     passes.forEach((ps, layer) => {
       const { scene, cam } = ps;
       if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();

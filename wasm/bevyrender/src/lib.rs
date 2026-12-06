@@ -9,6 +9,8 @@
 //! Matrices come as three's world matrices and go straight into `GlobalTransform` (Bevy's `TransformPlugin` is left out, so
 //! nothing recomputes them): whatever three's scene graph says is where a thing is.
 
+mod nv;
+use nv::{Nv, NvPlugin};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -135,6 +137,7 @@ const OP_LIGHT_DROP: u32 = 7; // id
 const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three's bone's world matrix, as the skin's formula wants it)
 const OP_JOINT_DROP: u32 = 9; // id
 const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off)
+const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
 
@@ -247,6 +250,7 @@ impl Host {
             FullscreenMaterialPlugin::<BlurH>::default(),
             FullscreenMaterialPlugin::<BlurV>::default(),
             FullscreenMaterialPlugin::<Tone>::default(),
+            NvPlugin,
         ));
         bevy::asset::embedded_asset!(app, "fish.wesl");
         bevy::asset::embedded_asset!(app, "blur_h.wesl");
@@ -630,6 +634,18 @@ impl Host {
                         e1.insert((BlurH { p: Vec4::new(a[2], 0.0, 0.0, 0.0) }, BlurV { p: Vec4::new(0.0, a[3], 0.0, 0.0) }));
                     } else {
                         e1.remove::<(BlurH, BlurV)>();
+                    }
+                }
+                OP_NV => {
+                    let a = &ops[i..i + 45];
+                    i += 45;
+                    let c1 = self.store.cams[1];
+                    let mut e = self.app.world_mut().entity_mut(c1);
+                    if a[0] > 0.0 {
+                        let v = |o: usize| Vec4::new(a[o], a[o + 1], a[o + 2], a[o + 3]);
+                        e.insert(Nv { tubes: [v(1), v(5), v(9), v(13)], a: v(17), b: v(21), c: v(25), d: v(29), phos: v(33), e: v(37), f: v(41) });
+                    } else {
+                        e.remove::<Nv>();
                     }
                 }
                 OP_JOINT => {

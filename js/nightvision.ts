@@ -380,6 +380,28 @@ export const NV = {
     } else { this.nvFrame = 0; this.nvHeatAt = -1; }
     return nv;
   },
+  // Under ?gfx=bevy (js/render.ts drawBevy): the goggles' numbers for wasm/bevyrender/src/nv.rs (its Nv, in order, after an on),
+  // and the IR illuminator as a spotlight (where, which way, how bright: three's lgNv term as a light), or null with them up
+  bevy(dbs: THREE.Vector2): { u: number[]; ir: number[] | null } | null {
+    const nv = R.nv && R.nv.k > 0.01 && ReplayEnv.Game && ReplayEnv.Game.phase === 'level' && dbs.x >= 16 && dbs.y >= 16 ? R.nv : null;
+    if (!nv) { this.nvFrame = 0; return null; }
+    const sp = nv.spec, now = performance.now(), dt = this.nvFrame ? Math.min(0.25, (now - this._nvT) / 1000) : 0; this._nvT = now;
+    const tv = Math.tan(THREE.MathUtils.degToRad(nv.fov) / 2), asp = dbs.x / dbs.y;
+    const u = [1];
+    for (let i = 0; i < 4; i++) { const t = sp.tubes[i]; u.push(t ? t[0] : 0, t ? t[1] : 0, t ? t[2] : 1, 0); }
+    u.push(sp.tubes.length, nv.k, this.nvOver, this.nvFrame % 997);
+    u.push(sp.gain, this.GAIN_MIN, sp.grain, sp.rest);
+    u.push(sp.thermal ? 1 : 0, this.nvFrame > 1 ? (sp.persist || 0.5) : 0, dt, this.nvFrame ? 0 : 1);
+    u.push(tv * asp, tv, dbs.x, dbs.y);
+    u.push(sp.phos[0], sp.phos[1], sp.phos[2], 0);
+    u.push(this.NV_TARGET, this.GAIN_FALL, this.GAIN_RISE, 1 / Math.ceil(dbs.x / 2));
+    u.push(1 / Math.ceil(dbs.y / 2), 0, 0, 0);
+    this.nvFrame++;
+    const w = nv.ir ? nv.spec.ir * THREE.MathUtils.smoothstep(nv.k, 0.75, 1) : 0;
+    let ir: number[] | null = null;
+    if (w > 0) { const cp = R.camera.position, fw = R._eyeD.set(0, 0, -1).applyQuaternion(R.camera.quaternion); ir = [cp.x, cp.y, cp.z, fw.x, fw.y, fw.z, w]; }
+    return { u, ir };
+  },
   // and its end, after the gun in your hands is drawn: the tubes' picture onto the screen
   end() { LightGrid.U.lgNv.value.w = 0; this._nvComposite(); },
 };
