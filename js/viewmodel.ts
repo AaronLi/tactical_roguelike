@@ -2,6 +2,7 @@
 import { AMMO, ammoTypes, asCal, ballFor, boreTip, calOf, cartOf, chambered, flight } from './data.js';
 import { VMAnim } from './vmanim.js';
 import { R } from './render.js';
+import { FrameSteps } from './framesteps.js';
 import { TONE } from './tone.js';
 import { Game } from './game.js';
 import { Sim } from './sim.js';
@@ -98,12 +99,12 @@ export const Viewmodel = (() => {
     ret.renderOrder = 21;
     ret.frustumCulled = false;
     // pixels per unit of tangent at this view model's field of view; the quad covers the ring and a margin for the glow
-    ret.onBeforeRender = (r: THREE.WebGLRenderer, _s: THREE.Scene, cam: THREE.Camera) => {
+    FrameSteps.perView(ret, (cam, r) => {
       const ppt = (r.getDrawingBufferSize(new T.Vector2()).y / 2) * (cam as THREE.PerspectiveCamera).projectionMatrix.elements[5];
       u.pxPerTan.value = ppt; u.t.value = performance.now() / 1000;
       u.nvDim.value = R.nv && R.nv.k > 0.5 ? R.NV_DIM : 1; // (night vision down: its NV setting, a dot dim enough not to bloom the tubes)
       u.spanPx.value = Math.max(k.ring * MOA * ppt * 1.3 + 16, 48);
-    };
+    });
     g.add(ret);
   }
 
@@ -700,7 +701,7 @@ export const Viewmodel = (() => {
     for (const [k, g] of base) { const geos = [g]; for (const fm of fars) geos.push(fm.get(k) || geos[geos.length - 1]); if (geos.some((x) => x !== g)) lodOf.set(g, geos); }
   }
   function lodInstance<X extends THREE.Object3D>(g: X): X {
-    g.traverse((o: any) => { const geos = o.isMesh && lodOf.get(o.geometry); if (geos) { o.userData.lod = { geos, cur: 0, level: 1, frame: -1, min: Infinity } as LodState; o.onBeforeRender = lodBefore; } });
+    g.traverse((o: any) => { const geos = o.isMesh && lodOf.get(o.geometry); if (geos) { o.userData.lod = { geos, cur: 0, level: 1, frame: -1, min: Infinity } as LodState; FrameSteps.perView(o, (cam, r, mat) => lodBefore.call(o, r, null as any, cam, undefined, mat)); } });
     return g;
   }
   function worldInstance(proto: WorldProto) { return lodInstance(worldInstance0(proto)); }

@@ -1,4 +1,5 @@
 'use strict';
+import { FrameSteps } from './framesteps.js';
 import { FurnMesh } from './furnmesh.js';
 import { Level } from './level.js';
 import { LevelDesc } from './leveldesc.js';
@@ -640,13 +641,7 @@ export const LevelView = {
         P.geo.attributes.position.needsUpdate = true; P.geo.attributes.color.needsUpdate = true;
       }
     };
-    let last = 0;
-    hot.pts.onBeforeRender = () => { // (once a frame, however many views draw it)
-      const now = performance.now();
-      if (last && now - last < 4) return;
-      const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
-      last = now; step(dt);
-    };
+    FrameSteps.each(hot.pts, step); // (once a frame, however many views draw it)
   },
   // A zipline's trolley as it hangs off the cable: the yellow trolley on it, a strap down to the handle ZIP_BAR under the
   // cable, a short bar across it for one hand (along x: turned across the cable by whoever hangs it). Its origin is the cable. One waits at each

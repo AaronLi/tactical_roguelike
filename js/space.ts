@@ -424,7 +424,7 @@ export const Space = (() => {
       cam.fov = Math.max(0.02, V.fov * 180 / Math.PI * (H / W)); cam.near = Math.max(1, (su.size || 10) * 0.4); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
       // (the rock field's detail and culling are the view's: made for this camera for its picture, and back for the main one after)
       const lod = (c: THREE.Camera) => { if (ROCKS.obj && S.zone) { S.zone.updateWorldMatrix(true, false); ROCKS.obj.userData.lod(S.zone.worldToLocal(c.getWorldPosition(new T.Vector3())), c); } };
-      const r = G_R.renderer, prev = r.getRenderTarget(); lod(cam); r.setRenderTarget(V.rt); r.clear(); r.render(G_R.scene, cam); r.setRenderTarget(prev); lod(G_R.camera);
+      const r = G_R.renderer, prev = r.getRenderTarget(); lod(cam); r.setRenderTarget(V.rt); r.clear(); G_R.drawLevel(cam); r.setRenderTarget(prev); lod(G_R.camera);
       if (!V.rd) {
         const img = V.img!, buf = V.buf!; V.rd = true;
         (r as any).readRenderTargetPixelsAsync(V.rt!, 0, 0, W, H, buf).then(() => {
@@ -1579,7 +1579,7 @@ export const Space = (() => {
     if (!live || H.n++ % 3) return;
     const au = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
     H.screen.visible = false; // (the screens showing it, out of its own picture: drawn into the texture they show, the GL refuses the draw, a feedback loop)
-    H.cam.updateMatrixWorld(); r.setRenderTarget(feedRT); r.clear(); r.render(G_R.scene, H.cam); r.setRenderTarget(null);
+    H.cam.updateMatrixWorld(); r.setRenderTarget(feedRT); r.clear(); G_R.drawLevel(H.cam); r.setRenderTarget(null);
     H.screen.visible = true;
     r.shadowMap.autoUpdate = au;
   }

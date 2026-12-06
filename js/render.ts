@@ -11,6 +11,7 @@ import { Highlights } from './highlights.js';
 import { LightGrid } from './lightgrid.js';
 import { GpuAo } from './gpuao.js';
 import { Probes } from './probes.js';
+import { FrameSteps } from './framesteps.js';
 import { EntShadows } from './entshadows.js';
 import { ProxyDraw } from './proxydraw.js';
 import { ReplayEnv } from './replayenv.js';
@@ -150,8 +151,8 @@ export const R = {
     r.shadowMap.enabled = true; // (only the weapon lights cast any: this.spots)
     document.body.prepend(r.domElement);
     this.scene = new THREE.Scene();
-    this.scene.onBeforeRender = () => { ProxyDraw.sync(this.scene); Probes.before(); EntShadows.before(); }; // (what's only for the level's scene: the room's reflection, the people's shadows)
-    this.scene.onAfterRender = () => { Probes.after(); EntShadows.after(); };
+    // (what's done around every drawing of the level's scene: drawLevel)
+    // (was: this.scene.onBeforeRender, the room's reflection, the people's shadows)
     this.scene.background = new THREE.Color(0x0b0d10);
     this.scene.fog = new THREE.Fog(0x0b0d10, 8, 60);
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.03, 280);
@@ -228,6 +229,13 @@ export const R = {
   //   - three turns a polygon offset's factor round for a reversed buffer but not its units (r186), so a decal held
   //     off its wall by units (the stickers, the range's lane numbers) went behind it: both are turned here.
   //   - a point projected through a camera that's been drawn with it is behind the eye with z < 0 (it was z > 1): behind().
+  // The level's scene drawn from a camera, into whatever target's set: what has to be done around every drawing of it, whatever
+  // the camera (the batched furniture's matrices, js/proxydraw.ts; the room's reflection on, js/probes.ts; the people's shadows,
+  // js/entshadows.ts), done here rather than in three's scene.onBeforeRender, so that it's a step of the frame a renderer other
+  // than three's can take too (docs/threers-migration.md). Every drawing of R.scene goes through it.
+  levelBefore() { ProxyDraw.sync(this.scene); Probes.before(); EntShadows.before(); },
+  levelAfter() { Probes.after(); EntShadows.after(); },
+  drawLevel(cam: THREE.Camera, r?: THREE.WebGLRenderer) { this.levelBefore(); (r || this.renderer).render(this.scene, cam); this.levelAfter(); },
   reverseDepth(r: THREE.WebGLRenderer) {
     if (!r.capabilities.reversedDepthBuffer) return;
     const st = r.state as any, po = st.setPolygonOffset;
@@ -301,7 +309,7 @@ export const R = {
     const solid = (mt: THREE.Material) => !mt.transparent && !mt.alphaTest;
     this.levelRoot.traverse((o: any) => { if (o.isMesh) o.castShadow = Array.isArray(o.material) ? o.material.every(solid) : solid(o.material); });
     Probes.level(map, this.scene, this.renderer); // (reflections: js/probes.ts)
-    { const gpu = GpuAo.bake(this.renderer, this.scene, this.levelRoot, map); if (gpu) { LightGrid.useGpuAo(gpu.ab); (map as any).gpuAoMs = gpu.ms; } } // (the occlusion from the meshes on the GPU: ?gpuao=1, js/gpuao.ts)
+    { const gpu = GpuAo.bake(this.renderer, this.scene, this.levelRoot, map, (c) => this.drawLevel(c)); if (gpu) { LightGrid.useGpuAo(gpu.ab); (map as any).gpuAoMs = gpu.ms; } } // (the occlusion from the meshes on the GPU: ?gpuao=1, js/gpuao.ts)
     if (!map.sp && !map.theme.hub) this.batchLevel(map); // (a ship's: once she's all put together, js/space.ts enter)
     const th = map.theme;
     (this.scene.fog as THREE.Fog).color.setHex(th.fog);
@@ -493,7 +501,7 @@ export const R = {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const own = mats.map((m: THREE.Material) => { const c = m.clone(); c.clippingPlanes = [plane]; return c; });
       o.material = Array.isArray(o.material) ? own : own[0];
-      o.onBeforeRender = (_r: any, _s: any, cam: THREE.Camera) => { cam.getWorldDirection(fwd); eye.setFromMatrixPosition(cam.matrixWorld); plane.setFromNormalAndCoplanarPoint(fwd, eye.addScaledVector(fwd, clear)); };
+      FrameSteps.perView(o, (cam) => { cam.getWorldDirection(fwd); eye.setFromMatrixPosition(cam.matrixWorld); plane.setFromNormalAndCoplanarPoint(fwd, eye.addScaledVector(fwd, clear)); });
     });
   },
   vmKey(def: any, skin: any) { return def ? def.code + '#' + Stickers.key(skin) : ''; },
@@ -712,7 +720,6 @@ export const R = {
         // (brightest down the middle of it, nothing at its edges: no hard line round a beam in the air; it stops where its light does)
         vertexShader: 'uniform mat4 shMat; varying vec3 vC, vN, vV; varying vec4 vS; void main() { vC = color; vN = normalMatrix * normal; vec4 q = modelViewMatrix * vec4(position, 1.0); vV = -q.xyz; vS = shMat * modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * q; }',
         fragmentShader: 'uniform sampler2DShadow shMap; varying vec3 vC, vN, vV; varying vec4 vS; void main() { vec3 s = vS.xyz / vS.w; if (texture(shMap, s) < 0.5) discard; float a = abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(vC * a * a * a * 0.11, 1.0); }' }));
-      cone.onBeforeRender = () => { cone.material.uniforms.shMap.value = sh.map ? sh.map.depthTexture : null; };
       const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserDotTex, color: 0xfff4e0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       cone.visible = lamp.visible = false; cone.frustumCulled = false; this.scene.add(cone, lamp); this.cones.push({ cone, lamp });
     }
@@ -736,7 +743,9 @@ export const R = {
     const C = (seen || haze) && this.cones[this.coneUsed++];
     if (!C) return;
     const len = 9 * k, r = len * Math.tan(0.3), at = _tv.subVectors(this.camera.position, pos).normalize().dot(dir); // (at: how nearly it's pointing at you)
-    C.cone.position.copy(pos); C.cone.quaternion.setFromUnitVectors(_tv2.set(0, -1, 0), _tv.copy(dir)); C.cone.scale.set(r, len, r); C.cone.visible = true;
+    C.cone.position.copy(pos); C.cone.quaternion.setFromUnitVectors(_tv2.set(0, -1, 0), _tv.copy(dir)); C.cone.scale.set(r, len, r);
+    // (the beam is cut by its own light's shadow: bound here, as the light's picked; its map is made the first time it's drawn, so the beam waits for it)
+    const cu = C.cone.material.uniforms; cu.shMat.value = s.shadow.matrix; cu.shMap.value = s.shadow.map ? s.shadow.map.depthTexture : null; C.cone.visible = !!cu.shMap.value;
     C.lamp.position.copy(pos).addScaledVector(dir, 0.02); C.lamp.scale.setScalar(0.1 + 0.5 * k * Math.max(0, at) ** 3); C.lamp.visible = seen;
   },
   // a laser from a to b (where it lands), red or green: a faint beam and a bright dot
@@ -1546,7 +1555,7 @@ export const R = {
     hid.length = 0;
     sc.traverseVisible((o: any) => { if (this._heatSkips(o)) hid.push(o); });
     for (const o of hid) o.visible = false;
-    sc.overrideMaterial = H.cold; r.render(sc, cam); sc.overrideMaterial = null;
+    sc.overrideMaterial = H.cold; this.drawLevel(cam); sc.overrideMaterial = null;
     // the warm: each body's meshes on the heat layer drawn in its warmth (a living body 1, a dead one cooling to the room's over minutes)
     sw.length = 0;
     const HL = this.HEAT_LAYER;
@@ -1556,7 +1565,7 @@ export const R = {
       rig.root.traverse((o: any) => { if (o.isMesh && o.layers.isEnabled(HL)) { sw.push(o, o.material); o.material = mat; } });
     }
     const L0 = cam.layers.mask;
-    cam.layers.set(HL); r.render(sc, cam); cam.layers.mask = L0;
+    cam.layers.set(HL); this.drawLevel(cam); cam.layers.mask = L0;
     for (let i = 0; i < sw.length; i += 2) (sw[i] as THREE.Mesh).material = sw[i + 1] as THREE.Material;
     for (const o of hid) o.visible = true;
     hid.length = 0; sw.length = 0;
@@ -1700,7 +1709,7 @@ export const R = {
     r.clear();
     const fog = this.scene.fog as THREE.Fog | null, n0 = fog ? fog.near : 0, f0 = fog ? fog.far : 0;
     if (fog && reach.k > 1) { fog.near = n0 * reach.k; fog.far = f0 * reach.k; } // (the haze in the scope picture thins out: the same air, but it takes the power's worth of distance to see as little)
-    r.render(this.scene, sc);
+    this.drawLevel(sc);
     if (fog) { fog.near = n0; fog.far = f0; }
     r.setRenderTarget(null);
   },
@@ -2035,6 +2044,7 @@ export const R = {
     return this.fishQuad;
   },
   render() {
+    FrameSteps.run(); // (what moves once a frame before it's drawn: js/framesteps.ts)
     Viewmodel.nextFrame(); // (a frame: the guns' levels of detail settle once a frame, over every camera that draws in it)
     const r = this.renderer;
     this.trailsUpdate();
@@ -2064,7 +2074,7 @@ export const R = {
       this.nvRT!.texture.generateMipmaps = false; // (made once, after the last of the frame's drawn into it)
     } else { this.nvFrame = 0; this.nvHeatAt = -1; }
     EntShadows.frame(this.scene, this.camera.position); // (the people's shadows: js/entshadows.ts)
-    if (ReplayEnv.Game && ReplayEnv.Game.phase === 'level') Probes.frame(r, this.scene, this.camera.position, this.levelRoot); // (the room's reflection: its picture taken a face a frame, js/probes.ts)
+    if (ReplayEnv.Game && ReplayEnv.Game.phase === 'level') Probes.frame(r, this.scene, this.camera.position, this.levelRoot, (c) => this.drawLevel(c)); // (the room's reflection: its picture taken a face a frame, js/probes.ts)
     for (const f of this.feeds) f(r);
     // the scope picture: only rendered while you're bringing the gun up or looking through it
     const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
@@ -2089,7 +2099,7 @@ export const R = {
     if (blur) r.setRenderTarget(this._blurTargets(Math.max(1, dbs.x >> 1), Math.max(1, dbs.y >> 1))[0]);
     if (nv) r.setRenderTarget(this.nvRT!);
     r.clear();
-    r.render(this.scene, this.camera);
+    this.drawLevel(this.camera);
     if (nv) this._nvDist(); // (the distance, from the level's depth before anything clears it)
     // Evidence outlines (layer 2): drawn over everything except walls, floors and doors. Rebuild the depth
     // buffer from just those (layer 1, depth only), then draw the outlines against it (they use the stencil).
@@ -2098,8 +2108,8 @@ export const R = {
       if (!this.depthOnly) this.depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
       sc.background = null; // a colour background would clear the frame
       r.clearDepth(); r.clearStencil();
-      cam.layers.set(1); sc.overrideMaterial = this.depthOnly; r.render(sc, cam);
-      cam.layers.set(2); sc.overrideMaterial = null; r.render(sc, cam);
+      cam.layers.set(1); sc.overrideMaterial = this.depthOnly; this.drawLevel(cam);
+      cam.layers.set(2); sc.overrideMaterial = null; this.drawLevel(cam);
       cam.layers.set(0); sc.background = bg;
     }
     if (fish) {
@@ -2122,7 +2132,7 @@ export const R = {
     if (blur) this._blurPasses();
     // (focused on something (focusBlur: the sensor station's hologram, js/space.ts sensorStep): what's on layer 6 drawn sharp over the
     // blurred frame, against nothing but itself)
-    if (blur && this.focusBlur) { const sc = this.scene, bg = sc.background, cam = this.camera; sc.background = null; r.setRenderTarget(null); r.clearDepth(); cam.layers.set(6); r.render(sc, cam); cam.layers.set(0); sc.background = bg; }
+    if (blur && this.focusBlur) { const sc = this.scene, bg = sc.background, cam = this.camera; sc.background = null; r.setRenderTarget(null); r.clearDepth(); cam.layers.set(6); this.drawLevel(cam); cam.layers.set(0); sc.background = bg; }
     LightGrid.on(false);
     r.info.autoReset = true;
     this._shaderGuard();

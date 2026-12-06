@@ -2,7 +2,7 @@
 // Meshes that move or come and go, drawn a call a kind of material, not a call each. The meshes themselves stay where they are, as they
 // are (what moves them, hides them, hangs things on them, asks where they are, all works on them as before): only their own drawing is
 // off (layer 0, as js/interiorcull.ts hides what it hides). Each time the scene's drawn, once three's brought its matrices up to date
-// (the scene's onBeforeRender: js/render.ts), each one's matrix and whether it's showing is copied into the batch that draws it.
+// (js/render.ts drawLevel, before every drawing of the level), each one's matrix and whether it's showing is copied into the batch that draws it.
 // A batch is a BatchedMesh for each kind of material: materials alike in all but their colour are one kind (the batch's material is
 // one of them in white, each piece its own colour: setColorAt). A piece whose geometry's made again or changed where it is (a door's
 // leaf shot through, js/damage.ts leafMesh; the plating over a hull's rammed side, js/shipmodel.ts cutAt), whose material's swapped or
@@ -14,7 +14,7 @@
 //                          then followed. Let go with the level (clear)
 //   marks(list, scene, mats) a pool of marks (the blood: one geometry, a few materials, each mark's material changed as it's reused): an
 //                          InstancedMesh a material, the shown ones written in each frame
-//   sync()                 the scene's being drawn (js/render.ts scene.onBeforeRender)
+//   sync()                 the scene's being drawn (js/render.ts drawLevel)
 //   clear()                the level's gone: its sets let go (not one followed with keep: your own ship)
 // ?noproxy in the URL: all drawn as themselves (for comparing).
 export const ProxyDraw = (() => {

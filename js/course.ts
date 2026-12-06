@@ -356,7 +356,7 @@ export const Course = (() => {
       // (the screens out of their own pictures: a screen in view while its target's drawn would read the texture being written:
       // WebGL's 'feedback loop formed between Framebuffer and active Texture', and the draw dropped)
       for (const sc of S.screens) sc.mesh.visible = false;
-      for (let i = 0; i < 2; i++) { r.setRenderTarget(S.rts[i]); r.clear(); r.render(R.scene, S.cams[i]); }
+      for (let i = 0; i < 2; i++) { r.setRenderTarget(S.rts[i]); r.clear(); R.drawLevel(S.cams[i], r); }
       for (const sc of S.screens) sc.mesh.visible = true;
       LightGrid.on(false);
       r.setRenderTarget(prevT);

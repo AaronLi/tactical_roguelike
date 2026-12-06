@@ -9,7 +9,7 @@ import { LightGrid } from './lightgrid.js';
 // past the room's walls (a room seen through a door reflects little: it isn't this room).
 //   level(map, scene)            a new level: the probes cleared; the environment a black one meanwhile (each lit material's shader
 //                                compiled once, with a reflection in it)
-//   frame(r, scene, at, levelRoot) each frame, before it's drawn: the room at `at` (the eye); its picture taken if it isn't yet, a face
+//   frame(r, scene, at, levelRoot, draw) each frame, before it's drawn: the room at `at` (the eye); its picture taken if it isn't yet, a face
 //                                a frame (six level renders spread out, then the prefilter), then its neighbours' as the time's spare
 //   before(), after()            the level's scene's drawing: js/render.ts hooks it
 //   clear()                      the level's gone
@@ -58,7 +58,7 @@ export const Probes = (() => {
   }
 
   // one face of the job's cube: the level alone (everything else in the scene hidden but the lights)
-  function face(r: THREE.WebGLRenderer, scene: THREE.Scene, keep: THREE.Object3D) {
+  function face(r: THREE.WebGLRenderer, scene: THREE.Scene, keep: THREE.Object3D, draw: (cam: THREE.Camera) => void) {
     const t0 = performance.now();
     const jb = job!, cam = cubeCam!;
     if (jb.face === 0) {
@@ -70,7 +70,7 @@ export const Probes = (() => {
        o.visible = false; hid.push(o); }
     const was = r.getRenderTarget(), bg = scene.background;
     capturing = true;
-    r.setRenderTarget(cubeRT, jb.face); r.clear(); r.render(scene, cam.children[jb.face] as THREE.Camera);
+    r.setRenderTarget(cubeRT, jb.face); r.clear(); draw(cam.children[jb.face] as THREE.Camera);
     capturing = false;
     r.setRenderTarget(was); scene.background = bg;
     for (const o of hid) o.visible = true;
@@ -86,7 +86,7 @@ export const Probes = (() => {
     }
   }
 
-  function frame(r: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, levelRoot: THREE.Object3D) {
+  function frame(r: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, levelRoot: THREE.Object3D, draw: (cam: THREE.Camera) => void = (c) => r.render(scene, c)) { // (draw: the scene drawn from a camera, js/render.ts drawLevel)
     if (!map || scene !== hooked) return;
     const now = performance.now() / 1000, dt = Math.min(0.1, last ? now - last : 0); last = now;
     const b = boxAt(at), p = b ? probes.get(b.r) : null;
@@ -99,7 +99,7 @@ export const Probes = (() => {
         if (nb) job = { box: nb, face: 0 };
       }
     }
-    if (job) face(r, scene, levelRoot);
+    if (job) face(r, scene, levelRoot, draw);
     const want = b ? probes.get(b.r) : null, ready = want && want.rt ? want : null;
     if (ready !== cur) { k = Math.max(0, k - dt / FADE * 2); if (k <= 0 || !cur) { cur = ready; k = 0; } } // (the old one fades out, then the new one in)
     else if (cur) k = Math.min(1, k + dt / FADE);

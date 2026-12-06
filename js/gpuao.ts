@@ -120,7 +120,7 @@ export const GpuAo = (() => {
     });
   }
 
-  function bake(r: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, map: LvMap): { ab: THREE.Texture; ms: number } | null {
+  function bake(r: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, map: LvMap, draw: (cam: THREE.Camera) => void = (c) => r.render(scene, c)): { ab: THREE.Texture; ms: number } | null { // (draw: the scene drawn from a camera, js/render.ts drawLevel)
     if (!on() || !supported(r)) return null;
     const t0 = performance.now(), TS = Level.TS, floors = map.floors || [map], NF = floors.length, W = map.W, H = map.H, WH = Level.WALL_H, AW = W * S, AH = H * S, s = TS / S, MW = W * TS, MH = H * TS;
     dispose();
@@ -151,10 +151,10 @@ export const GpuAo = (() => {
         scene.overrideMaterial = heightMat;
         // from above
         cam.position.set(cx, fy + 30, cz); cam.up.set(0, 0, -1); cam.lookAt(cx, fy, cz); cam.layers.set(LAYER); cam.left = -MW / 2; cam.right = MW / 2; cam.top = MH / 2; cam.bottom = -MH / 2; cam.updateProjectionMatrix();
-        r.setRenderTarget(rtTop); r.setClearColor(0x000000, 0); r.clear(); r.render(scene, cam);
+        r.setRenderTarget(rtTop); r.setClearColor(0x000000, 0); r.clear(); draw(cam);
         // from below
         camUp.position.set(cx, fy - 30, cz); camUp.up.set(0, 0, 1); camUp.lookAt(cx, fy, cz); camUp.layers.set(LAYER); camUp.left = -MW / 2; camUp.right = MW / 2; camUp.top = MH / 2; camUp.bottom = -MH / 2; camUp.updateProjectionMatrix();
-        r.setRenderTarget(rtBot); r.clear(); r.render(scene, camUp);
+        r.setRenderTarget(rtBot); r.clear(); draw(camUp);
         scene.overrideMaterial = null;
         // the occlusion, into this floor's rows
         for (const pass of [0, 1]) {
