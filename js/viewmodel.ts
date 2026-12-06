@@ -1,4 +1,5 @@
 'use strict';
+import { NV } from './nightvision.js';
 import { Dyn } from './dynamic.js';
 import { AMMO, ammoTypes, asCal, ballFor, boreTip, calOf, cartOf, chambered, flight } from './data.js';
 import { VMAnim } from './vmanim.js';
@@ -103,7 +104,7 @@ export const Viewmodel = (() => {
     FrameSteps.perView(ret, (cam, r) => {
       const ppt = (r.getDrawingBufferSize(new T.Vector2()).y / 2) * (cam as THREE.PerspectiveCamera).projectionMatrix.elements[5];
       u.pxPerTan.value = ppt; u.t.value = performance.now() / 1000;
-      u.nvDim.value = R.nv && R.nv.k > 0.5 ? R.NV_DIM : 1; // (night vision down: its NV setting, a dot dim enough not to bloom the tubes)
+      u.nvDim.value = R.nv && R.nv.k > 0.5 ? NV.NV_DIM : 1; // (night vision down: its NV setting, a dot dim enough not to bloom the tubes)
       u.spanPx.value = Math.max(k.ring * MOA * ppt * 1.3 + 16, 48);
     });
     g.add(ret);
@@ -411,13 +412,13 @@ export const Viewmodel = (() => {
   }
 
   // A digital thermal sight's eyepiece (op.th.0): a screen, not a lens. js/render.ts _renderPip draws its sensor's picture
-  // (heat: _heatPass, from the sight along its axis at its widest), and this shows it (R.thermalMaterial): zoomed in digitally
+  // (heat: _heatPass, from the sight along its axis at its widest), and this shows it (NV.thermalMaterial, js/nightvision.ts): zoomed in digitally
   // to the power it's set to (the sensor's pixels growing as it does), in the palette picked (w.thPal: T or the comms wheel),
   // with its reticle and a readout of the power, the palette and the battery painted on a canvas over it.
   const TH_PAL = ['WH', 'BH', 'IRON'];
   function thermalLens(g: THREE.Object3D, o: VmPip, def: any) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-    const osd = Dyn.tex(new T.CanvasTexture(cv)), mat = R.thermalMaterial(osd), cx = cv.getContext('2d')!;
+    const osd = Dyn.tex(new T.CanvasTexture(cv)), mat = NV.thermalMaterial(osd), cx = cv.getContext('2d')!;
     const disk = new T.Mesh(new T.CircleGeometry(o.r, 48), mat);
     disk.position.set(0, o.y, -o.f); g.add(disk);
     const L = def.magLevels || [def.magnif || 2], pip = { disk, r: o.r, mat, mag: L[0], mag0: L[0], fp: undefined as string | undefined, fpMag: L[0], thermal: true, heatRT: null as THREE.WebGLRenderTarget | null, sync: (w: any) => {} };

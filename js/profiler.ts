@@ -1,4 +1,5 @@
 'use strict';
+import { PostFx } from './postfx.js';
 import { Casings } from './casings.js';
 import { GunAudio } from './gunaudio.js';
 import { Highlights } from './highlights.js';
@@ -227,7 +228,7 @@ export const Prof = (() => {
     // (the gun in your hands and the fisheye are drawn straight from R.render: told apart by their scenes)
     const rr = r.render;
     r.render = function (this: any, sc: THREE.Object3D) {
-      const lab = gpu.ext && gpu.stack[gpu.stack.length - 1] === 'level' ? (sc === R.vmScene ? 'gun in hand' : sc === R.fishScene ? 'fisheye' : null) : null;
+      const lab = gpu.ext && gpu.stack[gpu.stack.length - 1] === 'level' ? (sc === R.vmScene ? 'gun in hand' : sc === PostFx.fishScene ? 'fisheye' : null) : null;
       if (!lab) return rr.apply(this, arguments as any);
       gpuPush(lab); try { return rr.apply(this, arguments as any); } finally { gpuPop(); }
     };

@@ -1,4 +1,5 @@
 'use strict';
+import { NV } from './nightvision.js';
 import { Gfx, GfxView } from './gfx.js';
 import { BundlesEnv } from './bundlesenv.js';
 import { ReplayEnv } from './replayenv.js';
@@ -1170,7 +1171,7 @@ export const Game = {
     if (blind > 0.03) HUD.flash(blind);
     if (deaf > 0.03) Audio.deafen(deaf);
     // through night vision: the tubes whited out by the glare, the room's if not the flash itself (js/render.ts flashOver)
-    G_R.flashOver(U.clamp(1.25 - d / 24, 0, 1) * (seen ? (look > 0 ? 1 : 0.7) : 0.45));
+    NV.flashOver(U.clamp(1.25 - d / 24, 0, 1) * (seen ? (look > 0 ? 1 : 0.7) : 0.45));
   },
   onKill(m: any) {
     if (this.phase !== 'level') return;
