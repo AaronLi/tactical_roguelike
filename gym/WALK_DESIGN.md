@@ -433,6 +433,23 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    1.25-1.5, chest 0-0.5 -> 0.75-1.25. **Lost**: the hardest stairs. The walkers now stop at the foot of a level-9
    flight (4% cross, from 56%; level 6 57%, from 78%); the stairs level sank to about 3 in training, pushes making
    walkers fall short, so the high levels went unpractised. Kept as `runs/walk6_m6a/` and the tag `walker-m6a`.
+6d. **Moving any way, the head, the stairs** (`walkgpu.py` stage 6, run `walk7`, 2.2B steps in 4 h from
+   `walker-m6a`): commands a velocity in any direction of the heading frame (an ellipse 1.2 m/s ahead, 0.8 back, 0.6 to
+   the side; half near straight ahead) and a turn rate of their own, a tenth turns on the spot; on the terrain tiles the
+   steering holds the facing that sends that velocity across the tile (backing down steps, strafing over curbs), on the
+   flat tiles the turn is the command's. The clock and the cost of transport go by the speed in any direction. Posture:
+   the ball joints pay the hinges' near-limit cost (the head had lain on the neck's stop: 87% of the time at 1.2 m/s)
+   and the head pays 0.5 a radian past 20 degrees from level. Stairs: only a push over 0.3 m/s marks an episode pushed,
+   and a pushed episode that falls short doesn't lower its level; at the timeout, covering 70% of the commanded way
+   raises it (slow commands can't cross in 20 s). Speed tracking: a second, narrow term exp(-err^2/0.02) (weight 1):
+   with the wide one alone the walkers settled 40% under the commanded speed. `walkomni.py` (held commands, every
+   direction; speed, falls, head tilt, arms, the neck on its stop): every direction now within 0.05 m/s but backward
+   0.8 (0.67) with no falls (walker-m6a: back and sideways at 60-80% of the speed, 1-3 falls in 8 s at 0.6-0.8 m/s,
+   the head 50-80 degrees off level); the head within 5-30 degrees, the neck never on its stop. Pushes as walker-m6a or
+   better (walking: chest 1-1.75 m/s, pelvis 1.75-3). **Not fixed**: the arms reach forward at speed (61 degrees at
+   0.8 m/s, 82 at 1.2) and the trunk stays bent (50-75% of its range); and the walkers still stop at the foot of the
+   harder stairs: crossed / fell L3 71/1, L6 0/0, L9 0/17 (the stairs level settled at 4-5 in training).
+   Kept as `runs/walk7_m7a/` and the tag `walker-m7a`.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
