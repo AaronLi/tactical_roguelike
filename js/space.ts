@@ -102,7 +102,7 @@ export const Space = (() => {
   const TRKK = { sel: -1, dn: [-1, -1], held: [false, false] };
   // the optical tracker's picture (3 at the sensor station): what its camera's analysing, drawn from that quarter's camera with its
   // zoom: the scene rendered into a target, read back into a canvas at the side, with the reticle and what it makes of it
-  const OPTV = { on: false, cv: null as HTMLCanvasElement | null, rt: null as THREE.WebGLRenderTarget | null, cam: null as THREE.PerspectiveCamera | null, buf: null as Uint8Array | null, img: null as ImageData | null, f: 0,
+  const OPTV = { on: false, rd: false, cv: null as HTMLCanvasElement | null, rt: null as THREE.WebGLRenderTarget | null, cam: null as THREE.PerspectiveCamera | null, buf: null as Uint8Array | null, img: null as ImageData | null, f: 0,
     // (what the picture shows, eased toward where the tracker points and how far it's zoomed: the view's own way and field, its camera, its clock)
     d: new T.Vector3(0, 0, -1), fov: 0, q: -1, t: -1, key: '', su: null as RSuite | null };
   const DBGV: typeof OPTV = { ...OPTV, d: new T.Vector3(0, 0, -1) }; // (the F8 view's: the same, for whichever ship it shows)
@@ -418,13 +418,19 @@ export const Space = (() => {
     else { const k = 1 - Math.exp(-dtv * 7); V.d.lerp(o.b, k).normalize(); V.fov = Math.exp(Math.log(V.fov) + (Math.log(o.fov) - Math.log(V.fov)) * k); }
     V.f++;
     const cam = V.cam!, rm = S.root!.matrixWorld, mt = (q: number) => o.mts[q].clone().applyQuaternion(su.Q).add(su.P), at = mt(o.quad), look = at.clone().addScaledVector(V.d, 1000);
-    { // (every frame: the picture's read back from the GPU)
+    { // (every frame: the picture's drawn, and read back from the GPU without waiting for it: what's shown is the last read to come
+      // back, a frame or two behind, one read at a time (V.rd))
       cam.position.copy(at).applyMatrix4(rm); cam.up.set(0, 1, 0).applyQuaternion(su.Q).transformDirection(rm); cam.lookAt(look.applyMatrix4(rm));
       cam.fov = Math.max(0.02, V.fov * 180 / Math.PI * (H / W)); cam.near = Math.max(1, (su.size || 10) * 0.4); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
       // (the rock field's detail and culling are the view's: made for this camera for its picture, and back for the main one after)
       const lod = (c: THREE.Camera) => { if (ROCKS.obj && S.zone) { S.zone.updateWorldMatrix(true, false); ROCKS.obj.userData.lod(S.zone.worldToLocal(c.getWorldPosition(new T.Vector3())), c); } };
-      const r = G_R.renderer, prev = r.getRenderTarget(); lod(cam); r.setRenderTarget(V.rt); r.clear(); r.render(G_R.scene, cam); r.readRenderTargetPixels(V.rt!, 0, 0, W, H, V.buf!); r.setRenderTarget(prev); lod(G_R.camera);
-      const d = V.img!.data, b = V.buf!; for (let y = 0; y < H; y++) d.set(b.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // (its rows bottom up: turned the right way)
+      const r = G_R.renderer, prev = r.getRenderTarget(); lod(cam); r.setRenderTarget(V.rt); r.clear(); r.render(G_R.scene, cam); r.setRenderTarget(prev); lod(G_R.camera);
+      if (!V.rd) {
+        const img = V.img!, buf = V.buf!; V.rd = true;
+        (r as any).readRenderTargetPixelsAsync(V.rt!, 0, 0, W, H, buf).then(() => {
+          const d = img.data; for (let y = 0; y < H; y++) d.set(buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // (its rows bottom up: turned the right way)
+        }, () => {}).finally(() => { V.rd = false; });
+      }
     }
     const x = cv.getContext('2d')!; x.putImageData(V.img!, 0, 0);
     // (over it: the reticle where the tracker's pointing, in the eased picture, as big as what it's measured (or expected); what it's on, through which camera, how wide, what it makes of it)
