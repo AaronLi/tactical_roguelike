@@ -149,6 +149,8 @@ export const DebugStart = (() => {
   async function run() {
     const th = themeOf(q.get('play')), lvl = q.has('level') ? Math.max(1, +q.get('level')! || 1) : null;
     // (&host: a room others can join (its code in Net.code), not a solo game: for a test with a second player)
+    // (the models in first, and the hangar's scene parsed, as the menu's buttons wait for them: Game.needModels)
+    await new Promise<void>((res) => Game.needModels(res));
     if (q.has('host')) { Game.host(); await until(() => !!Net.code, 30); } else Game.solo();
     await sleep(0.8);
     // (the host's simulation is in its own thread, js/serverlink.ts: what's wanted of it is asked, as the lobby and the menus ask)
