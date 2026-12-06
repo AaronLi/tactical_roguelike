@@ -1,4 +1,5 @@
 'use strict';
+import { MatKind } from './matkind.js';
 import { Dyn } from './dynamic.js';
 import { FrameSteps } from './framesteps.js';
 import { FurnMesh } from './furnmesh.js';
@@ -676,7 +677,7 @@ export const LevelView = {
   *mergeSteps(root: THREE.Object3D, map: LvMap, CH = 24): Generator<void, number, void> {
     const T = THREE, keep = this.keepOf(map);
     const plain = (mt: Record<string, any>) => (mt.isMeshStandardMaterial || mt.isMeshBasicMaterial || mt.isMeshLambertMaterial || mt.isMeshPhongMaterial) && !mt.transparent
-      && (!mt.hasOwnProperty('onBeforeCompile'));
+      && (!MatKind.custom(mt));
     root.updateMatrixWorld(true);
     const inv = new T.Matrix4().copy(root.matrixWorld).invert(), M = new T.Matrix4(), c = new T.Vector3(), bins = new Map(), took: LvObj[] = [];
     const ids = new Map(), idOf = (mt: THREE.Material) => { if (!ids.has(mt)) ids.set(mt, ids.size); return ids.get(mt); }; // (by the material itself, not its uuid)
@@ -742,7 +743,7 @@ export const LevelView = {
   batchStatic(root: THREE.Object3D, keep: Set<THREE.Object3D>) {
     const T = THREE;
     const plain = (mt: Record<string, any>) => (mt.isMeshStandardMaterial || mt.isMeshBasicMaterial || mt.isMeshLambertMaterial || mt.isMeshPhongMaterial) && !mt.transparent
-      && (!mt.hasOwnProperty('onBeforeCompile'));
+      && (!MatKind.custom(mt));
     root.updateMatrixWorld(true);
     interface BEntry { g: THREE.BufferGeometry; o: LvObj; M: THREE.Matrix4; mt: THREE.Material }
     interface Bin { mt: THREE.Material; mask: number; cast: boolean; culled: boolean; keepMat: boolean; multi: boolean; tint: boolean; list: BEntry[] }

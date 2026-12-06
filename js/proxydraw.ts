@@ -1,4 +1,5 @@
 'use strict';
+import { MatKind } from './matkind.js';
 import { Dyn } from './dynamic.js';
 // Meshes that move or come and go, drawn a call a kind of material, not a call each. The meshes themselves stay where they are, as they
 // are (what moves them, hides them, hangs things on them, asks where they are, all works on them as before): only their own drawing is
@@ -29,7 +30,7 @@ export const ProxyDraw = (() => {
 
   // shown: it and everything it hangs from, up to the scene, visible
   const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) { if (!p.visible) return false; if ((p as any).isScene) return true; } return false; };
-  const plain = (mt: any, glass = false) => mt && !Array.isArray(mt) && (mt.isMeshStandardMaterial || mt.isMeshBasicMaterial || mt.isMeshLambertMaterial || mt.isMeshPhongMaterial) && (!mt.transparent || (glass && seeThru(mt))) && mt.visible !== false && !mt.hasOwnProperty('onBeforeCompile');
+  const plain = (mt: any, glass = false) => mt && !Array.isArray(mt) && (mt.isMeshStandardMaterial || mt.isMeshBasicMaterial || mt.isMeshLambertMaterial || mt.isMeshPhongMaterial) && (!mt.transparent || (glass && seeThru(mt))) && mt.visible !== false && !MatKind.custom(mt);
   // see-through glass (a level's panes: a window's, a railing's, a display case's), batched too when it's the level's: blended, writing no
   // depth, so the order its panes are drawn in matters little (the batch sorts them back to front anyway, sortObjects). A pane's drawn
   // after what's solid (its renderOrder, kept: the batch's)
@@ -216,7 +217,7 @@ export const ProxyDraw = (() => {
   // colour changed, the piece takes it)
   const watched = new Map<THREE.Material, { r: number; g: number; b: number; at: [THREE.BatchedMesh, number][] }>();
   function tone(m: any): string | null {
-    if (OFF || !m || !m.color || m.transparent || m.hasOwnProperty('onBeforeCompile') || (m.emissive && m.emissive.getHex() !== 0) || heavy(m)) return null;
+    if (OFF || !m || !m.color || m.transparent || MatKind.custom(m) || (m.emissive && m.emissive.getHex() !== 0) || heavy(m)) return null;
     return kindOf(m);
   }
   function white(src: any) { const mt = src.clone(); mt.defines = Object.assign({}, src.defines); mt.color.set(0xffffff); return mt; } // (a clone loses its defines)

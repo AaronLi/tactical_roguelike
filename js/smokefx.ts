@@ -1,4 +1,5 @@
 'use strict';
+import { MatKind } from './matkind.js';
 import { makeSmoke } from './smoke.js';
 import { LightGrid } from './lightgrid.js';
 import { R } from './render.js';
@@ -31,15 +32,15 @@ export const SmokeFx = (() => {
     tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
     return tex;
   }
+  MatKind.define('smokePuff', { patch: (sh) => { // (js/matkind.ts)
+    sh.vertexShader = 'attribute float aAlpha;\nvarying float vAlpha;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
+    sh.fragmentShader = 'varying float vAlpha;\n' + sh.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= vAlpha;');
+  } });
   function make(): Draw {
     const n = Math.ceil(S.C.CELLS * 1.6 + 4) * LAYERS.length, geo = new T.PlaneGeometry(1, 1);
     const alpha = new T.InstancedBufferAttribute(new Float32Array(n), 1); alpha.setUsage(T.DynamicDrawUsage); geo.setAttribute('aAlpha', alpha);
     const mat = new T.MeshBasicMaterial({ map: puffTex(), color: 0xd9d8d4, transparent: true, depthWrite: false, fog: false });
-    mat.onBeforeCompile = (sh) => {
-      sh.vertexShader = 'attribute float aAlpha;\nvarying float vAlpha;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
-      sh.fragmentShader = 'varying float vAlpha;\n' + sh.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= vAlpha;');
-    };
-    mat.customProgramCacheKey = () => 'smokepuff';
+    MatKind.set(mat, 'smokePuff');
     const mesh = new T.InstancedMesh(geo, mat, n); mesh.instanceMatrix.setUsage(T.DynamicDrawUsage); mesh.frustumCulled = false; mesh.renderOrder = 4; mesh.count = 0;
     mesh.setColorAt(0, new T.Color(1, 1, 1)); mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
     mesh.userData.prof = 'smoke';

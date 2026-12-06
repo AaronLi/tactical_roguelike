@@ -1,4 +1,5 @@
 'use strict';
+import { MatKind } from './matkind.js';
 import { Furniture } from './furniture.js';
 import { Sim } from './sim.js';
 import { U } from './util.js';
@@ -71,21 +72,22 @@ export const Wind = (() => {
   // One material for every flag: New Mexico's, the red Zia on gold (painted once), its vertices moved in the shader: the cloth
   // turned out from the pole by uStand (0 straight down, pi/2 straight out), a wave down its length from the hoist (bigger
   // toward the fly end, uAmp), uPh how far the wave's run (each flag's own phase from where it stands).
-  function material() {
-    if (mat) return mat;
-    tex = flagTexture();
-    uni.uW.value = Furniture.R.flagpole.flag.w;
-    mat = new T.MeshLambertMaterial({ map: tex, side: T.DoubleSide });
-    mat.onBeforeCompile = (sh: any) => {
-      Object.assign(sh.uniforms, uni);
-      sh.vertexShader = 'uniform float uStand, uPh, uAmp, uW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+  MatKind.define('flag', { patch: (sh: any) => { // (js/matkind.ts)
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = 'uniform float uStand, uPh, uAmp, uW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
         float fu = position.x, fk = fu / uW, fph = modelMatrix[3].x * 0.37 + modelMatrix[3].z * 0.23;
         float sa = sin(uStand), ca = cos(uStand);
         vec3 transformed = vec3(fu * sa, position.y - fu * ca, 0.0);
         float wave = sin(fu * 3.4 - uPh + fph) * uAmp * (0.25 + fk) + sin(fu * 7.1 - uPh * 1.7 + fph * 2.0) * uAmp * 0.3 * fk;
         transformed.z += wave;
         transformed.y += sin(fu * 2.3 - uPh * 0.8 + fph) * uAmp * 0.4 * fk * sa;`);
-    };
+  } });
+  function material() {
+    if (mat) return mat;
+    tex = flagTexture();
+    uni.uW.value = Furniture.R.flagpole.flag.w;
+    mat = new T.MeshLambertMaterial({ map: tex, side: T.DoubleSide });
+    MatKind.set(mat, 'flag');
     return mat;
   }
   function flagTexture() {

@@ -1,4 +1,5 @@
 'use strict';
+import { MatKind } from './matkind.js';
 import { Homes } from './homes.js';
 import { Level } from './level.js';
 // The light grid: every lamp in the level lights its surroundings, at a fixed cost however many there are.
@@ -335,8 +336,8 @@ uniform vec4 lgAo;\nuniform vec4 lgBand;\nuniform float lgSpec;\nuniform sampler
   // now lights them by it too, and reflects it in them: the gun's scene has one for its metal (js/render.ts), and the hands and
   // the plastic in it would come out lit by the studio at night, as would the gunsmith's and the icons' pictures)
   const noEnv = (shader: THREE.WebGLProgramParametersWithUniforms) => { patch(shader); shader.vertexShader = '#undef USE_ENVMAP\n' + shader.vertexShader; shader.fragmentShader = '#undef USE_ENVMAP\n' + shader.fragmentShader; };
-  T.MeshStandardMaterial.prototype.onBeforeCompile = patch;
-  for (const C of [T.MeshLambertMaterial, T.MeshPhongMaterial]) C.prototype.onBeforeCompile = noEnv;
+  MatKind.define('lit', { patch });
+  MatKind.define('litNoEnv', { patch: noEnv }); // (js/matkind.ts)
   // and anything can be shaded from a weapon light (js/render.ts), not only what's been told to
   Object.defineProperty(T.Mesh.prototype, 'receiveShadow', { get: () => true, set() {} });
 

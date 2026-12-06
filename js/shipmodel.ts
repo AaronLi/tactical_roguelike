@@ -1,4 +1,5 @@
 'use strict';
+import { MatKind } from './matkind.js';
 import { Dyn } from './dynamic.js';
 import { Models } from './glb.js';
 import { Level } from './level.js';
@@ -39,6 +40,11 @@ export const ShipModel = (() => {
   // standard mesh's shader reads them there (vPbr, vEmi) where three's reads its material's (after the light grid's patch:
   // js/lightgrid.ts). What can't go in (transparent, textured, a shader of its own, other attributes than position, normal,
   // uv and colour, in keep) is left as it was. The merged meshes are in g's own frame.
+  MatKind.define('pbrVertex', { base: 'lit', patch: (sh) => { // (js/matkind.ts)
+    const NL = String.fromCharCode(10);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', ['#include <common>', 'attribute vec2 aPbr;', 'attribute vec3 aEmi;', 'varying vec2 vPbr;', 'varying vec3 vEmi;'].join(NL)).replace('#include <begin_vertex>', ['#include <begin_vertex>', 'vPbr = aPbr; vEmi = aEmi;'].join(NL));
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', ['#include <common>', 'varying vec2 vPbr;', 'varying vec3 vEmi;'].join(NL)).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;').replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = vEmi;');
+  } });
   const PBR_ATT = new Set(['position', 'normal', 'uv', 'color']);
   const pbrMats = new Map<string, THREE.Material>(), compactOn = { on: typeof location === 'undefined' || !new URLSearchParams(location.search).has('nocompact') }; // (?nocompact: as built)
   function pbrMat(kind: 'std' | 'basic', side: number, flat: boolean, env: number, fog: boolean) {
@@ -47,13 +53,7 @@ export const ShipModel = (() => {
     if (kind === 'basic') m = new T.MeshBasicMaterial({ vertexColors: true, side: side as THREE.Side, fog });
     else {
       const sm = new T.MeshStandardMaterial({ vertexColors: true, side: side as THREE.Side, flatShading: flat, fog, roughness: 1, metalness: 1 }); sm.envMapIntensity = env;
-      const NL = String.fromCharCode(10);
-      sm.onBeforeCompile = (sh, rd) => {
-        (T.MeshStandardMaterial.prototype.onBeforeCompile as any).call(sm, sh, rd);
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', ['#include <common>', 'attribute vec2 aPbr;', 'attribute vec3 aEmi;', 'varying vec2 vPbr;', 'varying vec3 vEmi;'].join(NL)).replace('#include <begin_vertex>', ['#include <begin_vertex>', 'vPbr = aPbr; vEmi = aEmi;'].join(NL));
-        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', ['#include <common>', 'varying vec2 vPbr;', 'varying vec3 vEmi;'].join(NL)).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;').replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = vEmi;');
-      };
-      sm.customProgramCacheKey = () => 'pbr-vertex';
+      MatKind.set(sm, 'pbrVertex');
       m = sm;
     }
     m.userData.keepMat = true; // (shared by every model's merged meshes, all session: js/render.ts clearLevel)
@@ -70,7 +70,7 @@ export const ShipModel = (() => {
       if (!o.isMesh || skip.has(o) || o.isInstancedMesh || o.isBatchedMesh || o.isSkinnedMesh || o.morphTargetInfluences || o.renderOrder || !o.visible || Array.isArray(o.material) || o.hasOwnProperty('onBeforeRender')) return;
       for (let p = o.parent; p && p !== g; p = p.parent) if (!p.visible) return;
       const m = o.material, geo = o.geometry as THREE.BufferGeometry;
-      if (m.transparent || m.alphaTest || m.hasOwnProperty('onBeforeCompile') || m.blending !== T.NormalBlending || !m.depthWrite || !m.depthTest || m.wireframe || m.polygonOffset || !noTex(m) || !m.visible || m.userData.own) return;
+      if (m.transparent || m.alphaTest || MatKind.custom(m) || m.blending !== T.NormalBlending || !m.depthWrite || !m.depthTest || m.wireframe || m.polygonOffset || !noTex(m) || !m.visible || m.userData.own) return;
       if (!(m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) && !m.isMeshBasicMaterial) return;
       if (!geo.attributes.position || geo.drawRange.count !== Infinity || Object.keys(geo.attributes).some((k) => !PBR_ATT.has(k) || (geo.attributes[k] as any).isInterleavedBufferAttribute)) return;
       const std = !!m.isMeshStandardMaterial, mat = pbrMat(std ? 'std' : 'basic', m.side, std && !!m.flatShading, std ? m.envMapIntensity : 1, m.fog);
@@ -111,7 +111,7 @@ export const ShipModel = (() => {
       if (!o.isMesh || skip.has(o) || gone.has(o) || o.isInstancedMesh || o.isBatchedMesh || o.isSkinnedMesh || o.morphTargetInfluences || !o.visible || Array.isArray(o.material) || o.hasOwnProperty('onBeforeRender')) return;
       for (let p = o.parent; p && p !== g; p = p.parent) if (!p.visible) return;
       const m = o.material, geo = o.geometry as THREE.BufferGeometry;
-      if (!m.isMeshBasicMaterial || m.blending !== T.AdditiveBlending || m.depthWrite || m.map || m.alphaMap || m.hasOwnProperty('onBeforeCompile') || m.vertexColors || !m.visible) return;
+      if (!m.isMeshBasicMaterial || m.blending !== T.AdditiveBlending || m.depthWrite || m.map || m.alphaMap || MatKind.custom(m) || m.vertexColors || !m.visible) return;
       if (!geo.attributes.position || geo.drawRange.count !== Infinity || Object.keys(geo.attributes).some((k) => !PBR_ATT.has(k) || k === 'color')) return;
       const key = m.color.getHexString() + '|' + m.opacity + '|' + m.side + '|' + m.transparent + '|' + m.depthTest + '|' + m.fog + '|' + o.renderOrder;
       let l = adds.get(key); if (!l) adds.set(key, (l = [])); l.push({ o, M: new T.Matrix4().multiplyMatrices(inv, o.matrixWorld) });
@@ -847,12 +847,12 @@ export const ShipModel = (() => {
     }
     return true;
   }
+  MatKind.define('rockLit', { base: 'lit', patch: (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', ['#if defined( RE_IndirectDiffuse )', ' irradiance *= 0.06;', '#endif', '#include <lights_fragment_end>'].join(String.fromCharCode(10))).replace('if (lgL.a > 0.02) {', 'if (false) {'); } }); // (js/matkind.ts)
   function rockMat() {
     const mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
     // (hard-lit: out here there's no sky to fill the night side, so the scene's fill (the hemisphere's) is all but taken out of
     // them, after the light grid's own patch (js/lightgrid.ts): the side away from the star near black, the side toward it bright)
-    mat.onBeforeCompile = (sh, rd) => { (T.MeshStandardMaterial.prototype.onBeforeCompile as any).call(mat, sh, rd); sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', ['#if defined( RE_IndirectDiffuse )', ' irradiance *= 0.06;', '#endif', '#include <lights_fragment_end>'].join(String.fromCharCode(10))).replace('if (lgL.a > 0.02) {', 'if (false) {'); }; // (nor the level's light grid: out here its edge would light them)
-    mat.customProgramCacheKey = () => 'rock-hardlit';
+    MatKind.set(mat, 'rockLit'); // (nor the level's light grid: out here its edge would light them)
     mat.envMapIntensity = 0.04; // (nor the scene's environment's light: it would fill them as the sky does)
     return mat;
   }
