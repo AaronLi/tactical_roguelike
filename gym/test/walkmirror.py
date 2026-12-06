@@ -70,6 +70,9 @@ check('the randomization varies the worlds', float(env.bmass[:K, 1:].std(0).mean
 import mujoco_warp as mjw  # noqa: E402
 mjw.kinematics(env.m, env.d)
 env.feet_prev.copy_(env._feet()[1]); env.fresh.zero_()
+# (pushes: the same shoves, mirrored, on the pelvis or the chest, for the first two steps)
+dvp = R(K, 3) * 1.5; dvp[:, 1] = 0; bp = (torch.arange(K, device='cuda') % 2).long()
+env.shove(torch.arange(2 * K, device='cuda'), torch.cat([dvp, dvp * torch.tensor([-1.0, 1.0, 1.0], device='cuda')]), torch.cat([bp, bp]), torch.full((2 * K,), 2, device='cuda'))
 
 o = env._observe(noise=False)
 d = (o[K:] - env.obs_mirror(o[:K])).abs().max()

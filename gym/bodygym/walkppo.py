@@ -52,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -140,7 +140,7 @@ def main():
             nm_.mean[:k0] = torch.as_tensor(tn['mean'], device=dev); nm_.var[:k0] = torch.as_tensor(tn['var'], device=dev)
             if k0 < nm_.mean.numel():  # (a count an input: the new ones move fast, the old ones barely, or the policy's inputs drift under it)
                 c0 = float(np.max(tn['count'])); nm_.count = torch.full_like(nm_.mean, 1e6); nm_.count[:k0] = max(c0, 1e8)
-            else: nm_.count = tn['count']
+            else: nm_.count = torch.as_tensor(tn['count'], device=dev, dtype=torch.float64) if np.ndim(tn['count']) else tn['count']
         stage = s['stage'] if a.stage < 0 else a.stage; assist = s['assist']; lr = s['lr']
         print(f'from {a.init}: update {s["update"]}, {s["total"]:,} steps, stage {stage}; observation {o0} -> {env.OBS}, extras {p0} -> {env.PRIV}', flush=True)
     if stage >= 2: assist = 0.0
@@ -166,7 +166,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -282,6 +282,7 @@ def main():
         tr = env.kind > 0
         row += [round(float(env.level[tr].float().mean()), 2) if env.terrain else '', round(float(np.mean(eps.d['crossed'])), 3) if eps.d['crossed'] else '']
         row += [round(sm[k], 4) for k in ('herr', 'herr_deep', 'fall_crouch')] if sm else [''] * 3
+        row += [round(float(env.plevel.mean()) * STAGES[stage].get('push', 0), 3)]
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
@@ -289,7 +290,8 @@ def main():
                   f'std {std:.2f} kl {np.mean(kls):.4f} lr {lr:.1e} sym {np.mean(sls):.4f} r_vel {rv / S:.2f} r_clock {rc / S:.2f}' +
                   (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
-                  (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') + note, flush=True)
+                  (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
+                  (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)

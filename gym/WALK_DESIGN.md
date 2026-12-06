@@ -422,8 +422,19 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    still** it bends too little (0.84 / 0.64 m at depth 0.5 / 1): a crouch while still was only ~5% of the commands.
    Terrain kept (stairs level 9: 54% cross, 8% fall). Kept as `runs/walk5_m5a/` and the tag `walker-m5a`. Kneeling
    (one knee down) is not on this slider: it needs its own command.
+6c. **Pushes** (`walkgpu.py` stage 5, the first part of the design's stage 5): every 2-6 s a shove, a change of the
+   whole body's velocity up to 1.5 m/s, on the pelvis or the chest, from any side, over 0.05-0.2 s
+   (`WalkGpuEnv.shove`); the critic is told the push (5 more extras). At full strength from the start 59% of episodes
+   fell and the terrain levels collapsed, so each walker has its own push strength (up 0.1 an episode it stands
+   through, down 0.1 a fall) and a fall within 1 s of a push doesn't lower its terrain level. Run `walk6`, 1.22B
+   steps in 3 h from `walker-m5a` (noise reset to 0.15): the mean strength settles at 1.43 of 1.5 m/s with 28% of
+   episodes ending in a fall. `walkpush.py` (one push 2 s in, over 0.1 s, fallen within 3 s), the 90%-survival push
+   before -> after: walking 1 m/s, pelvis 1-2.5 -> 1.5-2.5 m/s, chest 0.5-0.75 -> 1-1.5; standing, pelvis 0.5-1 ->
+   1.25-1.5, chest 0-0.5 -> 0.75-1.25. **Lost**: the hardest stairs. The walkers now stop at the foot of a level-9
+   flight (4% cross, from 56%; level 6 57%, from 78%); the stairs level sank to about 3 in training, pushes making
+   walkers fall short, so the high levels went unpractised. Kept as `runs/walk6_m6a/` and the tag `walker-m6a`.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
-8. Stage 5 robustness; teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
+8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
 ## References
 

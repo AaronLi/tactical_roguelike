@@ -439,8 +439,9 @@ of and around it, and 3 under each foot) computed from the same boxes, so the ga
 ray casts. Heights and falls are measured from the ground under the body. Each walker's level rises when it crosses
 its tile and drops when it falls; a steering command keeps it heading across. Snapshots: `runs/walk2_m2a/`
 (`walker-m2a`) `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy) `runs/walk4_m4a/` (`walker-m4a`, terrain: stairs up
-to 20 cm risers) and `runs/walk5_m5a/` (`walker-m5a`, crouching). Stage 4 adds a crouch depth, 0 (walking height)
-to 1 (pelvis 0.52 m), to the commands: a slider the policy follows at any value.
+to 20 cm risers) `runs/walk5_m5a/` (`walker-m5a`, crouching) and `runs/walk6_m6a/` (`walker-m6a`, pushed). Stage 4 adds a crouch
+depth, 0 (walking height) to 1 (pelvis 0.52 m), to the commands: a slider the policy follows at any value. Stage 5
+pushes walkers every 2-6 s (pelvis or chest, any side, over 0.05-0.2 s), each walker's push strength rising as it copes.
 
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
@@ -454,6 +455,8 @@ python -m bodygym.walkcross runs/walk4/latest.pt --levels 0,3,6,9        # cross
 python -m bodygym.walkvideo runs/walk4/latest.pt --tiles stairs:0,stairs:9,gaps:9 --speeds 1.0   # terrain panels
 python -m bodygym.walkppo --name walk5 --init runs/walk4_m4a/model.pt --init-std 0.15 --stage 4 --minutes 180  # crouching
 python -m bodygym.walkvideo runs/walk5/latest.pt --stage 2 --speeds 0.6,0.6,0.6,0 --depths 0,0.5,1,1   # crouch panels
+python -m bodygym.walkpush runs/walk6/latest.pt                          # push survival: fallen share by push size, side, body
+python -m bodygym.walkvideo runs/walk6/latest.pt --stage 2 --speeds 0.8 --pushes chest:left:1,pelvis:back:1.5   # push panels
 ```
 
 ## Tests

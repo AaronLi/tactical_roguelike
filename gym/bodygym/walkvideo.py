@@ -3,7 +3,8 @@ policy's mean action, replayed through MuJoCo's own renderer from the side, side
     python -m bodygym.walkvideo runs/walk2/latest.pt [--speeds 0.4,0.8,1.2] [--seconds 10] [--assist 0.41] [--stage 1] [--out x.mp4]
 --assist -1 (the default): the checkpoint's own. A walker that falls starts again (the env resets it).
 On terrain (stage 3): --tiles stairs:0,stairs:9,gaps:9 (a panel a kind:level, each told the first of --speeds and
-steered across its tile as in training)."""
+steered across its tile as in training).
+--pushes chest:left:1,pelvis:back:1.5 (a panel each): that shove (whole-body m/s, over 0.1 s) at 2 s, then every 3 s."""
 import argparse
 import math
 import os
@@ -18,6 +19,9 @@ from .terrain import KINDS
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
 
+DIRS = {'forward': (0, 0, -1), 'back': (0, 0, 1), 'left': (-1, 0, 0), 'right': (1, 0, 0)}  # (as bodygym/walkpush.py's)
+BODIES = ['pelvis', 'chest']
+
 ap = argparse.ArgumentParser()
 ap.add_argument('ckpt')
 ap.add_argument('--speeds', default='0.4,0.8,1.2')
@@ -27,6 +31,7 @@ ap.add_argument('--stage', type=int, default=-1)
 ap.add_argument('--out', default=None)
 ap.add_argument('--tiles', default='')
 ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held')
+ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -38,8 +43,9 @@ speeds = [float(x) for x in a.speeds.split(',')]
 tiles = [(KINDS.index(t.split(':')[0]), int(t.split(':')[1])) for t in a.tiles.split(',')] if a.tiles else []
 if tiles: stage = 3; speeds = [speeds[0]] * len(tiles)
 depths = [float(x) for x in a.depths.split(',')] if a.depths else []
-K = max(len(speeds), len(depths))
-if depths and len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
+pushes = [p.split(':') for p in a.pushes.split(',')] if a.pushes else []
+K = max(len(speeds), len(depths), len(pushes))
+if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage)
 env.set_stage(stage, assist)
 if tiles:
@@ -59,6 +65,9 @@ qs, falls = [], [0] * K
 with torch.no_grad():
     for t in range(T):
         if depths: env.depth[:] = torch.tensor(depths, device='cuda')
+        if pushes and t >= 120 and (t - 120) % 180 == 0:
+            dv = torch.tensor([[float(m) * x for x in DIRS[dr]] for _, dr, m in pushes], device='cuda')
+            env.shove(torch.arange(K, device='cuda'), dv, torch.tensor([BODIES.index(b) for b, _, _ in pushes], device='cuda'), torch.full((K,), 6, device='cuda'))
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
         if done.any():
             for i in done.nonzero().squeeze(-1).tolist():
@@ -86,6 +95,7 @@ W = a.w * K
 FONT = 'C\:/Windows/Fonts/arial.ttf' if os.name == 'nt' else '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 help_ = f'assist {assist:.2f}' if assist > 0 else 'no help'
 sub = [f'{KINDS[k]} level {l}' for k, l in tiles] if tiles else [help_] * K
+if pushes: sub = [f'pushed {dr} {m} m/s at the {b}' for b, dr, m in pushes]
 if depths: sub = [f'{x}, crouch {d:.1f}' for x, d in zip(sub, depths)]
 vf = ','.join(f"drawtext=fontfile='{FONT}':text='told {v:.1f} m/s':x={i * a.w + 10}:y=8:fontsize=20:fontcolor=white,"
               f"drawtext=fontfile='{FONT}':text='{sub[i]}':x={i * a.w + 10}:y=34:fontsize=15:fontcolor=0xd0d0c8" for i, v in enumerate(speeds))
