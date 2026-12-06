@@ -1709,6 +1709,7 @@ export const R = {
   drawBevy(dbs: THREE.Vector2) {
     const ek = this.eyeLight();
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
+    if (BevyView.ready) BevyView.grid(LightGrid.U);
     BevyView.draw([{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }], dbs);
     LightGrid.on(false);
     this.renderer.info.autoReset = true;

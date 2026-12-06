@@ -24,7 +24,9 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::pbr::{DistanceFog, ExtendedMaterial, FogFalloff, MaterialExtension, MaterialPlugin};
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat};
 use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
@@ -80,10 +82,61 @@ const OP_DROP: u32 = 5; // id
 const OP_LIGHT: u32 = 6; // id, kind (1 point, 2 spot, 3 directional), layer, r g b, intensity, position xyz, direction xyz, distance, decay, angle, penumbra, shadow
 const OP_LIGHT_DROP: u32 = 7; // id
 
+// ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Reflect, ShaderType)]
+pub struct LgParams {
+    grid: Vec4,
+    size: Vec4,
+    band: Vec4,
+    ao: Vec4,
+    misc: Vec4,
+    lamp: Vec4,
+    flags: Vec4,
+}
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct Lg {
+    #[uniform(100)]
+    p: LgParams,
+    #[texture(101)]
+    #[sampler(102)]
+    light: Handle<Image>,
+    #[texture(103)]
+    #[sampler(104)]
+    dir: Handle<Image>,
+    #[texture(105)]
+    #[sampler(106)]
+    paint: Handle<Image>,
+    #[texture(107)]
+    #[sampler(108)]
+    ao: Handle<Image>,
+}
+impl MaterialExtension for Lg {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://bevyrender/lightgrid.wesl".into()
+    }
+}
+type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
+
+/// A material as sent: three's standard material as Bevy's, or with the light grid.
+#[derive(Clone)]
+enum MatH {
+    Std(Handle<StandardMaterial>),
+    Lg(Handle<LgMat>, Vec4),
+}
+
+/// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
+#[derive(Default)]
+struct Grid {
+    images: [Option<Handle<Image>>; 4],
+    p: LgParams,
+}
+
 #[derive(Default)]
 struct Store {
     meshes: HashMap<u32, Handle<Mesh>>,
-    mats: HashMap<u32, Handle<StandardMaterial>>,
+    mats: HashMap<u32, MatH>,
+    grid: Grid,
     images: HashMap<u32, Handle<Image>>,
     items: HashMap<u32, Entity>,
     lights: HashMap<u32, (u32, Entity)>,
@@ -132,6 +185,8 @@ impl Host {
                 })
                 .add_after::<WindowPlugin>(CanvasPlugin(Mutex::new(Some(Canvas(ptr))))),
         );
+        app.add_plugins(MaterialPlugin::<LgMat>::default());
+        bevy::asset::embedded_asset!(app, "lightgrid.wesl");
         Host { app, ready: false, store: Store::default(), size: (w, h) }
     }
 
@@ -309,6 +364,7 @@ impl Host {
     /// flipped, uv transform (6: a b c d e f, three's 3×3 rows' first two), emissive's texture's and the rest's channel (uv1);
     /// maps: colour, emissive, roughness-metalness, normal, occlusion (texture ids, -1 none).
     pub fn material(&mut self, id: u32, p: &[f32], maps: &[i32]) {
+        let lit = p.len() > 23 && p[23] != 0.0;
         let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
         let alpha = match p[9] as u32 {
             1 => AlphaMode::Blend,
@@ -345,16 +401,75 @@ impl Host {
             reflectance: 0.5,
             ..default()
         };
-        let mut mats = self.app.world_mut().resource_mut::<Assets<StandardMaterial>>();
-        match self.store.mats.get(&id) {
-            Some(h) => {
-                let _ = mats.insert(h.id(), m);
+        if lit {
+            let flags = Vec4::new(p[24], p[25], p[26], 0.0);
+            let ext = self.lg_ext(flags);
+            let world = self.app.world_mut();
+            let mut mats = world.resource_mut::<Assets<LgMat>>();
+            let lm = LgMat { base: m, extension: ext };
+            match self.store.mats.get(&id) {
+                Some(MatH::Lg(h, _)) => {
+                    let h = h.clone();
+                    let _ = mats.insert(h.id(), lm);
+                    self.store.mats.insert(id, MatH::Lg(h, flags));
+                }
+                _ => {
+                    let h = mats.add(lm);
+                    self.store.mats.insert(id, MatH::Lg(h, flags));
+                }
             }
-            None => {
-                let h = mats.add(m);
-                self.store.mats.insert(id, h);
+        } else {
+            let mut mats = self.app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+            match self.store.mats.get(&id) {
+                Some(MatH::Std(h)) => {
+                    let _ = mats.insert(h.id(), m);
+                }
+                _ => {
+                    let h = mats.add(m);
+                    self.store.mats.insert(id, MatH::Std(h));
+                }
             }
         }
+    }
+
+    /// One of the grid's textures (0 light, 1 direction, 2 paint, 3 occlusion): w × h, its texels as bytes, format 0 RGBA8, 1 RGBA
+    /// half float, 2 RGBA float; filtered linearly, clamped.
+    pub fn grid_texture(&mut self, slot: u32, w: u32, h: u32, data: Vec<u8>, fmt: u32) {
+        let format = match fmt {
+            1 => TextureFormat::Rgba16Float,
+            2 => TextureFormat::Rgba32Float,
+            _ => TextureFormat::Rgba8Unorm,
+        };
+        let mut img = Image::new(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, data, format, RenderAssetUsages::RENDER_WORLD);
+        let filt = if fmt == 2 { ImageFilterMode::Nearest } else { ImageFilterMode::Linear };
+        img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::ClampToEdge,
+            address_mode_v: ImageAddressMode::ClampToEdge,
+            mag_filter: filt,
+            min_filter: filt,
+            ..default()
+        });
+        let world = self.app.world_mut();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let slot = slot as usize;
+        match &self.store.grid.images[slot] {
+            Some(hd) => {
+                let _ = images.insert(hd.id(), img);
+            }
+            None => self.store.grid.images[slot] = Some(images.add(img)),
+        }
+        self.lg_refresh();
+    }
+
+    /// The grid's numbers (Lg's grid, size, band, ao, misc, lamp: 24).
+    pub fn grid_params(&mut self, p: &[f32]) {
+        let v = |i: usize| Vec4::new(p[i], p[i + 1], p[i + 2], p[i + 3]);
+        let np = LgParams { grid: v(0), size: v(4), band: v(8), ao: v(12), misc: v(16), lamp: v(20), flags: Vec4::ZERO };
+        if np == self.store.grid.p {
+            return;
+        }
+        self.store.grid.p = np;
+        self.lg_refresh();
     }
     pub fn drop_material(&mut self, id: u32) {
         self.store.mats.remove(&id);
@@ -434,6 +549,39 @@ impl Host {
 }
 
 impl Host {
+    /// A lit material's grid part: the grid as it is now, this material's flags.
+    fn lg_ext(&mut self, flags: Vec4) -> Lg {
+        let world = self.app.world_mut();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let g = &mut self.store.grid;
+        for i in 0..4 {
+            if g.images[i].is_none() {
+                g.images[i] = Some(images.add(Image::new_fill(
+                    Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                    TextureDimension::D2,
+                    &[0, 0, 0, 0],
+                    TextureFormat::Rgba8Unorm,
+                    RenderAssetUsages::RENDER_WORLD,
+                )));
+            }
+        }
+        let im = |i: usize| g.images[i].clone().unwrap();
+        Lg { p: LgParams { flags, ..g.p }, light: im(0), dir: im(1), paint: im(2), ao: im(3) }
+    }
+    /// Every lit material given the grid as it is now (its textures replaced, or its numbers changed).
+    fn lg_refresh(&mut self) {
+        let lits: Vec<(Handle<LgMat>, Vec4)> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
+        if lits.is_empty() {
+            return;
+        }
+        let exts: Vec<Lg> = lits.iter().map(|(_, f)| self.lg_ext(*f)).collect();
+        let mut mats = self.app.world_mut().resource_mut::<Assets<LgMat>>();
+        for ((h, _), e) in lits.iter().zip(exts) {
+            if let Some(mut m) = mats.get_mut(h.id()) {
+                m.extension = e;
+            }
+        }
+    }
     fn camera(&mut self, a: &[f32]) {
         let layer = a[0] as usize;
         let Some(&e) = self.store.cams.get(layer) else { return };
@@ -476,7 +624,17 @@ impl Host {
             }
         };
         let mut em = world.entity_mut(e);
-        em.insert((Mesh3d(mesh), MeshMaterial3d(mat), RenderLayers::layer(layer)));
+        em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
+        match mat {
+            MatH::Std(h) => {
+                em.remove::<MeshMaterial3d<LgMat>>();
+                em.insert(MeshMaterial3d(h));
+            }
+            MatH::Lg(h, _) => {
+                em.remove::<MeshMaterial3d<StandardMaterial>>();
+                em.insert(MeshMaterial3d(h));
+            }
+        }
         if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }
         if flags & 2 == 0 { em.insert(NotShadowReceiver); } else { em.remove::<NotShadowReceiver>(); }
         if flags & 4 != 0 {

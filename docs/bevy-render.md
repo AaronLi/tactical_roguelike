@@ -39,11 +39,24 @@ module only what changed. Without the flag nothing changes.
 - **Hooks:** an object's `onBeforeRender` (js/framesteps.ts `perView`: a gun's level of detail, the reticle's size) is called as
   it's walked.
 
+## The light grid
+
+Materials of the kinds `lit` and `litNoEnv` (js/matkind.ts) become `ExtendedMaterial<StandardMaterial, Lg>`
+(`wasm/bevyrender/src/lightgrid.wesl`, a WESL port of js/lightgrid.ts's FS_PAINT and FS_BODY). It carries the grid's light from
+the two slabs a surface is between, turned by the light's direction; the occlusion (baked or the floor plan's open share) on that
+light and on the fill (`diffuse_occlusion`); the residents' paint (`LG_PAINT`); and the grime (`LG_GRIME`, standard materials only).
+The grid's textures (light and direction as half floats, the paint, the occlusion) and its numbers are sent when they change;
+every lit material is then given them again. A door opening rewrites the light textures every frame while it moves.
+
+Not ported yet: the lamps' highlight and the people's shadows (lgTop, lgCap*), night vision's illuminator, a gun's own
+occlusion (aOcc), small bumps (LG_BUMP), a mark's relief (LG_NDIFF), the room's reflection (lgEnv*).
+
+Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` and binds at `constants::MATERIAL_BIND_GROUP`.
+
 ## Not drawn yet (counted in `BevyView.skipped`)
 
 - **The game's own shaders.** These are three's ShaderMaterials (the sky, screens, the scope's picture, smoke and others) and the
-  `onBeforeCompile` patches: the light grid that lights the levels, wind, the viewmodel's lighting. Until the light grid is ported,
-  levels are lit only by the hemisphere and the few real lights, so they're dark.
+  rest of the `onBeforeCompile` patches: wind, the space kinds (pbrVertex, rockLit), and the light grid's remaining parts (below).
 - **Skinned meshes** (the arms, the people), sprites, points and lines.
 - Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
 - The passes: night vision and thermal, the fisheye, the menus' blur, the evidence outlines, the focused layer, the tone curve.

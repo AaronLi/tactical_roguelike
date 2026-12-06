@@ -10,6 +10,7 @@
 //   cameras   the level's (layer 0) and the hands' (layer 1, drawn over it with its own depth)
 // What it can't draw yet is skipped and counted (BevyView.skipped): three's ShaderMaterials (the game's own shaders), sprites,
 // points, lines, skinned meshes, render targets used as textures.
+import { MatKind } from './matkind.js';
 export const BevyView = {
   on: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search),
   webgpu: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search) && /[?&]webgpu(&|$)/.test(location.search),
@@ -181,8 +182,8 @@ export const BevyView = {
       return -1;
     }
     let mi = this._mat.get(m);
-    if (!mi) { mi = { id: this.id(m), p: new Float32Array(23), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
-    const p = new Float32Array(23), maps = new Int32Array(5);
+    if (!mi) { mi = { id: this.id(m), p: new Float32Array(27), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    const p = new Float32Array(27), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
     p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = m.transparent ? m.opacity : 1;
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
@@ -201,10 +202,13 @@ export const BevyView = {
     const um = m.map;
     if (um) { if (um.matrixAutoUpdate) um.updateMatrix(); const el = um.matrix.elements; p[17] = el[0]; p[18] = el[3]; p[19] = el[6]; p[20] = el[1]; p[21] = el[4]; p[22] = el[7]; }
     else { p[17] = 1; p[18] = 0; p[19] = 0; p[20] = 0; p[21] = 1; p[22] = 0; }
+    // (the light grid's kinds, js/matkind.ts: lit with the grid, and its flags (paint, grime: the material's defines; standard or not))
+    const kind = MatKind.of(m), d = m.defines || {};
+    if ((kind === 'lit' || kind === 'litNoEnv') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; }
     maps[0] = this.tex(m.map); maps[1] = this.tex(m.emissiveMap); maps[2] = this.tex(m.roughnessMap || m.metalnessMap);
     maps[3] = this.tex(m.normalMap); maps[4] = this.tex(m.aoMap);
     let same = mi.sent;
-    if (same) for (let i = 0; i < 23; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (same) for (let i = 0; i < 27; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
     return mi.id;
@@ -232,6 +236,27 @@ export const BevyView = {
     if (moved) { it.m.set(mw); this.put(3, id); this.putArr(it.m); }
     if (!it.vis) { this.put(4, id, 1); it.vis = true; }
     it.seen = this.frameNo;
+  },
+
+  // ---- the light grid (js/lightgrid.ts U): its textures when they're new or rewritten (a door opening), its numbers when they change ----
+  _grid: { tex: [null, null, null, null] as any[], ver: [-1, -1, -1, -1], p: new Float32Array(24) },
+  grid(U: any) {
+    const G = this._grid, slots = [U.lgLight.value, U.lgDir.value, U.lgPaint.value, U.lgAoAB.value];
+    slots.forEach((t: any, i: number) => {
+      if (!t || (G.tex[i] === t && G.ver[i] === t.version)) return;
+      G.tex[i] = t; G.ver[i] = t.version;
+      const img = t.image, d = img && img.data;
+      if (!d || !img.width || !img.height || t.format !== THREE.RGBAFormat) return;
+      const fmt = t.type === THREE.HalfFloatType ? 1 : t.type === THREE.FloatType ? 2 : t.type === THREE.UnsignedByteType ? 0 : -1;
+      if (fmt < 0) return;
+      this.host.grid_texture(i, img.width, img.height, new Uint8Array(d.buffer, d.byteOffset, d.byteLength), fmt);
+    });
+    const p = new Float32Array(24), v4 = (o: number, v: any) => { p[o] = v.x; p[o + 1] = v.y; p[o + 2] = v.z; p[o + 3] = v.w; };
+    v4(0, U.lgGrid.value); v4(4, U.lgSize.value); v4(8, U.lgBand.value); v4(12, U.lgAo.value);
+    p[16] = U.lgFloorH.value; p[17] = U.lgSpec.value; p[18] = U.lgGrime.value; p[19] = U.lgLevel.value;
+    p[20] = U.lgLampAt.value.x; p[21] = U.lgLampAt.value.y;
+    let same = true; for (let i = 0; i < 24; i++) if (p[i] !== G.p[i]) { same = false; break; }
+    if (!same) { G.p = p; this.host.grid_params(p); }
   },
 
   skip(what: string) { this.skipped[what] = (this.skipped[what] || 0) + 1; },
