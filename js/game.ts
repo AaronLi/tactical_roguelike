@@ -1,4 +1,5 @@
 'use strict';
+import { Gfx, GfxView } from './gfx.js';
 import { BundlesEnv } from './bundlesenv.js';
 import { ReplayEnv } from './replayenv.js';
 import { AudioEnv } from './audioenv.js';
@@ -92,7 +93,7 @@ type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'ro
 // the map as js/damage.ts takes it (its own cut-down shape of a level's)
 type GmDmgMap = Parameters<typeof Damage.apply>[0];
 // the turning figure of you in the menu (lookPreview)
-interface GmPreview { r: THREE.WebGLRenderer; sc: THREE.Scene; cam: THREE.PerspectiveCamera; rig: Rig | null; yaw: number }
+interface GmPreview { r: THREE.WebGLRenderer; v: GfxView; sc: THREE.Scene; cam: THREE.PerspectiveCamera; rig: Rig | null; yaw: number }
 // the attachments box as the host sends it: [open, { player id: [their three part ids, the one they took] }]
 type GmAbox = [number, Record<string, [string[], (string | null)?]>];
 // the sticker box: [the sticker (a file name), who took it (0: no one yet)]
@@ -279,19 +280,19 @@ export const Game = {
     const cv = this.$<HTMLCanvasElement>('lookPreview');
     if (!cv) return;
     if (!this._lp) {
-      const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+      const v = Gfx.view('look', { canvas: cv, alpha: true }), r = v.r; // (js/gfx.ts)
       r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, cv.width / cv.height, 0.1, 20);
       cam.position.set(0, 1.1, 3.0); cam.lookAt(0, 0.92, 0);
       sc.add(new THREE.HemisphereLight(0xffffff, 0x404048, Math.PI * 1.1)); const dl = new THREE.DirectionalLight(0xffffff, Math.PI * 0.8); dl.position.set(1, 2, 2); sc.add(dl);
-      this._lp = { r, sc, cam, rig: null, yaw: 0.5 };
+      this._lp = { r, v, sc, cam, rig: null, yaw: 0.5 };
       const spin = () => {
         if (!this._lp) return;
         const lp = this._lp;
         if (lp.rig && !document.getElementById('menu')!.classList.contains('hidden')) {
           lp.yaw += 0.008; // (turning all the way round: the name patch on the back too)
           lp.rig.update(1 / 60, { pos: new THREE.Vector3(0, 0, 0), yaw: Math.PI + lp.yaw, pitch: 0, crouch: false, alert: false });
-          lp.r.render(lp.sc, lp.cam);
+          lp.v.draw(lp.sc, lp.cam);
         }
         requestAnimationFrame(spin);
       };

@@ -1,4 +1,5 @@
 'use strict';
+import { Gfx } from './gfx.js';
 import { Dyn } from './dynamic.js';
 import { AudioEnv } from './audioenv.js';
 import { Ballistics } from './ballistics.js';
@@ -133,7 +134,7 @@ export const R = {
   nvScene: undefined as THREE.Scene | undefined,
   depthOnly: undefined as THREE.MeshBasicMaterial | undefined,
   init() {
-    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance', reversedDepthBuffer: true }));
+    const r = (this.renderer = Gfx.view('main', { stencil: true, main: true }).r); // (js/gfx.ts)
     this.reverseDepth(r);
     // (a phone's screen is 2 to 3 device pixels to the point, and its GPU isn't a desktop's: the ReplayEnv.HUD is the page's own, sharp at any ratio, so only the 3D is softer)
     const coarse = matchMedia('(hover: none) and (pointer: coarse)').matches;

@@ -1,4 +1,5 @@
 'use strict';
+import { Gfx } from './gfx.js';
 import { ReplayEnv } from './replayenv.js';
 import { AMMO, baseAm, beltFed, CALIBERS, calOf, WEAPONS } from './data.js';
 import { Gear } from './gear.js';
@@ -440,7 +441,7 @@ export const Icons = (() => {
       return null;
     }
     if (!gR) {
-      gR = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      gR = Gfx.view('icons', { alpha: true, keep: true }).r; // (js/gfx.ts)
       gScene = new T.Scene();
       gScene.environment = G_R._envMap(gR);
       gScene.add(new T.HemisphereLight(0xe8eef5, 0x2a2622, Math.PI * 0.7));

@@ -1,4 +1,5 @@
 'use strict';
+import { Gfx } from './gfx.js';
 import { Audio } from './audio.js';
 import { Ballistics } from './ballistics.js';
 import { aimSway, AMMO, ammoTypes, asCal, CALIBERS, calOf, calsOf, fullReload, MUZZLE_V, roundSpeed } from './data.js';
@@ -39,7 +40,7 @@ export const GunsmithUI = (() => {
   function init() {
     canvas = document.createElement('canvas');
     canvas.className = 'gs-canvas';
-    renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer = Gfx.view('gunsmith', { canvas, alpha: true, keep: true }).r; // (js/gfx.ts)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, matchMedia('(hover: none) and (pointer: coarse)').matches ? 1.5 : 2));
     scene = new T.Scene();
     scene.environment = G_R._envMap(renderer);
