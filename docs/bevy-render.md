@@ -44,6 +44,21 @@ module only what changed. Without the flag nothing changes.
 - **Hooks:** an object's `onBeforeRender` (js/framesteps.ts `perView`: a gun's level of detail, the reticle's size) is called as
   it's walked.
 
+## The passes over the frame
+
+Each pass is a Bevy `FullscreenMaterial` (a component on a camera while the pass is on; `src/*.wesl`). The cameras draw in HDR
+(`Hdr`, half float), so the over-bright survives until the tone curve.
+
+| Pass | Camera | As three's |
+|---|---|---|
+| Fisheye (`fish.wesl`) | the level's | js/postfx.ts fishSetup: the barrel, `0.3 × fk`, eased in as fishBegin does |
+| Blur, across then down (`blur_h.wesl`, `blur_v.wesl`) | the hands' (the whole frame) | _blurPasses: 13 taps; three's are 1.5 texels apart at half size, these 3 pixels apart at full |
+| Tone curve (`tone.wesl`) | the hands', last | js/tone.ts bpTone, once over the frame (three applies it in each material's shader) |
+
+With MSAA, the hands' camera started from the level's frame as the level's main pass drew it, before its passes, so the
+fisheye was lost (Bevy 0.20, WebGL2; forcing the MSAA write-back didn't help). MSAA is therefore off on both cameras while the
+fisheye's on. That's only the death camera; the first time costs building the no-MSAA pipelines.
+
 ## The light grid
 
 Materials of the kinds `lit` and `litNoEnv` (js/matkind.ts) become `ExtendedMaterial<StandardMaterial, Lg>`
@@ -64,7 +79,7 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
   rest of the `onBeforeCompile` patches: wind, the space kinds (pbrVertex, rockLit), and the light grid's remaining parts (below).
 - Sprites, points and lines.
 - Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
-- The passes: night vision and thermal, the fisheye, the menus' blur, the evidence outlines, the focused layer, the tone curve.
+- The passes: night vision and thermal, the evidence outlines, the focused layer (sharp over the blur).
 
 ## First run (2026-12-06, headless, software rendering)
 

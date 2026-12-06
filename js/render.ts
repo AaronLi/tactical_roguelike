@@ -1707,6 +1707,13 @@ export const R = {
   // the frame under ?gfx=bevy (js/bevyview.ts): the level and the hands over it, nothing else yet (no night vision, fisheye, blur,
   // outlines, the screens' and the scope's pictures, the room's reflection)
   drawBevy(dbs: THREE.Vector2) {
+    // (the passes over the frame, as PostFx's fishBegin and blurBegin decide them: the fisheye easing in (on the level, not the hands),
+    // the menus' blur (13 taps each way, 3 pixels apart: three's 1.5 at half size); the tone curve's always on)
+    const Gm: any = ReplayEnv.Game, P = PostFx;
+    P.fk = (P.fk || 0) + ((this.fisheye && Gm && Gm.phase === 'level' ? 1 : 0) - (P.fk || 0)) * 0.12;
+    const fish = P.fk > 0.01 ? 0.3 * P.fk : 0;
+    const blur = !fish && (!!this._forceBlur || this.focusBlur || (Gm && (Gm.invOpen || Gm.shopOpen))) ? (this.focusBlur ? Math.max(0.05, this.focusAmt) : 1) : 0;
+    BevyView.post = [fish, dbs.x / Math.max(1, dbs.y), blur * 3 / Math.max(1, dbs.x), blur * 3 / Math.max(1, dbs.y)];
     const ek = this.eyeLight();
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     if (BevyView.ready) BevyView.grid(LightGrid.U);

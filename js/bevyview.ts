@@ -20,6 +20,7 @@ export const BevyView = {
   canvas: null as HTMLCanvasElement | null,
   three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
   frameNo: 0,
+  post: [0, 1, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down; js/render.ts drawBevy)
   skipped: {} as Record<string, number>,
   ms: { walk: 0, frame: 0, uploads: 0 },
   // ---- ids ----
@@ -278,6 +279,7 @@ export const BevyView = {
     this.host.resize(size.x, size.y);
     const m = this._m || (this._m = new THREE.Matrix4()), m2 = this._m2 || (this._m2 = new THREE.Matrix4());
     const r = this.three;
+    this.put(10, this.post[0], this.post[1], this.post[2], this.post[3]);
     passes.forEach((ps, layer) => {
       const { scene, cam } = ps;
       if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();

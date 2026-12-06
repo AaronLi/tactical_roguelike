@@ -19,7 +19,14 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{ClearColorConfig, Exposure};
-use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::camera::Hdr;
+use bevy::core_pipeline::fullscreen_material::{fullscreen_material_system, FullscreenMaterial, FullscreenMaterialPlugin};
+use bevy::core_pipeline::tonemapping::{tonemapping, Tonemapping};
+use bevy::core_pipeline::Core3dSystems;
+use bevy::ecs::schedule::ScheduleConfigs;
+use bevy::ecs::system::BoxedSystem;
+use bevy::render::extract_component::ExtractComponent;
+use bevy::render::RenderApp;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine3A;
@@ -72,6 +79,49 @@ impl Plugin for CanvasPlugin {
     }
 }
 
+// ---- the passes over the frame (src/*.wesl): each a component on a camera while it's on ----
+
+macro_rules! post {
+    ($t:ident, $file:literal) => {
+        #[derive(Component, ExtractComponent, Clone, Copy, Default, ShaderType)]
+        #[extract_app(RenderApp)]
+        pub struct $t {
+            p: Vec4,
+        }
+    };
+}
+post!(Fish, "fish.wesl");
+post!(BlurH, "blur_h.wesl");
+post!(BlurV, "blur_v.wesl");
+post!(Tone, "tone.wesl");
+// (in order on the camera they're on: the fisheye on the level's; the blur across, down, then the tone curve on the hands')
+impl FullscreenMaterial for Fish {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://bevyrender/fish.wesl".into()
+    }
+}
+impl FullscreenMaterial for BlurH {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://bevyrender/blur_h.wesl".into()
+    }
+}
+impl FullscreenMaterial for BlurV {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://bevyrender/blur_v.wesl".into()
+    }
+    fn schedule_configs(s: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
+        s.in_set(Core3dSystems::PostProcess).after(fullscreen_material_system::<BlurH>).before(tonemapping)
+    }
+}
+impl FullscreenMaterial for Tone {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://bevyrender/tone.wesl".into()
+    }
+    fn schedule_configs(s: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
+        s.in_set(Core3dSystems::PostProcess).after(fullscreen_material_system::<BlurV>).before(tonemapping)
+    }
+}
+
 // ---- what the page sends ----
 
 // The frame's stream of operations (js/bevyview.ts OP): each an opcode, then its numbers.
@@ -84,6 +134,7 @@ const OP_LIGHT: u32 = 6; // id, kind (1 point, 2 spot, 3 directional), layer, r 
 const OP_LIGHT_DROP: u32 = 7; // id
 const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three's bone's world matrix, as the skin's formula wants it)
 const OP_JOINT_DROP: u32 = 9; // id
+const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
 
@@ -191,6 +242,16 @@ impl Host {
                 .add_after::<WindowPlugin>(CanvasPlugin(Mutex::new(Some(Canvas(ptr))))),
         );
         app.add_plugins(MaterialPlugin::<LgMat>::default());
+        app.add_plugins((
+            FullscreenMaterialPlugin::<Fish>::default(),
+            FullscreenMaterialPlugin::<BlurH>::default(),
+            FullscreenMaterialPlugin::<BlurV>::default(),
+            FullscreenMaterialPlugin::<Tone>::default(),
+        ));
+        bevy::asset::embedded_asset!(app, "fish.wesl");
+        bevy::asset::embedded_asset!(app, "blur_h.wesl");
+        bevy::asset::embedded_asset!(app, "blur_v.wesl");
+        bevy::asset::embedded_asset!(app, "tone.wesl");
         bevy::asset::embedded_asset!(app, "lightgrid.wesl");
         Host { app, ready: false, store: Store::default(), size: (w, h) }
     }
@@ -222,6 +283,7 @@ impl Host {
                     },
                     Projection::Perspective(PerspectiveProjection::default()),
                     Msaa::Sample4,
+                    Hdr, // (the over-bright kept for the tone curve: a pass of its own, src/tone.wesl)
                     Tonemapping::None,
                     Exposure { ev100: -(1.2f32.log2()) }, // (exposure 1: three's lights' units as they are)
                     AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
@@ -229,6 +291,9 @@ impl Host {
                     GlobalTransform::IDENTITY,
                 ))
                 .id();
+            if layer == 1 {
+                world.entity_mut(e).insert(Tone { p: Vec4::ONE });
+            }
             self.store.cams.push(e);
         }
     }
@@ -542,6 +607,29 @@ impl Host {
                     i += 1;
                     if let Some((_, e)) = self.store.lights.remove(&id) {
                         let _ = self.app.world_mut().despawn(e);
+                    }
+                }
+                OP_POST => {
+                    let a = &ops[i..i + 4];
+                    i += 4;
+                    let (c0, c1) = (self.store.cams[0], self.store.cams[1]);
+                    let world = self.app.world_mut();
+                    // (no MSAA while the fisheye's on: with it, the hands' camera takes up the level's frame from before its passes
+                    // (the multisampled texture as the level drew it, Bevy 0.20 on WebGL2), and the fisheye was lost. It's only the
+                    // death camera's)
+                    let msaa = if a[0] > 0.0 { Msaa::Off } else { Msaa::Sample4 };
+                    for c in [c0, c1] {
+                        let mut e = world.entity_mut(c);
+                        if e.get::<Msaa>() != Some(&msaa) { e.insert(msaa); }
+                    }
+                    let mut e0 = world.entity_mut(c0);
+                    if a[0] > 0.0 { e0.insert(Fish { p: Vec4::new(a[0], a[1], 0.0, 0.0) }); } else { e0.remove::<Fish>(); }
+                    let mut e1 = world.entity_mut(c1);
+                    
+                    if a[2] > 0.0 {
+                        e1.insert((BlurH { p: Vec4::new(a[2], 0.0, 0.0, 0.0) }, BlurV { p: Vec4::new(0.0, a[3], 0.0, 0.0) }));
+                    } else {
+                        e1.remove::<(BlurH, BlurV)>();
                     }
                 }
                 OP_JOINT => {
