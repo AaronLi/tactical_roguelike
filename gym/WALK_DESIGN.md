@@ -450,6 +450,30 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    0.8 m/s, 82 at 1.2) and the trunk stays bent (50-75% of its range); and the walkers still stop at the foot of the
    harder stairs: crossed / fell L3 71/1, L6 0/0, L9 0/17 (the stairs level settled at 4-5 in training).
    Kept as `runs/walk7_m7a/` and the tag `walker-m7a`.
+6e. **Legs that collide, armed, aiming** (`walkgpu.py` stage 7 "armed", runs `walk8a` + `walk8b`, 4 h from
+   `walker-m7a`). Legs: walker-m7a's legs passed 4-14 cm into each other when turning or walking (they had no contact
+   with each other), so the walker gets explicit left-right `<pair>`s between thighs, shins and feet (`mjbody.ts`
+   `legs: true`, 19 pairs; thigh against thigh and shin only) and a cost for any segment pair closer than 1 cm
+   (`legs` 0.3). Put straight onto the contacts walker-m7a fell 0.6-3 times in 8 s, so walk8a (150 min) trains with the
+   cost alone and walk8b (90 min) turns the contacts on. Armed: half the walkers carry a rifle (2.5-5 kg, the left hand
+   held to its fore-grip by a connect equality) or, 40% of the armed, a pistol (0.7-1.5 kg, right hand), with the
+   placements from `runs/clips/rifle.json` and `pistol.json`; the gun bodies compile at 1e-4 kg (`mj_setConst`) and
+   each world sets its own mass, as the compiled constants aren't per world and a heavy right-hand gun broke the mirror
+   maps. Aim: a direction fixed in the world, drawn within 70 degrees either side of the heading and 35 up or down (a
+   quarter near straight ahead), held 0.5-3 s or until it lies more than 80 degrees off the heading; seen in the heading frame (zero when
+   unarmed) with a pistol flag and an armed flag (288 inputs); rewarded by the bore's angle from it at three widths
+   (exp(-e^2/1), /0.1, /0.01; weights 0.5, 0.5, 1: the narrow ones alone left the error at 75 degrees). The mirror loss
+   and the critic's mirror copies skip armed walkers (the guns are right-handed). Posture: the upper arms pay past 0.5
+   rad from hanging (an arm holding nothing) and the trunk past 0.25 rad (0.7 armed), squared (`pose` 0.5). Stairs:
+   a walker that covers under 10% of a commanded metre or more in 6 s on a non-flat tile, not pushed in the last 2 s,
+   ends its episode at -10 and its level drops (`stuck`): walker-m7a stalled at the foot of the flight, which the
+   timeout alone never punished. Results (`runs/walk8_m8a/README.md`): no left-right leg overlap; aim error walking
+   5-9 degrees with the rifle, 9-15 with the pistol, 16-25 turning on the spot; stairs crossed / fell L6 88/5, L9 62/13
+   (walker-m7a 0/0, 0/17); unarmed arms forward 43 degrees at 0.8 m/s, 60 at 1.2 (from 61, 82), the trunk bent 16-52%
+   of its range (from 51-73%). **Not fixed / new**: the rifle rides at the hip (only its direction is rewarded, not its
+   place at the shoulder); the arms still reach forward when walking; pushes the walker survives are 0.25-0.5 m/s lower
+   (a leg can no longer cross through the other to catch a sideways shove); 21% of training episodes fall (from 17%).
+   Kept as `runs/walk8_m8a/` and the tag `walker-m8a`.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

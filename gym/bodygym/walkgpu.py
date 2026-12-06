@@ -14,6 +14,7 @@ The body is y up, forward -z, its left on -x. The heading frame is the pelvis's 
 physics steps of 1/240 s each, captured as one CUDA graph."""
 import json
 import math
+import re
 import os
 import subprocess
 
@@ -39,7 +40,16 @@ FILT = 0.03             # the action's low-pass filter, its time constant (s)
 GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
 # the reward's weights (§4.2). energy: its full weight, reached as env.energy_k goes 0 to 1 (the trainer's ramp)
-W = dict(height=1.0, vel=1.0, vel_fine=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, level=0.5, fall=10.0)
+W = dict(height=1.0, vel=1.0, vel_fine=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, level=0.5,
+         legs=0.3, pose=0.5, aim_wide=0.5, aim=0.5, aim_fine=1.0, fall=10.0, stuck=10.0)
+# the posture (stage 7): a ball joint turned further from the neutral pose than this (rad) costs the excess squared.
+# The upper arms (not while holding the gun up), the spine and the chest (more room while aiming: the trunk turns to aim)
+POSE_FREE = dict(uarm=0.5, trunk=0.25, trunk_armed=0.7)
+# stuck (stage 7, the terrain tiles but the flat): every STUCK_T decisions (6 s), under a tenth of the way told since then (1 m or more)
+# covered ends the episode as a fall does (standing at the foot of a flight was safer than trying it)
+STUCK_T = 360
+# the leg parts for the legs' overlap cost: (body, segment ends in its frame, radius); the foot's three geoms as one capsule
+LEGSEG = [('thigh', (0, 0, 0), (0, -0.44, 0), 0.07), ('shin', (0, 0, 0), (0, -0.36, 0), 0.052), ('foot', (0, -0.01, 0.04), (0, -0.01, -0.14), 0.04)]
 # the stance (crouching): the pelvis's height above the ground under it, told as a depth 0 (walking height) to 1 (deep)
 H_WALK, H_DEEP, H_BAND = 0.90, 0.38, 0.03   # (target = H_WALK - H_DEEP x depth; within ±H_BAND counts as on it)
 EFFORT = 0.3            # the energy term's activation part: 0.3 x the mean over joints of (torque / its limit)^2
@@ -59,11 +69,27 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
           # 0.6 to the side (half the time near straight ahead), and a turn rate of its own: on the flat tiles told,
           # +-turn; on the others the steering's, holding the facing that sends the walker across. Pushes and crouching as
           # stage 5; a tenth of the commands a turn on the spot)
-          dict(name='any way', vmin=0.15, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True)]
+          dict(name='any way', vmin=0.15, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True),
+          # (armed: as stage 6, and half the walkers carry the rifle (2.5-5 kg) in both hands, aimed at a target direction
+          # that jumps every 0.5-3 s (fixed in the world: turning moves it in the walker's view); the posture cost, the
+          # stuck rule, half-strength pushes on the stairs)
+          dict(name='armed', vmin=0.15, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
+               armed=0.5, pose=True, stuck=True)]
 
 
 def node(js):
     return subprocess.run(['node', '--no-warnings', '-e', js], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+
+
+def segdist(p1, q1, p2, q2):
+    """The closest distance between segments p1-q1 and p2-q2 ([.., 3] each)."""
+    d1, d2, r = q1 - p1, q2 - p2, p1 - p2
+    a, e, f = (d1 * d1).sum(-1), (d2 * d2).sum(-1), (d2 * r).sum(-1)
+    c, b = (d1 * r).sum(-1), (d1 * d2).sum(-1)
+    s = ((b * f - c * e) / (a * e - b * b).clamp_min(1e-9)).clamp(0, 1)
+    t = ((b * s + f) / e).clamp(0, 1)
+    s = ((b * t - c) / a).clamp(0, 1)
+    return ((p1 + d1 * s[..., None]) - (p2 + d2 * t[..., None])).norm(dim=-1)
 
 
 def rot6(q):
@@ -75,7 +101,7 @@ def rot6(q):
 
 
 class WalkGpuEnv:
-    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None):
+    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
         self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
         self.T = Terrain(device)
@@ -88,13 +114,20 @@ class WalkGpuEnv:
             j['qa'], j['da'] = qa, da; qa += j['nq']; da += j['nv']
         self.J = J
         xml = open(os.path.join(GYM, 'mujoco', 'walker.xml')).read()
+        if not leg_contacts: xml = re.sub(r'<contact>.*?</contact>', '', xml, flags=re.S)  # (the legs passing through each other, as before stage 7)
         if self.terrain: xml = self.T.xml(xml)  # (every tile's boxes in the one world)
         mjm = mujoco.MjModel.from_xml_string(xml)
         for j in J:
             if not j.get('passive'): mjm.dof_damping[j['da']:j['da'] + j['nv']] = j['kv']
+        # (the guns as next to nothing in the model as compiled: its constants (each body's and joint's inverse weight,
+        # which set how soft contacts and limits are) left and right alike; each world sets its own gun's mass)
+        for nm in ('gun', 'pistol'):
+            gb = mjm.body(nm).id; k0 = 1e-4 / mjm.body_mass[gb]
+            mjm.body_mass[gb] *= k0; mjm.body_inertia[gb] *= k0
         self.mjm = mjm
-        self.mass = float(mjm.body_mass[1:].sum())
         mjd = mujoco.MjData(mjm)
+        mujoco.mj_setConst(mjm, mjd)
+        self.mass = float(mjm.body_mass[1:].sum())
         mujoco.mj_forward(mjm, mjd)
         # (standing height: the pelvis lowered until the lowest point of a foot is on the floor)
         low = min(mjd.geom_xpos[mjm.geom(nm).id][1] - (mjm.geom_size[mjm.geom(nm).id][0] if mjm.geom_type[mjm.geom(nm).id] == mujoco.mjtGeom.mjGEOM_CAPSULE else mjm.geom_size[mjm.geom(nm).id][1])
@@ -102,11 +135,12 @@ class WalkGpuEnv:
         self.h0 = float(mjd.qpos[1] - low)
         self.qpos0 = torch.tensor(mjd.qpos, device=dv, dtype=torch.float32); self.qpos0[1] = self.h0
         self.m = mjw.put_model(mjm)
-        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=24, njmax=192 if self.terrain else 128)  # (on stairs a world can need 133 rows; past njmax they are dropped)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=32, njmax=224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
         self.xipos = t(self.d.xipos)
+        self.eq = t(self.d.eq_active)  # (the two-hand hold, each world's own)
         # (per-world model fields, for the randomization: each world its own masses, inertias and friction)
         def batch(field):
             a = getattr(self.m, field)
@@ -117,6 +151,8 @@ class WalkGpuEnv:
         self.fric_g = torch.tensor([g for g in range(mjm.ngeom) if mjm.geom_bodyid[g] == 0] + [mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
         self.bid = {mjm.body(i).name: i for i in range(mjm.nbody)}
         self.gid = {nm: mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')}
+        self.gun = self.bid['gun']; self.gun_kg0 = float(mjm.body_mass[self.gun])
+        self.pist = self.bid['pistol']; self.pist_kg0 = float(mjm.body_mass[self.pist])
         # ---- the actuated joints: hinges and balls, in J order (the action's order: mirror.py JointMap.act)
         act = [i for i, j in enumerate(J) if not j.get('passive')]
         self.H = [i for i in act if J[i]['type'] == 'hinge']; self.B = [i for i in act if J[i]['type'] == 'ball']
@@ -152,9 +188,11 @@ class WalkGpuEnv:
         mo.scalar(1).neg(2).swap(2).scalar(1)                # (the command: forward, side, turn; the clock; standing still)
         mo.grid(len(SCAN_F), len(SCAN_X)).swap(3)            # (the height scan; the ground under each foot's heel, sole and forefoot)
         mo.scalar(1)                                         # (the stance: crouch depth)
+        mo.vec(1).scalar(2)                                  # (the aim: the target's direction in the heading frame, 0 unarmed; a pistol; armed)
         self.OBS = mo.size
+        self.ARMED = self.OBS - 1  # (the armed flag: the observation's last number)
         self.mo, self.ma = mo, ma
-        self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3).vec(1).scalar(2)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale; the push (heading frame, in body weights), on the pelvis, on the chest)
+        self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3).vec(1).scalar(2).scalar(1)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale; the push (heading frame, in body weights), on the pelvis, on the chest; the gun's mass / 5 kg)
         self.PRIV = self.mp.size
         self.ey = torch.tensor([0.0, 1.0, 0.0], device=dv); self.enz = torch.tensor([0.0, 0.0, -1.0], device=dv)
         self.alpha = 1 - math.exp(-DT / FILT)
@@ -162,6 +200,11 @@ class WalkGpuEnv:
         self.foot_gs = torch.tensor([self.gid[nm] for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
         self.foot_r = torch.tensor([0.035, 0.03, 0.03] * 2, device=dv)  # (each foot geom's centre above its lowest point)
         self.foot_x = torch.tensor([self.H.index(i) for i, j in enumerate(J) if j['name'] in ('footL_x', 'footR_x')], device=dv)
+        # the posture's joints (among the balls) and the legs' segments
+        bn = [J[i]['name'] for i in self.B]
+        self.pose_arm = torch.tensor([bn.index('uarmL'), bn.index('uarmR')], device=dv); self.pose_trunk = torch.tensor([bn.index('spine'), bn.index('chest')], device=dv)
+        f3 = lambda v: torch.tensor(v, device=dv, dtype=torch.float32)
+        self.legseg = [(self.bid[b + 'L'], self.bid[b + 'R'], f3(a), f3(e), r) for b, a, e, r in LEGSEG]
         self._alloc()
         self.set_stage(stage)
         self.graph = None
@@ -179,7 +222,7 @@ class WalkGpuEnv:
         self.fric = torch.ones(n, device=dv); self.mscale = torch.ones(n, device=dv)
         nb = self.mjm.nbody
         self.head_p, self.head_v, self.head_q, self.xi_prev = z(3), z(3), z(4), z(nb, 3)
-        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support', 'herr', 'depth')
+        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support', 'herr', 'depth', 'aim', 'legs', 'pose')
         # the terrain: each walker's tile kind (fixed; a fifth on the flat), its difficulty (moves with success), where it started
         L_ = torch.long
         if self.terrain:
@@ -197,6 +240,12 @@ class WalkGpuEnv:
         self.plevel = z(); self.since_push = torch.full((n,), 10 ** 6, dtype=L_, device=dv)
         self.push_big = torch.zeros(n, dtype=torch.bool, device=dv)
         self.had_push = torch.zeros(n, dtype=torch.bool, device=dv)  # (pushed this episode: falling short then isn't the terrain's doing)
+        # armed: the rifle in both hands, its mass; the aim (a direction in the world, unit) and decisions to the next
+        self.armed = torch.zeros(n, dtype=torch.bool, device=dv); self.gunkg = z()
+        self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
+        self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv)
+        # stuck: where it was, and how far it had been told, at the last check
+        self.pmark = z(); self.dmark = z()
         self.ms = {k: z() for k in self.MS}
         # what the captured physics reads (tensors only: a number read inside the graph is frozen at capture)
         self.S = dict(th=z(len(self.H)), tb=z(len(self.B), 4), kh=z(len(self.H)), kb=z(len(self.B)), fh=z(len(self.H)), fb=z(len(self.B)),
@@ -235,6 +284,23 @@ class WalkGpuEnv:
         self.freq[idx] = 0.75 + 0.2 * torch.hypot(c[:, 0], c[:, 1]) + 0.1 * c[:, 2].abs()
         self.tcmd[idx] = (180 + 180 * self._rand(k)).long()  # (3 to 6 s)
 
+    def _aims(self, idx):
+        """New aim targets for these walkers: a direction in the world, within 70 degrees either side of where the walker
+        faces now and 35 up or down (a quarter near straight ahead), held 0.5-3 s."""
+        k = idx.numel()
+        if k == 0: return
+        near = self._rand(k) < 0.25
+        ya = (self._rand(k) * 2 - 1) * torch.where(near, 0.2, 1.2); pa = (self._rand(k) * 2 - 1) * torch.where(near, 0.15, 0.6)
+        _, yq = self._heading()
+        v = torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1)   # (+ya to the right)
+        self.aimw[idx] = qrot(yq[idx], v)
+        self.taim[idx] = (30 + 150 * self._rand(k)).long()
+
+    def _aim_h(self):
+        """The aim in the heading frame (unit; zero for the unarmed)."""
+        _, yq = self._heading()
+        return qrot(qconj(yq), self.aimw) * self.armed[:, None].float()
+
     def _reset(self, idx):
         if idx.numel() == 0: return
         k, dv = idx.numel(), self.dev
@@ -270,11 +336,22 @@ class WalkGpuEnv:
             self.kps[idx] = 1; self.fs[idx] = 1
             ms = torch.ones(k, nb, device=dv); self.fric[idx] = self.gfric0[0, 0]; self.lat[idx] = False
         self.bmass[idx] = self.bmass0 * ms; self.binert[idx] = self.binert0 * ms[..., None]; self.mscale[idx] = ms[:, 1:].mean(-1)
+        # the gun: of the armed, 60% the rifle (2.5-5 kg) in both hands, 40% a pistol (0.7-1.5 kg) in the right hand
+        # alone; nothing for the unarmed (and their hands apart)
+        arm = self._rand(k) < self.st.get('armed', 0.0)
+        pis = arm & (self._rand(k) < 0.4); rif = arm & ~pis
+        kr = torch.where(rif, 2.5 + 2.5 * self._rand(k), torch.zeros(k, device=dv)); kpi = torch.where(pis, 0.7 + 0.8 * self._rand(k), torch.zeros(k, device=dv))
+        self.armed[idx] = arm; self.pistol[idx] = pis; self.gunkg[idx] = kr + kpi
+        bm = self.bmass[idx]; bm[:, self.gun] = kr; bm[:, self.pist] = kpi; self.bmass[idx] = bm
+        bi = self.binert[idx]; bi[:, self.gun] = self.binert0[self.gun] * (kr / self.gun_kg0)[:, None]; bi[:, self.pist] = self.binert0[self.pist] * (kpi / self.pist_kg0)[:, None]; self.binert[idx] = bi
+        e = self.eq[idx]; e[:, 0] = rif.to(e.dtype); self.eq[idx] = e
+        self.pmark[idx] = 0; self.dmark[idx] = 0
         fr = self.gfric0.expand(k, -1, -1).clone(); fr[:, self.fric_g, 0] = self.fric[idx][:, None]; self.gfric[idx] = fr
         self.lag[idx] = 0
         self.push_left[idx] = 0; self.since_push[idx] = 10 ** 6; self.had_push[idx] = False; self._next_push(idx)
         self.fresh[idx] = True
         for kk in self.MS: self.ms[kk][idx] = 0
+        self._aims(idx)
 
     def _next_push(self, idx):
         k = idx.numel()
@@ -295,6 +372,7 @@ class WalkGpuEnv:
         if idx.numel() == 0: return
         k = idx.numel()
         a = self._rand(k) * 2 * math.pi; m = self._rand(k) * self.st['push'] * self.plevel[idx]
+        if self.st.get('stuck') and self.terrain: m = m * torch.where(self.kind[idx] == KINDS.index('stairs'), 0.5, 1.0)  # (half on the stairs)
         dv = torch.stack([a.cos() * m, torch.zeros_like(m), a.sin() * m], -1)
         self.shove(idx, dv, (self._rand(k) < 0.5).long(), (3 + 10 * self._rand(k)).long())
         self._next_push(idx)
@@ -436,7 +514,8 @@ class WalkGpuEnv:
         scan = torch.cat([grid, fg], -1) - qp[:, 1:2]
         if noise and self.st['dr']:  # (§4.4: each point ±2 cm, the whole scan ±3 cm)
             scan = scan + (self._rand(n, scan.shape[1]) * 2 - 1) * 0.02 + (self._rand(n, 1) * 2 - 1) * 0.03
-        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None]], -1)
+        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None],
+                          self._aim_h(), self.pistol.float()[:, None], self.armed.float()[:, None]], -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
@@ -468,7 +547,7 @@ class WalkGpuEnv:
         low = self._feet()[0]
         down = (low < 0.02).float()
         return torch.cat([torch.full((self.n, 1), self.assist, device=self.dev), self.kps[:, None], self.fs[:, None], down[:, 0:1], down[:, 1:2], low[:, 0:1], low[:, 1:2],
-                          torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev), self.fric[:, None], self.lat.float()[:, None], self.mscale[:, None], self._push_priv()], -1)
+                          torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev), self.fric[:, None], self.lat.float()[:, None], self.mscale[:, None], self._push_priv(), self.gunkg[:, None] / 5], -1)
 
     def _push_priv(self):
         """The push now on each walker, for the critic: its force in the heading frame in body weights, whether it's on the pelvis, on the chest."""
@@ -558,6 +637,26 @@ class WalkGpuEnv:
         p_head = torch.where(stale, torch.zeros_like(p_head), p_head); p_angmom = torch.where(stale, torch.zeros_like(p_angmom), p_angmom)
         self.head_v.copy_(torch.where(self.fresh[:, None], torch.zeros_like(hv), hv)); self.head_p.copy_(hp); self.head_q.copy_(hq); self.xi_prev.copy_(self.xipos)
         heel_down = heel < 0.02
+        # the legs apart: each left part against each right one, closer than 1 cm (or into it), 1 a pair at touching
+        p_legs = torch.zeros(n, device=dv)
+        ends = [(self.xpos[:, l] + qrot(self.xquat[:, l], a.expand(n, 3)), self.xpos[:, l] + qrot(self.xquat[:, l], e.expand(n, 3)),
+                 self.xpos[:, r_] + qrot(self.xquat[:, r_], (a * torch.tensor([-1.0, 1, 1], device=dv)).expand(n, 3)), self.xpos[:, r_] + qrot(self.xquat[:, r_], (e * torch.tensor([-1.0, 1, 1], device=dv)).expand(n, 3)), rad)
+                for l, r_, a, e, rad in self.legseg]
+        for a1, b1, _, _, r1 in ends:
+            for _, _, a2, b2, r2 in ends:
+                p_legs = p_legs + ((0.01 - (segdist(a1, b1, a2, b2) - r1 - r2)) / 0.01).clamp(0, 3)
+        # the posture: the upper arms (not one holding a gun up: the rifle both, a pistol the right) and the trunk, turned past their free room
+        ang = rotvec(qp[:, self.B_qa]).norm(dim=-1)
+        armed = self.armed.float(); rifle = (self.armed & ~self.pistol).float()
+        free_arm = torch.stack([1 - rifle, 1 - armed], -1)  # (left, right)
+        p_pose = ((free_arm * (ang[:, self.pose_arm] - POSE_FREE['uarm']).clamp_min(0) ** 2).sum(-1)
+                  + ((ang[:, self.pose_trunk] - torch.where(self.armed, POSE_FREE['trunk_armed'], POSE_FREE['trunk'])[:, None]).clamp_min(0) ** 2).sum(-1))
+        p_pose = p_pose * float(bool(self.st.get('pose')))
+        # the aim: the gun's bore (its -z: the rifle's or the pistol's) against the target's direction
+        bore = qrot(torch.where(self.pistol[:, None], self.xquat[:, self.pist], self.xquat[:, self.gun]), self.enz.expand(n, 3))
+        e_aim = torch.acos((bore * self.aimw).sum(-1).clamp(-1, 1))
+        # (three widths: about 1 rad, 18 and 6 degrees; the wide one so a gun pointing well off still has a way to climb)
+        r_aim = armed * (W['aim_wide'] * torch.exp(-e_aim ** 2 / 1.0) + W['aim'] * torch.exp(-e_aim ** 2 / 0.1) + W['aim_fine'] * torch.exp(-e_aim ** 2 / 0.01))
         _, gpel = self._scan_ground() if self.terrain else (None, torch.zeros(n, device=dv))
         head = self.xpos[:, self.bid['neck'], 1] + 0.19 - gpel  # (above the ground under the pelvis)
         fell = (head < 0.75) | (chest_up < 0.3)
@@ -566,14 +665,23 @@ class WalkGpuEnv:
         r_height = 0.5 * torch.exp(-herr ** 2 / 0.01) + (1 - herr / 0.4).clamp_min(0)
         rew = (W['height'] * r_height + W['vel'] * r_vel + W['vel_fine'] * r_fine + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - 0.6 * self.depth) * p_energy
-               - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level)
+               - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
+               - W['legs'] * p_legs - W['pose'] * p_pose + r_aim)
         self.fresh.zero_()
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
         prog = self.zstart - qp[:, 2]  # (across the tile: forward is -z)
+        # stuck: on a tile with something on it, under a tenth of the way told since the last check covered (no push meanwhile)
+        stuck = torch.zeros_like(fell)
+        if self.terrain and self.st.get('stuck'):
+            chk = (self.t % STUCK_T == 0)
+            want = self.ms['dcmd'] + torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) * DT - self.dmark
+            stuck = chk & (self.kind > 0) & (want > 1.0) & (prog - self.pmark < 0.1 * want) & (self.since_push > 120) & ~fell
+            self.pmark = torch.where(chk, prog, self.pmark); self.dmark = torch.where(chk, self.ms['dcmd'] + torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) * DT, self.dmark)
+            rew = torch.where(stuck, torch.full_like(rew, -W['stuck']), rew)
         crossed = (prog >= 2 * START) if self.terrain else torch.zeros_like(fell)
         off = ((qp[:, 0] - self.T.origin[self.tile, 0]).abs() > HALF + 0.2) if self.terrain else torch.zeros_like(fell)
-        trunc = ((self.t >= EP_LEN) | crossed | off) & ~fell
-        done = fell | trunc
+        trunc = ((self.t >= EP_LEN) | crossed | off) & ~fell & ~stuck
+        done = fell | trunc | stuck
         # ---- episode metrics
         ms = self.ms
         ms['ret'] += rew; ms['verr'] += ev.sqrt(); ms['werr'] += ew.sqrt(); ms['cot_w'] += S['work']; ms['cot_d'] += torch.hypot(fwd, side) * DT; ms['len'] += 1
@@ -581,8 +689,10 @@ class WalkGpuEnv:
         ms['heel'] += (heel_down & (down > 0.5)).float().sum(-1); ms['stance'] += down.sum(-1)  # (of the time a foot's down, the share its heel is)
         ms['dcmd'] += torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) * DT; ms['support'] += p_support
         ms['herr'] += herr; ms['depth'] += self.depth
+        ms['aim'] += e_aim * armed; ms['legs'] += p_legs; ms['pose'] += p_pose
         info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean(), 'energy': p_energy.mean(),
-                'head': p_head.mean(), 'angmom': p_angmom.mean(), 'support': p_support.mean(), 'level': p_level.mean(), 'lim': p_lim.mean()}
+                'head': p_head.mean(), 'angmom': p_angmom.mean(), 'support': p_support.mean(), 'level': p_level.mean(), 'lim': p_lim.mean(),
+                'legs': p_legs.mean(), 'pose': p_pose.mean(), 'stuck': stuck}
         if done.any():
             idx = done.nonzero().squeeze(-1)
             info['final_obs'] = self._observe(noise=False)
@@ -590,12 +700,13 @@ class WalkGpuEnv:
             info['ep'] = dict(len=L, fell=fell[idx].float(), verr=ms['verr'][idx] / L, werr=ms['werr'][idx] / L, ret=ms['ret'][idx],
                               cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
                               effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L,
-                              crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L, herr=ms['herr'][idx] / L, depth=ms['depth'][idx] / L)
+                              crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L, herr=ms['herr'][idx] / L, depth=ms['depth'][idx] / L,
+                              stuck=stuck[idx].float(), armed=self.armed[idx].float(), pistol=self.pistol[idx].float(), aim=ms['aim'][idx] / L * 180 / math.pi, legs=ms['legs'][idx] / L, pose=ms['pose'][idx] / L)
             if self.terrain and not self.hold:  # (the curriculum: across (or far enough), a level up (from the top, anywhere); fallen or well short, a level down)
                 pushed = fell[idx] & (self.since_push[idx] < 60)  # (fallen within 1 s of a push: the push's doing, not the terrain's)
                 # (or, at the timeout, 70% of its commanded way covered: slow commands, back and sideways, can't cross in 20 s)
                 covered = (self.t[idx] >= EP_LEN) & ~fell[idx] & (ms['dcmd'][idx] > 2.0) & (prog[idx] >= 0.7 * ms['dcmd'][idx])
-                up = crossed[idx] | covered; dn = ((fell[idx] & ~pushed) | (prog[idx] < 0.5 * ms['dcmd'][idx]) & ~fell[idx] & ~self.had_push[idx]) & ~up
+                up = crossed[idx] | covered; dn = ((fell[idx] & ~pushed) | stuck[idx] | (prog[idx] < 0.5 * ms['dcmd'][idx]) & ~fell[idx] & ~self.had_push[idx]) & ~up
                 lv = self.level[idx] + up.long() - dn.long()
                 lv = torch.where(lv >= LEVELS, (self._rand(idx.numel()) * LEVELS).long(), lv).clamp(0, LEVELS - 1)
                 self.level[idx] = torch.where(self.kind[idx] == 0, self.level[idx], lv)
@@ -607,6 +718,10 @@ class WalkGpuEnv:
         nc = (self.tcmd <= 0).nonzero().squeeze(-1)
         if nc.numel(): self._commands(nc)
         if self.st.get('push'): self._random_pushes()
+        # new aims when due, or when the target has gone more than 80 degrees round from where the walker faces
+        self.taim -= 1
+        ah = self._aim_h()
+        self._aims(((self.taim <= 0) | (self.armed & (torch.atan2(ah[:, 0], -ah[:, 2]).abs() > 1.4))).nonzero().squeeze(-1))
         if self.terrain: self._steer()
         obs = self._observe()
         return obs, rew, done, info

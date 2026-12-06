@@ -439,9 +439,11 @@ of and around it, and 3 under each foot) computed from the same boxes, so the ga
 ray casts. Heights and falls are measured from the ground under the body. Each walker's level rises when it crosses
 its tile and drops when it falls; a steering command keeps it heading across. Snapshots: `runs/walk2_m2a/`
 (`walker-m2a`) `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy) `runs/walk4_m4a/` (`walker-m4a`, terrain: stairs up
-to 20 cm risers) `runs/walk5_m5a/` (`walker-m5a`, crouching) `runs/walk6_m6a/` (`walker-m6a`, pushed) and `runs/walk7_m7a/` (`walker-m7a`, any direction). Stage 4 adds a crouch
+to 20 cm risers) `runs/walk5_m5a/` (`walker-m5a`, crouching) `runs/walk6_m6a/` (`walker-m6a`, pushed) and `runs/walk7_m7a/` (`walker-m7a`, any direction) and `runs/walk8_m8a/` (`walker-m8a`, legs that collide, armed, aiming). Stage 4 adds a crouch
 depth, 0 (walking height) to 1 (pelvis 0.52 m), to the commands: a slider the policy follows at any value. Stage 5
-pushes walkers every 2-6 s (pelvis or chest, any side, over 0.05-0.2 s), each walker's push strength rising as it copes.
+pushes walkers every 2-6 s (pelvis or chest, any side, over 0.05-0.2 s), each walker's push strength rising as it copes. Stage 7 arms half
+the walkers with a rifle (both hands) or a pistol (right hand) and an aim direction to point it along, gives the legs
+contacts with each other, keeps idle arms down and the trunk upright, and ends an episode stalled at the foot of a flight.
 
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
@@ -459,6 +461,10 @@ python -m bodygym.walkpush runs/walk6/latest.pt                          # push 
 python -m bodygym.walkvideo runs/walk6/latest.pt --stage 2 --speeds 0.8 --pushes chest:left:1,pelvis:back:1.5   # push panels
 python -m bodygym.walkomni runs/walk7/latest.pt [--depth 0.5]           # every direction held: speed reached, falls, head, arms
 python -m bodygym.walkvideo runs/walk7/latest.pt --stage 2 --cmds 0.8:0:0,-0.6:0:0,0:0.5:0,0:0:1.2   # fwd:side:turn panels
+python -m bodygym.walkppo --name walk8a --init runs/walk7_m7a/model.pt --stage 7 --init-std 0.25 --leg-contacts 0 --minutes 150  # armed, legs by cost
+python -m bodygym.walkppo --name walk8b --init runs/walk8a/latest.pt --stage 7 --leg-contacts 1 --minutes 90   # then leg contacts on
+python -m bodygym.walkomni runs/walk8b/latest.pt --armed rifle --aim=30,10   # aim error (deg) and leg overlap per command
+python -m bodygym.walkvideo runs/walk8b/latest.pt --stage 2 --arms none,rifle:30:10,pistol:-40:0 --cmds 0.8:0:0   # weapon:yaw:pitch panels
 ```
 
 ## Tests

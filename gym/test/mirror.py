@@ -11,7 +11,9 @@ from bodygym.mirror import Layout, JointMap, POLAR, body_pairs
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 J = json.loads(subprocess.run(['node', '--no-warnings', '-e', "const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M.WALKER)))"],
                               cwd=ROOT, capture_output=True, text=True, check=True).stdout)
-XML = open(os.path.join(ROOT, 'gym', 'mujoco', 'walker.xml')).read()
+# (walker.xml without its guns: a gun in the right hand is no mirror image of itself)
+XML = subprocess.run(['node', '--no-warnings', '-e', "const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(M.xml(Object.assign({}, M.WALKER, { gun: null, pistol: null })))"],
+                     cwd=ROOT, capture_output=True, text=True, check=True).stdout
 jm = JointMap(J)
 fails = []
 

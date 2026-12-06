@@ -52,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -74,6 +74,10 @@ class Episodes:
                     head=float(np.mean(self.d['head'])), angmom=float(np.mean(self.d['angmom'])), support=float(np.mean(self.d['support'])),
                     herr=float(np.mean(self.d['herr'])), herr_deep=(lambda m: float(np.mean(np.array(self.d['herr'])[m])) if m.any() else float('nan'))(np.array(self.d['depth']) > 0.5),
                     fall_crouch=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['depth']) > 0.3),
+                    stuck=float(np.mean(self.d['stuck'])), legs=float(np.mean(self.d['legs'])), pose=float(np.mean(self.d['pose'])),
+                    aim=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
+                    aim_p=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))(np.array(self.d['pistol']) > 0.5),
+                    fall_armed=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['armed']) > 0.5),
                     crossed={int(k): float(np.mean(np.array(self.d['crossed'])[np.array(self.d['kind']) == k])) for k in set(self.d['kind'])})
 
 
@@ -106,12 +110,13 @@ def main():
     ap.add_argument('--init', default='', help="start from another run's checkpoint (weights and norms; the critic padded if the extras grew)")
     ap.add_argument('--energy-ramp', type=float, default=300e6, help='steps over which the energy term comes in, from its stage-2 start (0: at once)')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker.xml pairs); 0: they pass through (only the overlap cost)')
     a = ap.parse_args()
 
     out = os.path.join(RUNS, a.name); os.makedirs(out, exist_ok=True)
     torch.manual_seed(a.seed)
     stage = a.stage if a.stage >= 0 else a.from_stage
-    env = WalkGpuEnv(n=a.envs, seed=a.seed, stage=stage)
+    env = WalkGpuEnv(n=a.envs, seed=a.seed, stage=stage, leg_contacts=bool(a.leg_contacts))
     dev = env.dev
     agent = Agent(env.OBS, env.ACT, env.PRIV, [int(h) for h in a.hidden.split(',')], [int(h) for h in a.critic_hidden.split(',')], a.std0).to(dev)
     opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
@@ -166,7 +171,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -227,15 +232,18 @@ def main():
                 lp = dist.log_prob(fa[ix]).sum(-1)
                 ratio = (lp - flp[ix]).exp()
                 pg = -torch.min(ratio * fadv[ix], ratio.clamp(1 - a.clip, 1 + a.clip) * fadv[ix]).mean()
-                # the critic on the data and on its mirror image (the same returns: the mirrored world goes the same)
-                ci = torch.cat([torch.cat([on, pnorm(p)], -1), torch.cat([norm(env.obs_mirror(o)), pnorm(env.priv_mirror(p))], -1)])
-                vl = ((agent.critic(ci).squeeze(-1) - fret[ix].repeat(2)) ** 2).mean()
+                # the critic on the data and on its mirror image (the same returns: the mirrored world goes the same). Not
+                # for the armed: the rifle is in the right hand, so their mirror image is no walker of this world
+                sym_ok = o[:, env.ARMED] < 0.5
+                om, pm = o[sym_ok], p[sym_ok]
+                ci = torch.cat([torch.cat([on, pnorm(p)], -1), torch.cat([norm(env.obs_mirror(om)), pnorm(env.priv_mirror(pm))], -1)])
+                vl = ((agent.critic(ci).squeeze(-1) - torch.cat([fret[ix], fret[ix][sym_ok]])) ** 2).mean()
                 # the mirror-symmetry loss (§5): the action for the mirrored state, mirrored back, is the action
                 sl = torch.zeros((), device=dev)
                 if a.sym > 0:
-                    mu = dist.mean
-                    mu_m = agent.actor(norm(env.obs_mirror(o)))
-                    sl = ((mu - env.act_mirror(mu_m)) ** 2).mean()
+                    mu = dist.mean[sym_ok]
+                    mu_m = agent.actor(norm(env.obs_mirror(om)))
+                    sl = ((mu - env.act_mirror(mu_m)) ** 2).mean() if om.shape[0] else torch.zeros((), device=dev)
                 loss = pg + a.vf * vl + a.sym * sl
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
@@ -283,6 +291,7 @@ def main():
         row += [round(float(env.level[tr].float().mean()), 2) if env.terrain else '', round(float(np.mean(eps.d['crossed'])), 3) if eps.d['crossed'] else '']
         row += [round(sm[k], 4) for k in ('herr', 'herr_deep', 'fall_crouch')] if sm else [''] * 3
         row += [round(float(env.plevel.mean()) * STAGES[stage].get('push', 0), 3), round(rl / S, 4), round(rm / S, 4)]
+        row += [round(sm[k], 4) for k in ('stuck', 'aim', 'fall_armed', 'legs', 'pose', 'aim_p')] if sm else [''] * 6
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
@@ -291,7 +300,8 @@ def main():
                   (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
-                  (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') + note, flush=True)
+                  (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') +
+                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f}' if sm and STAGES[stage].get('armed') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)

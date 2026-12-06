@@ -84,19 +84,36 @@ for nm, m in (('observation', env.obs_mirror), ('action', env.act_mirror)):
     x = torch.randn(8, env.OBS if nm == 'observation' else env.ACT, device='cuda')
     check(f'the {nm} map undoes itself', torch.allclose(m(m(x)), x))
 
+
+
+def legs_touch():
+    """Worlds (either of a mirrored pair) with a leg-on-leg contact now: box-on-box contact isn't exactly
+    mirror-symmetric, as on the stairs."""
+    import warp as wp
+    na = int(env.d.nacon.numpy()[0]); gm = wp.to_torch(env.d.contact.geom)[:na].long(); wid = wp.to_torch(env.d.contact.worldid)[:na].long()
+    body = torch.as_tensor(env.mjm.geom_bodyid, device='cuda').long()
+    leg = (body[gm[:, 0]] > 0) & (body[gm[:, 1]] > 0)
+    t = torch.zeros(env.n, dtype=torch.bool, device='cuda'); t[wid[leg]] = True
+    return t[:K] | t[K:]
+
+
+touched = torch.zeros(K, dtype=torch.bool, device='cuda')
 # three steps: mirrored actions, the same rewards (the head and spin terms from the third), mirror-image worlds
 for k in range(3):
     a = R(K, env.ACT) * 0.5
     if TER: env.cmd[K:, 2] = -env.cmd[:K, 2]  # (the steering: mirrored)
     _, rew, done, info = env.step(torch.cat([a, env.act_mirror(a)]))
+    touched |= legs_touch()
     dr = (rew[:K] - rew[K:]).abs(); mq = Mq(env.qpos[:K])
     if TER: mq[:, 0] += 2 * ox
     dq = (env.qpos[K:] - mq).abs().amax(-1)
     if TER:  # (a foot on a step's edge: box-on-box contact isn't exactly mirror-symmetric, so a few worlds part, more each step; 80% must not)
         ok_ = (dq < 1e-3) & (dr < 1e-3)
         check(f'step {k + 1}: mirrored steps on the stairs: same rewards and mirror-image worlds', float(ok_.float().mean()) >= 0.8, f'{int(ok_.sum())} of {K} worlds')
-    else:
-        check(f'step {k + 1}: mirrored steps give the same rewards', float(dr.max()) < 1e-3, f'max {float(dr.max()):.1e}  (energy {float(info["energy"]):.3f} head {float(info["head"]):.3f} angmom {float(info["angmom"]):.3f})')
-        check(f'step {k + 1}: ... and keep the worlds mirror images', float(dq.max()) < 1e-3, f'qpos max {float(dq.max()):.1e}')
+    else:  # (worlds whose legs touched may part, as on the stairs: 80% must not; the others exactly)
+        ok_ = (dq < 1e-3) & (dr < 1e-3); free = ~touched
+        check(f'step {k + 1}: mirrored steps give the same rewards', float(dr[free].max()) < 1e-3, f'max {float(dr[free].max()):.1e} over the {int(free.sum())} worlds whose legs never touched  (energy {float(info["energy"]):.3f} head {float(info["head"]):.3f} angmom {float(info["angmom"]):.3f})')
+        check(f'step {k + 1}: ... and keep the worlds mirror images', float(dq[free].max()) < 1e-3, f'qpos max {float(dq[free].max()):.1e}')
+        check(f'step {k + 1}: ... and 80% of all the worlds', float(ok_.float().mean()) >= 0.8, f'{int(ok_.sum())} of {K} worlds')
 print('all passed' if not fails else f'{len(fails)} failed')
 sys.exit(1 if fails else 0)
