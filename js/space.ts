@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { AudioEnv } from './audioenv.js';
 import { Audio } from './audio.js';
 import { Hangar } from './hangar.js';
@@ -215,7 +216,7 @@ export const Space = (() => {
     const N = 90, seeds = new Float32Array(N * 3); for (let i = 0; i < N * 3; i++) seeds[i] = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
     c.seeds = seeds; EW.chaff.push(c);
     if (!S.root) return;
-    const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(N * 3), 3));
+    const g = new T.BufferGeometry(); g.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(N * 3), 3)));
     c.pts = new T.Points(g, new T.PointsMaterial({ color: 0xdfe8f0, size: 2, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false, blending: T.AdditiveBlending })); c.pts.frustumCulled = false; S.root.add(c.pts);
   }
   function chaffStep(dt: number) {
@@ -1737,8 +1738,8 @@ export const Space = (() => {
     if (!S.root) return;
     let o = S.plan;
     if (!o || o.line.parent !== S.root) {
-      const seg = (n: number) => new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(n * DOOR.length * 6), 3));
-      const line = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array((PLAN_N + 1) * 3), 3)), new T.LineBasicMaterial({ color: 0x6fe3ff, transparent: true, opacity: 0.3, depthTest: false }));
+      const seg = (n: number) => new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(n * DOOR.length * 6), 3)));
+      const line = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array((PLAN_N + 1) * 3), 3))), new T.LineBasicMaterial({ color: 0x6fe3ff, transparent: true, opacity: 0.3, depthTest: false }));
       const gates = new T.LineSegments(seg(PLAN_G), new T.LineBasicMaterial({ color: 0x6fe3ff, transparent: true, opacity: 0.7, depthTest: false }));
       const end = new T.LineSegments(seg(1), new T.LineBasicMaterial({ color: 0xbff4ff, transparent: true, opacity: 1, depthTest: false }));
       line.renderOrder = gates.renderOrder = end.renderOrder = 999; line.frustumCulled = gates.frustumCulled = end.frustumCulled = false;
@@ -2170,7 +2171,7 @@ export const Space = (() => {
     // the streaks: one line each, from where it was a fiftieth of a second ago to where it is
     if (!S.root) return;
     if (!shotLines) {
-      const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(SHOT.MAX * 6), 3)); g.setAttribute('color', new T.BufferAttribute(new Float32Array(SHOT.MAX * 6), 3));
+      const g = new T.BufferGeometry(); g.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(SHOT.MAX * 6), 3))); g.setAttribute('color', Dyn.attr(new T.BufferAttribute(new Float32Array(SHOT.MAX * 6), 3)));
       shotLines = new T.LineSegments(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending })); shotLines.frustumCulled = false;
     }
     if (shotLines.parent !== S.root) S.root.add(shotLines);
@@ -2206,8 +2207,8 @@ export const Space = (() => {
     if (!rPts) {
       const cv = document.createElement('canvas'); cv.width = cv.height = 32; const x = cv.getContext('2d')!, gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
       gr.addColorStop(0, 'rgba(255,255,240,1)'); gr.addColorStop(0.2, 'rgba(255,220,150,0.9)'); gr.addColorStop(0.5, 'rgba(255,160,60,0.3)'); gr.addColorStop(1, 'rgba(255,120,40,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
-      const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(RMAX * 3), 3)); g.setDrawRange(0, 0);
-      rPts = new T.Points(g, new T.PointsMaterial({ map: new T.CanvasTexture(cv), size: 6, sizeAttenuation: false, transparent: true, depthWrite: false, blending: T.AdditiveBlending })); // (6 px however near: a point of light, not a ball)
+      const g = new T.BufferGeometry(); g.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(RMAX * 3), 3))); g.setDrawRange(0, 0);
+      rPts = new T.Points(g, new T.PointsMaterial({ map: Dyn.tex(new T.CanvasTexture(cv)), size: 6, sizeAttenuation: false, transparent: true, depthWrite: false, blending: T.AdditiveBlending })); // (6 px however near: a point of light, not a ball)
       rPts.frustumCulled = false;
     }
     rPts.removeFromParent(); if (S.root) S.root.add(rPts); return rPts;

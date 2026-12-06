@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { AudioEnv } from './audioenv.js';
 import { Ballistics } from './ballistics.js';
 import { Callsigns } from './callsigns.js';
@@ -582,8 +583,8 @@ export const R = {
     this.pBase = new Float32Array(this.PN * 3);
     this.pGrav = new Float32Array(this.PN);
     for (let i = 0; i < this.PN; i++) this.pPos[i * 3 + 1] = -100;
-    pg.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3));
-    pg.setAttribute('color', new THREE.BufferAttribute(this.pCol, 3));
+    pg.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(this.pPos, 3)));
+    pg.setAttribute('color', Dyn.attr(new THREE.BufferAttribute(this.pCol, 3)));
     this.points = new THREE.Points(pg, new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true, depthWrite: false }));
     this.points.frustumCulled = false;
     this.scene.add(this.points);
@@ -651,8 +652,8 @@ export const R = {
     const sg = new THREE.BufferGeometry();
     this.sPos = new Float32Array(this.SN * 3); this.sCol = new Float32Array(this.SN * 3); this.sVel = new Float32Array(this.SN * 3); this.sLife = new Float32Array(this.SN); this.sBase = new Float32Array(this.SN * 3);
     for (let i = 0; i < this.SN; i++) this.sPos[i * 3 + 1] = -100;
-    sg.setAttribute('position', new THREE.BufferAttribute(this.sPos, 3));
-    sg.setAttribute('color', new THREE.BufferAttribute(this.sCol, 3));
+    sg.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(this.sPos, 3)));
+    sg.setAttribute('color', Dyn.attr(new THREE.BufferAttribute(this.sCol, 3)));
     this.streamPts = new THREE.Points(sg, new THREE.PointsMaterial({ size: 0.028, vertexColors: true, transparent: true, depthWrite: false }));
     this.streamPts.frustumCulled = false;
     this.scene.add(this.streamPts);
@@ -681,7 +682,7 @@ export const R = {
     this.lasers = [];
     for (let i = 0; i < 8; i++) {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      geo.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(new Float32Array(6), 3)));
       const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xff1010, transparent: true, opacity: 0.85 }));
       l.frustumCulled = false; l.visible = false;
       this.scene.add(l); this.lasers.push(l);
@@ -726,7 +727,7 @@ export const R = {
     this.pLasers = [];
     for (let i = 0; i < 8; i++) {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      geo.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(new Float32Array(6), 3)));
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xff2010, transparent: true, opacity: 0.45, depthWrite: false }));
       line.frustumCulled = false; line.visible = false;
       const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserDotTex, color: 0xff2010, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -806,8 +807,8 @@ export const R = {
   trailColour(v: number, out: THREE.Color) { return out.setHSL(0.78 * (1 - U.clamp(v / this.TRAIL_VMAX, 0, 1)), 1, 0.55); },
   trailStart(shot: PShot, p: THREE.Vector3, v: number) {
     const N = 2400, geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); geo.setDrawRange(0, 0);
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    geo.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(new Float32Array(N * 3), 3))); geo.setDrawRange(0, 0);
+    geo.setAttribute('color', Dyn.attr(new THREE.BufferAttribute(new Float32Array(N * 3), 3)));
     const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false });
     const line = new THREE.Line(geo, mat); line.frustumCulled = false; line.renderOrder = 998;
     this.scene.add(line);
@@ -1218,7 +1219,7 @@ export const R = {
   throwArc(pts: THREE.Vector3[], cocked: boolean) {
     if (!this._arc) {
       const N = 400, geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+      geo.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(new Float32Array(N * 3), 3)));
       const dots = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xfff1b8, size: 0.05, transparent: true, opacity: 0.8, depthTest: false }));
       dots.frustumCulled = false; dots.renderOrder = 15;
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.36, 28), new THREE.MeshBasicMaterial({ color: 0xffd060, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthTest: false }));

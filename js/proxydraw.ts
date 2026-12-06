@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 // Meshes that move or come and go, drawn a call a kind of material, not a call each. The meshes themselves stay where they are, as they
 // are (what moves them, hides them, hangs things on them, asks where they are, all works on them as before): only their own drawing is
 // off (layer 0, as js/interiorcull.ts hides what it hides). Each time the scene's drawn, once three's brought its matrices up to date
@@ -161,7 +162,7 @@ export const ProxyDraw = (() => {
     for (const m of list) { m.layers.disable(0); m.userData.proxied = true; }
     const s: MarkSet = { list, geo: list[0].geometry, by: new Map(), scene };
     for (const mt of mats) {
-      const im = new T.InstancedMesh(s.geo, mt, list.length); im.count = 0; im.frustumCulled = false; im.renderOrder = list[0].renderOrder;
+      const im = new T.InstancedMesh(s.geo, mt, list.length); Dyn.attr(im.instanceMatrix); im.count = 0; im.frustumCulled = false; im.renderOrder = list[0].renderOrder;
       im.userData.keepMat = true; im.userData.proxy = true; im.matrixAutoUpdate = false; im.name = 'marks';
       scene.add(im); s.by.set(mt, im);
     }

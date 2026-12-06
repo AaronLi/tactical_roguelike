@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { FrameSteps } from './framesteps.js';
 import { FurnMesh } from './furnmesh.js';
 import { Level } from './level.js';
@@ -584,7 +585,7 @@ export const LevelView = {
     };
     const pool = (n: number, size: number, soft: boolean) => {
       const geo = new T.BufferGeometry(), pos = new Float32Array(n * 3).fill(-100), col = new Float32Array(n * 3);
-      geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('color', new T.BufferAttribute(col, 3));
+      geo.setAttribute('position', Dyn.attr(new T.BufferAttribute(pos, 3))); geo.setAttribute('color', Dyn.attr(new T.BufferAttribute(col, 3)));
       const pts = new T.Points(geo, new T.PointsMaterial({ size, map: dot(soft), vertexColors: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
       pts.frustumCulled = false; root.add(pts);
       return { pts, geo, pos, col, n, i: 0, soft, vel: new Float32Array(n * 3), life: new Float32Array(n), max: new Float32Array(n), base: new Float32Array(n * 3), grav: new Float32Array(n), drag: new Float32Array(n) };

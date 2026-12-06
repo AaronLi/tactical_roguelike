@@ -9,6 +9,7 @@
 //   - the sensor station's screen (scope): the 'y' scanner's picture from above (her nose up), the 'z' scanner's from astern
 //     (round her length, her up at the top), the plots fading as the sweep comes round again; the trackers' state under them; a cursor where
 //     the operator is looking (js/space.ts sensorLook), and the plot it's on ringed: clicking cues a tracker on it.
+import { Dyn } from './dynamic.js';
 import { Radar, RSuite, RTarget, RPlot, RScan, RContact, RFused, RAssess } from './radar.js';
 
 export const RadarView = (() => {
@@ -28,7 +29,7 @@ export const RadarView = (() => {
   // a scanner's fan, from the radar out to its R0, drawn turned to th: a triangle a step along it, and none where her own hull's
   // in the way (past its mast's plane by more than it sees over her edge: RScan mask), so the fan never cuts through her
   const NF = 24;
-  function fanGeo() { const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(NF * 9), 3)); return g; }
+  function fanGeo() { const g = new T.BufferGeometry(); g.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(NF * 9), 3))); return g; }
   const _f0 = new T.Vector3(), _f1 = new T.Vector3(), _fm = new T.Vector3();
   function fanFill(m: THREE.Mesh, sc: RScan, th: number) {
     const pa = m.geometry.attributes.position as THREE.BufferAttribute, L = sc.R0;
@@ -58,10 +59,10 @@ export const RadarView = (() => {
       const gl = glow(P.track); g.add(gl);
       return { cn, bl, rg, gl };
     });
-    const ag = new T.BufferGeometry(); ag.setAttribute('position', new T.BufferAttribute(new Float32Array(MAXP * SEG * 6), 3)); ag.setAttribute('color', new T.BufferAttribute(new Float32Array(MAXP * SEG * 6), 3));
+    const ag = new T.BufferGeometry(); ag.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(MAXP * SEG * 6), 3))); ag.setAttribute('color', Dyn.attr(new T.BufferAttribute(new Float32Array(MAXP * SEG * 6), 3)));
     const arcs = new T.LineSegments(ag, new T.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending })); arcs.frustumCulled = false; g.add(arcs);
     // (each tracker's solution's trajectory, in the level's frame: put in the view's root, not her group)
-    const traj = su.trks.map(() => { const past = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(90 * 3), 3)), new T.LineBasicMaterial({ color: P.track, transparent: true, opacity: 0.85 })), fut = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(11 * 3), 3)), new T.LineDashedMaterial({ color: P.track, dashSize: 12, gapSize: 8, transparent: true, opacity: 0.85 })); past.frustumCulled = fut.frustumCulled = false; return { past, fut }; });
+    const traj = su.trks.map(() => { const past = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(90 * 3), 3))), new T.LineBasicMaterial({ color: P.track, transparent: true, opacity: 0.85 })), fut = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(11 * 3), 3))), new T.LineDashedMaterial({ color: P.track, dashSize: 12, gapSize: 8, transparent: true, opacity: 0.85 })); past.frustumCulled = fut.frustumCulled = false; return { past, fut }; });
     return { g, fans, trks, arcs, P, traj };
   }
   // the detection envelope round her (her frame): every way she could be seen from, as far as a scanner of R0 detects her that way
@@ -535,7 +536,7 @@ export const RadarView = (() => {
     const rings = [0, 1, 2].map(() => {
       const pts: THREE.Vector3[] = []; for (let i = 0; i <= 64; i++) { const a = i / 64 * TAU; pts.push(new T.Vector3(Math.sin(a), 0, -Math.cos(a))); }
       const l = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({ color: 0x40c8ff, transparent: true, opacity: 0.35, depthWrite: false, blending: T.AdditiveBlending })); inner.add(l);
-      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const tex = new T.CanvasTexture(cv);
+      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const tex = Dyn.tex(new T.CanvasTexture(cv));
       const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })); sp.scale.set(R * 0.5, R * 0.125, 1); sp.renderOrder = 15; inner.add(sp);
       return { l, s: sp, cv, tex };
     });
@@ -545,11 +546,11 @@ export const RadarView = (() => {
     const fans = [0, 1].map((i) => { const m = new T.Mesh(fanGeo(), glow(i ? 0xe070ff : 0x50d8ff, 0.16)); inner.add(m); return m; });
     // (a tracker's beam: a line from her out along its axis, its colour (and alpha) per end: solid to its range gate, or, slewing with no
     // range to show, fading out to nothing at the hologram's edge)
-    const beams = [0, 1].map(() => { const g = new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3(0, 0, -1)]); g.setAttribute('color', new T.BufferAttribute(new Float32Array(8).fill(1), 4)); const l = new T.Line(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 1, depthWrite: false })); l.userData.d = new T.Vector3(0, 0, -1); l.userData.t = -1; inner.add(l); return l; });
-    const strips = [0, 1].map(() => { const l = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(25 * 3), 3)), new T.LineDashedMaterial({ color: 0xffb040, dashSize: R * 0.03, gapSize: R * 0.02, transparent: true, opacity: 0.8, depthWrite: false })); inner.add(l); return l; });
+    const beams = [0, 1].map(() => { const g = new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3(0, 0, -1)]); g.setAttribute('color', Dyn.attr(new T.BufferAttribute(new Float32Array(8).fill(1), 4))); const l = new T.Line(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 1, depthWrite: false })); l.userData.d = new T.Vector3(0, 0, -1); l.userData.t = -1; inner.add(l); return l; });
+    const strips = [0, 1].map(() => { const l = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(25 * 3), 3))), new T.LineDashedMaterial({ color: 0xffb040, dashSize: R * 0.03, gapSize: R * 0.02, transparent: true, opacity: 0.8, depthWrite: false })); inner.add(l); return l; });
     const ends = [0, 1].map(() => { const m = new T.Mesh(new T.RingGeometry(R * 0.02, R * 0.03, 16), glow(0xff4030, 0.9)); inner.add(m); return m; }); // (where a tracker's range gate is along its beam)
     const sel = new T.Mesh(new T.RingGeometry(R * 0.045, R * 0.055, 24), glow(0xffffff, 0.9)); inner.add(sel);
-    const lcv = document.createElement('canvas'); lcv.width = 512; lcv.height = 96; const ltex = new T.CanvasTexture(lcv);
+    const lcv = document.createElement('canvas'); lcv.width = 512; lcv.height = 96; const ltex = Dyn.tex(new T.CanvasTexture(lcv));
     const label = new T.Sprite(new T.SpriteMaterial({ map: ltex, transparent: true, depthWrite: false, depthTest: false })); label.scale.set(R * 1.7, R * 0.32, 1); label.renderOrder = 20; inner.add(label);
     const hint = document.createElement('div'); hint.id = 'holo-hint'; Object.assign(hint.style, { position: 'fixed', left: '50%', bottom: '8%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', font: '300 13px "Oxanium", var(--ui-font, system-ui, sans-serif)', letterSpacing: '0.6px', color: 'rgba(170,225,250,0.75)', textShadow: '0 0 3px rgba(0,0,0,0.6)', pointerEvents: 'none', display: 'none', zIndex: '35' }); hint.textContent = 'hold right mouse: turn the sphere · 3: the camera view · tap right: drop the trackers'; document.body.appendChild(hint);
     const scanUi = document.createElement('div'); scanUi.id = 'holo-scan'; Object.assign(scanUi.style, { position: 'fixed', left: '24px', top: '24px', font: '300 13px "Oxanium", var(--ui-font, system-ui, sans-serif)', letterSpacing: '0.6px', fontVariantNumeric: 'tabular-nums', color: 'rgba(215,235,245,0.85)', textShadow: '0 0 3px rgba(0,0,0,0.6)', pointerEvents: 'none', display: 'none', zIndex: '35', lineHeight: '1.6' }); document.body.appendChild(scanUi);
@@ -612,7 +613,7 @@ export const RadarView = (() => {
         const e0 = -sc.fan + 2 * sc.fan * b / NE, e1 = -sc.fan + 2 * sc.fan * (b + 1) / NE; Radar.dirOf(sc.ax, q.c + side * q.h, e0, v).multiplyScalar(R); const a0 = [v.x, v.y, v.z]; Radar.dirOf(sc.ax, q.c + side * q.h, e1, v).multiplyScalar(R); ep.push(0, 0, 0, ...a0, v.x, v.y, v.z);
       }
       for (const [m, arr] of [[o.patch, pp], [o.edges, ep]] as [THREE.Mesh, number[]][]) { // (its buffer made once, filled each frame)
-        let at0 = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined; if (!at0 || at0.array.length !== arr.length) { at0 = new T.BufferAttribute(new Float32Array(arr.length), 3); m.geometry.setAttribute('position', at0); }
+        let at0 = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined; if (!at0 || at0.array.length !== arr.length) { at0 = Dyn.attr(new T.BufferAttribute(new Float32Array(arr.length), 3)); m.geometry.setAttribute('position', at0); }
         (at0.array as Float32Array).set(arr); at0.needsUpdate = true; m.geometry.computeBoundingSphere(); }
       const col = sc.ax === 'y' ? 0x50d8ff : 0xe070ff, k0 = (q.sel ? 1 : 0.55) * (q.on ? 1 : 0.6);
       for (const [m, a0] of [[o.patch, 0.16], [o.edges, 0.1]] as [THREE.Mesh, number][]) { m.visible = true; (m.material as THREE.MeshBasicMaterial).color.setHex(col); (m.material as THREE.MeshBasicMaterial).opacity = a0 * k0; }
@@ -693,7 +694,7 @@ export const RadarView = (() => {
       if (!m) {
         const cone = new T.Mesh(new T.ConeGeometry(R * 0.06, R * 0.18, 4), new T.MeshBasicMaterial({ color: 0xff3020, transparent: true, depthWrite: false, depthTest: false, blending: T.AdditiveBlending })); cone.renderOrder = 18; H.inner.add(cone);
         const line = new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3(0, 1, 0)]), new T.LineDashedMaterial({ color: 0xff3020, dashSize: R * 0.04, gapSize: R * 0.03, transparent: true, depthWrite: false })); H.inner.add(line);
-        const cv = document.createElement('canvas'); cv.width = 128; cv.height = 48; const tex = new T.CanvasTexture(cv);
+        const cv = document.createElement('canvas'); cv.width = 128; cv.height = 48; const tex = Dyn.tex(new T.CanvasTexture(cv));
         const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })); sp.scale.set(R * 0.38, R * 0.14, 1); sp.renderOrder = 19; H.inner.add(sp);
         m = H.rwr[i] = { cone, line, s: sp, cv, tex, txt: '' };
       }
@@ -719,7 +720,7 @@ export const RadarView = (() => {
       }
       if (!pos) continue;
       let arcL: THREE.Line | undefined;
-      if (arc && arc.length > 1) { const k = H.arcs.findIndex((q) => !q.visible); const l = k >= 0 ? H.arcs[k] : (() => { const n = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(17 * 3), 3)), new T.LineBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false, blending: T.AdditiveBlending })); H.inner.add(n); H.arcs.push(n); return n; })();
+      if (arc && arc.length > 1) { const k = H.arcs.findIndex((q) => !q.visible); const l = k >= 0 ? H.arcs[k] : (() => { const n = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(17 * 3), 3))), new T.LineBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false, blending: T.AdditiveBlending })); H.inner.add(n); H.arcs.push(n); return n; })();
         const pa = l.geometry.attributes.position as THREE.BufferAttribute; arc.forEach((q, j) => pa.setXYZ(j, q.x, q.y, q.z)); pa.needsUpdate = true; l.geometry.setDrawRange(0, arc.length); l.geometry.computeBoundingSphere(); l.visible = true; (l.material as THREE.LineBasicMaterial).color.setHex(HCOL[a.cls] || 0xffffff); (l.material as THREE.LineBasicMaterial).opacity = 0.55; arcL = l; }
       const nm = a.iff ? (a.iff.c === 'civ' ? 'CIV ' : a.iff.c === 'navy' ? 'NAVY ' : '') + a.iff.n : 'no IFF';
       // (one scanner's contact: its arc is its mark, the whole of it a place it may be, so no dot on it; it's picked anywhere along it)
@@ -730,7 +731,7 @@ export const RadarView = (() => {
       // (its velocity against hers, in her frame: a 3D track's whole; one scanner's, only its Doppler's along the line of sight)
       const vr = a.f ? a.f.v.clone().sub(su.V).applyQuaternion(qn) : a.c && a.plot ? pos.clone().sub(su.scans[a.plot.k].at).normalize().multiplyScalar(a.c.vr) : null;
       if (vr && vr.lengthSq() > 1) {
-        const l = H.vels[nv] || (() => { const n = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(6), 3)), new T.LineBasicMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })); H.inner.add(n); H.vels.push(n); return n; })(); nv++;
+        const l = H.vels[nv] || (() => { const n = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(6), 3))), new T.LineBasicMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending })); H.inner.add(n); H.vels.push(n); return n; })(); nv++;
         const e = at(pos.clone().addScaledVector(vr, VT)), pa = l.geometry.attributes.position as THREE.BufferAttribute, s0 = items[items.length - 1].pos;
         pa.setXYZ(0, s0.x, s0.y, s0.z); pa.setXYZ(1, e.x, e.y, e.z); pa.needsUpdate = true; l.geometry.computeBoundingSphere(); l.visible = true; l.layers.set(focus ? 6 : 0);
         (l.material as THREE.LineBasicMaterial).color.setHex(HCOL[a.cls] || 0xffffff); (l.material as THREE.LineBasicMaterial).opacity = a.f ? 0.85 : 0.35;
@@ -743,7 +744,7 @@ export const RadarView = (() => {
     // operator's white, a threat's red, her own picture's pale. And the camera's line of sight, green, out to what it's looking at
     const X = H as any, xs: { ring: THREE.Mesh; sp: THREE.Sprite; cv: HTMLCanvasElement; tex: THREE.CanvasTexture; txt: string }[] = X.trk || (X.trk = []);
     const mk = () => { const ring = new T.Mesh(new T.RingGeometry(R * 0.042, R * 0.05, 20), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, depthTest: false, side: T.DoubleSide })); ring.renderOrder = 17; H.inner.add(ring);
-      const cv = document.createElement('canvas'); cv.width = 320; cv.height = 40; const tex = new T.CanvasTexture(cv), sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })); sp.scale.set(R * 1.2, R * 0.15, 1); sp.renderOrder = 19; H.inner.add(sp); return { ring, sp, cv, tex, txt: '' }; };
+      const cv = document.createElement('canvas'); cv.width = 320; cv.height = 40; const tex = Dyn.tex(new T.CanvasTexture(cv)), sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })); sp.scale.set(R * 1.2, R * 0.15, 1); sp.renderOrder = 19; H.inner.add(sp); return { ring, sp, cv, tex, txt: '' }; };
     let nt = 0;
     if (su.sched) for (const tt of su.sched.tts) {
       const f = tt.bel ? su.fus.find((q) => q.n === tt.bel) : null, ph = f ? f.p.clone() : Radar.ttAt(tt, now).sub(su.P).applyQuaternion(qn), pos = at(ph);
@@ -754,7 +755,7 @@ export const RadarView = (() => {
       if (m.txt !== txt + col) { m.txt = txt + col; const x = m.cv.getContext('2d')!; x.clearRect(0, 0, 320, 40); x.font = '500 22px Oxanium, Barlow, system-ui, sans-serif'; x.textBaseline = 'middle'; x.lineWidth = 3; x.strokeStyle = 'rgba(0,0,0,0.6)'; x.strokeText(txt, 4, 20); x.fillStyle = '#' + col.toString(16).padStart(6, '0'); x.fillText(txt, 4, 20); m.tex.needsUpdate = true; }
     }
     for (let i = nt; i < xs.length; i++) xs[i].ring.visible = xs[i].sp.visible = false;
-    { const o = su.opt; let ol: THREE.Line = X.optL; if (!ol) { ol = X.optL = new T.Line(new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(new Float32Array(6), 3)), new T.LineBasicMaterial({ color: 0x5aff8c, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false })); H.inner.add(ol); }
+    { const o = su.opt; let ol: THREE.Line = X.optL; if (!ol) { ol = X.optL = new T.Line(new T.BufferGeometry().setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(6), 3))), new T.LineBasicMaterial({ color: 0x5aff8c, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false })); H.inner.add(ol); }
       ol.visible = !!o && !!o.job && o.rng > 0;
       if (ol.visible) { const e = at(o!.b.clone().applyQuaternion(qn).multiplyScalar(o!.rng)), pa = ol.geometry.attributes.position as THREE.BufferAttribute; pa.setXYZ(0, 0, 0, 0); pa.setXYZ(1, e.x, e.y, e.z); pa.needsUpdate = true; ol.geometry.computeBoundingSphere(); ol.renderOrder = 16; } }
     H.items = items;

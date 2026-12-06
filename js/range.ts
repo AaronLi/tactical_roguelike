@@ -1,3 +1,4 @@
+import { Dyn } from './dynamic.js';
 import { ReplayEnv } from './replayenv.js';
 import { Audio } from './audio.js';
 import { Course } from './course.js';
@@ -72,7 +73,7 @@ export const Range = (() => {
   const mats: Record<string, THREE.MeshStandardMaterial> = {};
   const M = (c: number, o?: THREE.MeshStandardMaterialParameters) => { const k = c + JSON.stringify(o || {}); return mats[k] || (mats[k] = new T.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.8, metalness: 0.1 }, o || {}))); };
   const basic = (c: number, o?: THREE.MeshBasicMaterialParameters) => new T.MeshBasicMaterial(Object.assign({ color: c }, o || {}));
-  function tex(w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!, w, h); const t = new T.CanvasTexture(c); t.anisotropy = 4; t.userData = { canvas: c }; return t; }
+  function tex(w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!, w, h); const t = Dyn.tex(new T.CanvasTexture(c)); t.anisotropy = 4; t.userData = { canvas: c }; return t; }
   const labelTex: Record<string, THREE.MeshBasicMaterial> = {};
   function label(text: string, fg = '#f4f4f0', bg: string | null = null) {
     const k = text + fg + bg;

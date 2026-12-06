@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { ReplayEnv } from './replayenv.js';
 import { Smoke } from './smoke.js';
 import { SmokeFx } from './smokefx.js';
@@ -2111,7 +2112,7 @@ export const Me = {
     const pos = marksOnly ? null : new Float32Array(n * 6), geo = new THREE.BufferGeometry();
     let line: THREE.LineSegments | null = null;
     if (pos) {
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('position', Dyn.attr(new THREE.BufferAttribute(pos, 3)));
       line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
       line.frustumCulled = false; G_R.dynRoot.add(line);
     }

@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { Models } from './glb.js';
 import { Level } from './level.js';
 import { ShipGen } from './shipgen.js';
@@ -29,7 +30,8 @@ export const ShipModel = (() => {
   const M = (color: number, o?: Record<string, any>) => new T.MeshStandardMaterial(Object.assign({ color, roughness: 0.7, metalness: 0.25 }, o || {}));
   const lit = (color: number) => new T.MeshBasicMaterial({ color });
   const part = (g: THREE.Object3D, mesh: THREE.Object3D, x: number, y: number, z: number) => { mesh.position.set(x, y, z); g.add(mesh); return mesh; };
-  const canvasTex = (w: number, h: number, draw?: (g: CanvasRenderingContext2D, w: number, h: number) => void) => { const c = document.createElement('canvas'); c.width = w; c.height = h; if (draw) draw(c.getContext('2d')!, w, h); const t = new T.CanvasTexture(c); return { cv: c, tex: t }; };
+  // (a screen's, repainted as it's used: dyn)
+  const canvasTex = (w: number, h: number, draw?: (g: CanvasRenderingContext2D, w: number, h: number) => void, dyn = false) => { const c = document.createElement('canvas'); c.width = w; c.height = h; if (draw) draw(c.getContext('2d')!, w, h); const t = new T.CanvasTexture(c); if (dyn) Dyn.tex(t); return { cv: c, tex: t }; };
 
   // ---- A model drawn in a few calls: every plain, opaque, untextured part under g that doesn't move or change on its own (not
   // under anything in keep) merged into one mesh a kind (lit: standard; flat colour: basic), each part's colour, roughness,
@@ -168,7 +170,7 @@ export const ShipModel = (() => {
       glass: new T.MeshStandardMaterial({ color: 0x7fd0ff, transparent: true, opacity: 0.07, roughness: 0.05, metalness: 0.1, depthWrite: false, side: T.DoubleSide, emissive: 0x01070a, envMapIntensity: 0.25 }),
       glow, strip: lit(0xdff2ff), hot,
     };
-    const scr = canvasTex(512, 320, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); }), nav = canvasTex(320, 200, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); });
+    const scr = canvasTex(512, 320, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); }, true), nav = canvasTex(320, 200, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); }, true);
     const root = src.clone(true), seats: THREE.MeshStandardMaterial[][] = []; g.add(root);
     root.traverse((o: any) => {
       if (!o.isMesh) return;
@@ -244,7 +246,7 @@ export const ShipModel = (() => {
     }
     // ---- the cockpit's fittings: the helm's console under the glass (the navigation screen on it), the sensor station's screen
     // on the wall at its right hand (js/space.ts draws the deck plan on it), the seats
-    const scr = canvasTex(512, 320, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); }), nav = canvasTex(320, 200, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); });
+    const scr = canvasTex(512, 320, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); }, true), nav = canvasTex(320, 200, (c, cw2, ch) => { c.fillStyle = '#04080c'; c.fillRect(0, 0, cw2, ch); }, true);
     K.box(dark, -0.82, FC, zc + 1.2, -0.74, FC + 0.75, zc + 1.28); // (the navigation screen on an arm at the pilot's left knee, clear of the glass)
     const nf = part(g, new T.Mesh(new T.PlaneGeometry(0.5, 0.32), new T.MeshBasicMaterial({ map: nav.tex })), -0.7, FC + 0.85, zc + 1.2); nf.rotation.set(-0.7, 0.55, 0, 'YXZ');
     const sf = part(g, new T.Mesh(new T.PlaneGeometry(0.62, 0.4), new T.MeshBasicMaterial({ map: scr.tex })), 0.68, FC + 1.25, zc + 2.4); sf.rotation.set(-0.35, -0.75, 0, 'YXZ'); // (the sensor station's, on an arm at its right)
@@ -861,7 +863,7 @@ export const ShipModel = (() => {
     const sets = by.map((qs, k) => {
       const ms = qs.map((q) => { const r = G_U.rng(q.s); e.set(r() * 6.28, r() * 6.28, r() * 6.28); q4.setFromEuler(e); sc.setScalar(q.r); return new T.Matrix4().compose(ps.set(q.p[0], q.p[1], q.p[2]), q4, sc); });
       const ims: (THREE.InstancedMesh | null)[] = ROCK_LOD.map(() => null); // (a level's mesh made the first time one of its rocks is wanted at it: the finest only once something's come close)
-      const im = (L: number) => { let m = ims[L]; if (!m) { const gk = k + ':' + ROCK_LOD[L].detail; let geo = rockGeos.get(gk); if (!geo) { geo = rockGeo(k, ROCK_LOD[L].detail); rockGeos.set(gk, geo); } m = ims[L] = new T.InstancedMesh(geo, mat, qs.length); m.frustumCulled = false; m.count = 0; g.add(m); } return m; };
+      const im = (L: number) => { let m = ims[L]; if (!m) { const gk = k + ':' + ROCK_LOD[L].detail; let geo = rockGeos.get(gk); if (!geo) { geo = rockGeo(k, ROCK_LOD[L].detail); rockGeos.set(gk, geo); } m = ims[L] = new T.InstancedMesh(geo, mat, qs.length); Dyn.attr(m.instanceMatrix); m.frustumCulled = false; m.count = 0; g.add(m); } return m; };
       return { qs, ms, ims, im, lv: new Int8Array(qs.length).fill(-2) };
     });
     const cnt = ROCK_LOD.map(() => 0);

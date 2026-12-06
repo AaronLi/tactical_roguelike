@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { Ballistics } from './ballistics.js';
 import { Callsigns } from './callsigns.js';
 import { Damage } from './damage.js';
@@ -637,7 +638,7 @@ export const Highlights = (() => {
     
     P.rt = new T.WebGLRenderTarget(640, 360, { samples: 2 });
     P.cv = document.createElement('canvas'); P.cv.width = W; P.cv.height = H; P.g = P.cv.getContext('2d')!;
-    P.ov = new T.CanvasTexture(P.cv); P.ov.minFilter = T.LinearFilter;
+    P.ov = Dyn.tex(new T.CanvasTexture(P.cv)); P.ov.minFilter = T.LinearFilter;
     const mat = new T.ShaderMaterial({ toneMapped: false, uniforms: { sc: { value: P.rt.texture }, ov: { value: P.ov }, live: { value: 0 }, time: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: TONE + `uniform sampler2D sc; uniform sampler2D ov; uniform float live; uniform float time; varying vec2 vUv;
@@ -933,7 +934,7 @@ export const Highlights = (() => {
     G_R.renderer = R2;
     P.rt = new T.WebGLRenderTarget(W, H, { samples: 2 });
     P.cv = new OffscreenCanvas(W, H) as unknown as HTMLCanvasElement; P.g = P.cv.getContext('2d')!;
-    P.ov = new T.CanvasTexture(P.cv); P.ov.minFilter = T.LinearFilter;
+    P.ov = Dyn.tex(new T.CanvasTexture(P.cv)); P.ov.minFilter = T.LinearFilter;
     P.mat = new T.ShaderMaterial({ toneMapped: false, depthTest: false, uniforms: { sc: { value: P.rt.texture }, ov: { value: P.ov }, live: { value: 0 }, time: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: TONE + ' uniform sampler2D sc; uniform sampler2D ov; uniform float live; varying vec2 vUv; void main(){ vec3 c = bpTone(texture2D(sc, vUv).rgb) * live; vec4 o = texture2D(ov, vUv); gl_FragColor = linearToOutputTexel(vec4(mix(c, o.rgb, o.a), 1.0)); }' });
@@ -1455,7 +1456,7 @@ export const Highlights = (() => {
       const a = gun.localToWorld(new T.Vector3(gi.muzzles[0][2], gi.muzzles[0][1], -gi.muzzles[0][0])), b = new T.Vector3(L[0], L[1], L[2]), col = L[3] ? 0x30ff40 : 0xff2010;
       let q = pool[n];
       if (!q) {
-        const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(new Float32Array(6), 3));
+        const geo = new T.BufferGeometry(); geo.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(6), 3)));
         q = pool[n] = { line: new T.Line(geo, new T.LineBasicMaterial({ transparent: true, opacity: 0.6, blending: T.AdditiveBlending, depthWrite: false })), dot: new T.Mesh(glowGeo, new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending, depthWrite: false })) };
         q.line.frustumCulled = false; P.fxRoot.add(q.line, q.dot);
       }
@@ -1519,7 +1520,7 @@ export const Highlights = (() => {
   function bullet(sh: Shot) {
     const fl = flightOf(sh), s = P.prog[P.seg], mesh = new T.Mesh(bulletGeo, bulletMat), glow = new T.Mesh(glowGeo, glowMat);
     mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), fl.dir);
-    const tg = new T.BufferGeometry(); tg.setAttribute('position', new T.Float32BufferAttribute((fl.verts.length + 2) * 3, 3));
+    const tg = new T.BufferGeometry(); tg.setAttribute('position', Dyn.attr(new T.Float32BufferAttribute((fl.verts.length + 2) * 3, 3)));
     const trail = new T.Line(tg, tracerMat(0xffe0a0));
     P.fxRoot.add(mesh, glow, trail);
     const ext = s && s.xr && sh.a === s.clip.a ? 0.45 : 0;
@@ -1625,7 +1626,7 @@ export const Highlights = (() => {
       P.fxRoot.add(mesh);
       let streaks = null;
       if (K) {
-        const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(K * 6), 3));
+        const g = new T.BufferGeometry(); g.setAttribute('position', Dyn.attr(new T.BufferAttribute(new Float32Array(K * 6), 3)));
         streaks = new T.LineSegments(g, new T.LineBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.9, blending: T.AdditiveBlending, depthWrite: false }));
         streaks.frustumCulled = false; streaks.visible = false; P.fxRoot.add(streaks);
       }
@@ -2521,7 +2522,7 @@ export const Highlights = (() => {
       }
       // what's thrown out: back out of the entry, on out of the back of it
       if (r.lost > 0.05) {
-        const n = Math.round(10 + 34 * r.lost), pos = new Float32Array(n * 3), geoP = new T.BufferGeometry(); geoP.setAttribute('position', new T.BufferAttribute(pos, 3));
+        const n = Math.round(10 + 34 * r.lost), pos = new Float32Array(n * 3), geoP = new T.BufferGeometry(); geoP.setAttribute('position', Dyn.attr(new T.BufferAttribute(pos, 3)));
         const pm = new T.Points(geoP, new T.PointsMaterial({ color: r.key === 'pe' || r.key === 'aramid' ? 0xfff0a0 : tissue ? 0xc02020 : 0xffffff, size: 0.018, transparent: true, depthWrite: false })); pm.frustumCulled = false; pm.visible = false; grp.add(pm);
         r.pts = pm; r.sp = []; for (let j = 0; j < n; j++) r.sp.push([-(0.5 + rnd() * 1.6), (rnd() - 0.5) * 1.7, rnd() * 0.9, rnd()]);
       }

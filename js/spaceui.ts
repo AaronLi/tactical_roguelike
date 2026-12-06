@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { Audio } from './audio.js';
 import { HUD } from './hud.js';
 import { Level } from './level.js';
@@ -338,7 +339,7 @@ export const SpaceUI = (() => {
   }
 
   // ------------------------------------------------------------------ the hangar's board (the picture over the terminal)
-  function boardTex() { if (!board) board = ShipModel.canvasTex(1024, 468); boardDraw(); return board.tex; }
+  function boardTex() { if (!board) { board = ShipModel.canvasTex(1024, 468); Dyn.tex(board.tex); } boardDraw(); return board.tex; }
   function boardDraw() {
     if (!board) return;
     const s = S(), c = board.cv.getContext('2d')!, W = board.cv.width, H = board.cv.height, offers = SD.offers(s.board.seed, s.board.level);

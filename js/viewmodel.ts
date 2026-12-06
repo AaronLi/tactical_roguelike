@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { AMMO, ammoTypes, asCal, ballFor, boreTip, calOf, cartOf, chambered, flight } from './data.js';
 import { VMAnim } from './vmanim.js';
 import { R } from './render.js';
@@ -371,7 +372,7 @@ export const Viewmodel = (() => {
     let lcd: CanvasRenderingContext2D | null = null, lcdTex: any = null, lcdT = 0, lcdText = '', pathK = '', path: { h: number; lag: number }[] = [];
     if (def.calc) {
       const cv = document.createElement('canvas'); cv.width = LCD_W; cv.height = LCD_H; lcd = cv.getContext('2d');
-      lcdTex = new T.CanvasTexture(cv); mat.uniforms.dmap.value = lcdTex; paintLcd(lcd!, '----'); lcdText = '----';
+      lcdTex = Dyn.tex(new T.CanvasTexture(cv)); mat.uniforms.dmap.value = lcdTex; paintLcd(lcd!, '----'); lcdText = '----';
     }
     const calcStep = (w: any, range: () => number | null) => {
       const now = performance.now();
@@ -416,7 +417,7 @@ export const Viewmodel = (() => {
   const TH_PAL = ['WH', 'BH', 'IRON'];
   function thermalLens(g: THREE.Object3D, o: VmPip, def: any) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-    const osd = new T.CanvasTexture(cv), mat = R.thermalMaterial(osd), cx = cv.getContext('2d')!;
+    const osd = Dyn.tex(new T.CanvasTexture(cv)), mat = R.thermalMaterial(osd), cx = cv.getContext('2d')!;
     const disk = new T.Mesh(new T.CircleGeometry(o.r, 48), mat);
     disk.position.set(0, o.y, -o.f); g.add(disk);
     const L = def.magLevels || [def.magnif || 2], pip = { disk, r: o.r, mat, mag: L[0], mag0: L[0], fp: undefined as string | undefined, fpMag: L[0], thermal: true, heatRT: null as THREE.WebGLRenderTarget | null, sync: (w: any) => {} };
@@ -447,7 +448,7 @@ export const Viewmodel = (() => {
       const d = o.userData.display || {}, width = d.width || 128, height = d.height || 32;
       const canvas = document.createElement('canvas');
       canvas.width = width; canvas.height = height;
-      const tex = new T.CanvasTexture(canvas);
+      const tex = Dyn.tex(new T.CanvasTexture(canvas));
       o.material = new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
       out[o.name.slice('display_'.length)] = { mesh: o, canvas, ctx: canvas.getContext('2d')!, tex, width, height };
     });

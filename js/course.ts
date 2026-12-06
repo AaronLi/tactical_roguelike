@@ -1,4 +1,5 @@
 'use strict';
+import { Dyn } from './dynamic.js';
 import { Audio } from './audio.js';
 import { HANGAR_ROWS } from './data.js';
 import { HUD } from './hud.js';
@@ -90,7 +91,7 @@ export const Course = (() => {
   }
   function canvasPlane(cw: number, ch: number, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
     const c = document.createElement('canvas'); c.width = cw; c.height = ch; draw(c.getContext('2d')!, cw, ch);
-    const tx = new T.CanvasTexture(c); tx.anisotropy = 4;
+    const tx = Dyn.tex(new T.CanvasTexture(c)); tx.anisotropy = 4;
     const mesh = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tx, side: T.DoubleSide }));
     return { mesh, c, tx };
   }
@@ -151,7 +152,7 @@ export const Course = (() => {
   function paper(q: CourseTarget) {
     const w = 0.46, h = 0.75, foot = 0.85;
     q.yaw = 0; q.w = w; q.h = h; q.y0 = foot; // (square to the range, as the collision box is: a round stops on the cardboard it meets)
-    q.c = document.createElement('canvas'); q.c.width = 128; q.c.height = 209; q.tex = new T.CanvasTexture(q.c);
+    q.c = document.createElement('canvas'); q.c.width = 128; q.c.height = 209; q.tex = Dyn.tex(new T.CanvasTexture(q.c));
     q.grp = new T.Group(); q.grp.position.set(q.x, 0, q.z); q.grp.rotation.y = q.yaw; S.grp.add(q.grp);
     const face = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: q.tex, transparent: true, alphaTest: 0.5 })); face.position.y = foot + h / 2; q.grp.add(face);
     for (const sx of [-0.12, 0.12]) { const st = new T.Mesh(new T.BoxGeometry(0.03, foot + 0.2, 0.03), new T.MeshStandardMaterial({ color: 0x6a5030 })); st.position.set(sx, (foot + 0.2) / 2, -0.02); q.grp.add(st); }
