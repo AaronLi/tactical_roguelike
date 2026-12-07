@@ -161,7 +161,7 @@ const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, nea
 const OP_OUTLINE: u32 = 14; // the evidence outlines (src/outline.rs): on, three's res (x, y), the yellow's pulse, the blue's
 const OUT_MAT: u32 = 15_000_100; // (the outline's materials, OUT_MAT + 0..=7: the walls' depth, the silhouette, the yellow bands, the blue: js/bevyview.ts)
 const OP_PROBE: u32 = 15; // a room's reflection (src/probe.rs): the atlas tile (-1: none this frame), the face (0..5), where from (xyz)
-const OP_STUDIO: u32 = 16; // a view of its own (js/gfx.ts: the gunsmith's, the icons', the menu's figure): its slot, width, height, orthographic (0/1), world matrix (16), its lens (fov, aspect, near, far; or half the width, half the height, near, far), background (r g b, r < 0 clear), ambient (r g b)
+const OP_STUDIO: u32 = 16; // a view of its own (js/bevyview.ts studio): its slot, width, height, orthographic (0/1), world matrix (16), its lens (fov, aspect, near, far; or half the width, half the height, near, far), background (r g b, r < 0 clear), ambient (r g b), its kind (Studio), the view's offset (6, as OP_CAM's), fog (6, as OP_CAM's)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
@@ -301,8 +301,10 @@ struct Store {
     out_res: (f32, f32),
     studios: HashMap<u32, Studio>,
 }
-/// A view of its own (OP_STUDIO): its camera on its layer (20 + its slot), into its image, read back to the page the frame it's
-/// drawn (Readback on rb), its size, asked for this frame.
+/// A view of its own (OP_STUDIO, studio_make): its camera into its image, its size, asked for this frame. Its kind: 0 a canvas's (a
+/// scene on its layer, 20 + its slot, the picture as three's canvas has it, sRGB, read back to the page the frame it's drawn:
+/// Readback on rb), 1 a texture's (the scene into an image the materials show, as three's render target has it: untoned light), 2
+/// the level's for a canvas (layer 0, the level camera's fog and ambient, toned as the frame, read back).
 struct Studio {
     cam: Entity,
     img: Handle<Image>,
@@ -626,45 +628,9 @@ impl Host {
     fn studio(&mut self, a: &[f32]) {
         let slot = a[0] as u32;
         let (w, h) = ((a[1] as u32).max(1), (a[2] as u32).max(1));
+        let kind = a[30] as u32;
+        self.studio_make(slot, kind, 0, w, h);
         let world = self.app.world_mut();
-        if !self.store.studios.contains_key(&slot) {
-            let mut im = Image::new_target_texture(w, h, TextureFormat::Rgba8UnormSrgb, None);
-            im.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-            let img = world.resource_mut::<Assets<Image>>().add(im);
-            let cam = world
-                .spawn((
-                    Camera3d::default(),
-                    Camera { order: -20 - slot as isize, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
-                    RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: 1.0 }),
-                    Projection::Perspective(PerspectiveProjection::default()),
-                    Msaa::Sample4,
-                    Tonemapping::None,
-                    Exposure { ev100: -(1.2f32.log2()) },
-                    AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
-                    RenderLayers::layer(20 + slot as usize),
-                    GlobalTransform::IDENTITY,
-                ))
-                .id();
-            let rb = world.spawn_empty().id();
-            if !world.contains_resource::<StudioPix>() {
-                world.init_resource::<StudioPix>();
-                world.add_observer(|ev: On<ReadbackComplete>, mut px: ResMut<StudioPix>| {
-                    let Some(&(slot, w, h)) = px.by_ent.get(&ev.entity) else { return };
-                    // (the rows as read: each padded to 256 bytes)
-                    let row = (w * 4) as usize;
-                    let stride = row.div_ceil(256) * 256;
-                    if ev.data.len() < stride * (h as usize - 1) + row {
-                        return;
-                    }
-                    let mut out = Vec::with_capacity(row * h as usize);
-                    for y in 0..h as usize {
-                        out.extend_from_slice(&ev.data[y * stride..y * stride + row]);
-                    }
-                    px.out.insert(slot, out);
-                });
-            }
-            self.store.studios.insert(slot, Studio { cam, img, rb, size: (w, h), seen: false });
-        }
         let st = self.store.studios.get_mut(&slot).unwrap();
         if st.size != (w, h) {
             st.size = (w, h);
@@ -684,14 +650,92 @@ impl Host {
             Projection::Perspective(PerspectiveProjection { fov: a[20].to_radians(), aspect_ratio: a[21], near: a[22], far: a[23], ..default() })
         };
         let clear = if a[24] < 0.0 { Color::NONE } else { Color::linear_rgb(a[24], a[25], a[26]) };
+        let sub = if a[31] > 0.0 { Some(SubCameraView { full_size: UVec2::new(a[31] as u32, a[32] as u32), offset: Vec2::new(a[33], a[34]), size: UVec2::new(a[35] as u32, a[36] as u32) }) } else { None };
         let (cam, rb, img) = (st.cam, st.rb, st.img.clone());
         let mut ce = world.entity_mut(cam);
-        ce.insert((gt(&a[4..20]), proj, AmbientLight { color: Color::linear_rgb(a[27], a[28], a[29]), brightness: 1.0, affects_lightmapped_meshes: true }));
+        ce.insert((gt(&a[4..20]), proj));
         if let Some(mut c) = ce.get_mut::<Camera>() {
-            c.clear_color = ClearColorConfig::Custom(clear);
+            if c.sub_camera_view != sub {
+                c.sub_camera_view = sub;
+            }
         }
-        world.entity_mut(rb).insert(Readback::texture(img));
-        world.resource_mut::<StudioPix>().by_ent.insert(rb, (slot, w, h));
+        if kind == 2 {
+            self.follow_level(cam, 1.0);
+        } else {
+            ce.insert(AmbientLight { color: Color::linear_rgb(a[27], a[28], a[29]), brightness: 1.0, affects_lightmapped_meshes: true });
+            if let Some(mut c) = ce.get_mut::<Camera>() {
+                c.clear_color = ClearColorConfig::Custom(clear);
+            }
+            if a[37] != 0.0 {
+                let falloff = if a[37] == 2.0 { FogFalloff::ExponentialSquared { density: a[41] } } else { FogFalloff::Linear { start: a[41], end: a[42] } };
+                ce.insert(DistanceFog { color: Color::linear_rgb(a[38], a[39], a[40]), falloff, ..default() });
+            } else {
+                ce.remove::<DistanceFog>();
+            }
+        }
+        if kind != 1 {
+            let world = self.app.world_mut();
+            world.entity_mut(rb).insert(Readback::texture(img));
+            world.resource_mut::<StudioPix>().by_ent.insert(rb, (slot, w, h));
+        }
+    }
+
+    /// A view of its own made (studio, OP_STUDIO): its camera and image, the first time its slot's drawn (a texture's (kind 1) sooner,
+    /// so the materials that show it, sent before, find its image as the texture's id `tex`).
+    pub fn studio_make(&mut self, slot: u32, kind: u32, tex: u32, w: u32, h: u32) {
+        let (w, h) = (w.max(1), h.max(1));
+        if let Some(st) = self.store.studios.get(&slot) {
+            if kind == 1 && tex != 0 {
+                self.store.images.insert(tex, st.img.clone());
+            }
+            return;
+        }
+        let world = self.app.world_mut();
+        let mut im = Image::new_target_texture(w, h, if kind == 1 { TextureFormat::Rgba16Float } else { TextureFormat::Rgba8UnormSrgb }, None);
+        im.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        let img = world.resource_mut::<Assets<Image>>().add(im);
+        let cam = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -20 - slot as isize, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection::default()),
+                Msaa::Sample4,
+                Tonemapping::None,
+                Exposure { ev100: -(1.2f32.log2()) },
+                AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
+                if kind == 2 { RenderLayers::layer(0) } else { RenderLayers::layer(20 + slot as usize) },
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        if kind != 0 {
+            world.entity_mut(cam).insert(Hdr); // (light as it is: a texture's untoned, the level's toned as the frame is)
+        }
+        if kind == 2 {
+            world.entity_mut(cam).insert(Tone { p: Vec4::ONE });
+        }
+        let rb = world.spawn_empty().id();
+        if !world.contains_resource::<StudioPix>() {
+            world.init_resource::<StudioPix>();
+            world.add_observer(|ev: On<ReadbackComplete>, mut px: ResMut<StudioPix>| {
+                let Some(&(slot, w, h)) = px.by_ent.get(&ev.entity) else { return };
+                // (the rows as read: each padded to 256 bytes)
+                let row = (w * 4) as usize;
+                let stride = row.div_ceil(256) * 256;
+                if ev.data.len() < stride * (h as usize - 1) + row {
+                    return;
+                }
+                let mut out = Vec::with_capacity(row * h as usize);
+                for y in 0..h as usize {
+                    out.extend_from_slice(&ev.data[y * stride..y * stride + row]);
+                }
+                px.out.insert(slot, out);
+            });
+        }
+        if kind == 1 && tex != 0 {
+            self.store.images.insert(tex, img.clone());
+        }
+        self.store.studios.insert(slot, Studio { cam, img, rb, size: (w, h), seen: false });
     }
 
     /// A view of its own's picture, when one's come back since last asked (RGBA, sRGB, its rows top first), or nothing (empty).
@@ -1279,8 +1323,8 @@ impl Host {
                     self.outline(a);
                 }
                 OP_STUDIO => {
-                    let a = &ops[i..i + 30];
-                    i += 30;
+                    let a = &ops[i..i + 43];
+                    i += 43;
                     self.studio(a);
                 }
                 OP_PROBE => {

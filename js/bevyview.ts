@@ -40,6 +40,8 @@ const SH_PROGS: Record<string, { prog: number; fill: (m: any, p: Float32Array, t
   rush: { prog: 5, fill(m, p) { const u = m.uniforms; p.set([u.f.value.x, u.f.value.y, u.f.value.z, u.k.value], 4); p.set([u.tr.value.x, u.tr.value.y, u.tr.value.z, u.R.value, u.mk.value], 12); } },
   cone: { prog: 3, fill(m, p) { const a = m.userData.bevyApex; if (a) p.set([a.x, a.y, a.z], 4); } },
   // js/nightvision.ts thermalMaterial: a thermal sight's screen, its picture the module's scope camera's heat (SCOPE_TEX), its readout
+  // js/highlights.ts mount: the hangar's televisions, their picture a view of its own's image (studioTex), the graphics over it
+  tv: { prog: 11, fill(m, p, t) { const u = m.uniforms; p.set([u.live.value, u.time.value], 4); t[0] = u.sc.value; t[1] = u.ov.value; } },
   thermal: { prog: 10, fill(m, p, t) { const u = m.uniforms; p.set([u.live.value, u.zoom.value, u.pal.value, u.dim.value, u.pmil.value], 4); t[0] = SCOPE_TEX; t[1] = u.osd.value; } },
 };
 // (a material's slot showing the module's scope camera's picture: sent as -3)
@@ -102,24 +104,25 @@ export const BevyView = {
   // the mesh for a geometry's slot (a group, its draw range, a batched piece: start/count over the index, or the vertices when
   // it has none), with colours and tangents as asked; uploaded when new or when the geometry's attributes moved on
   // (occ: a gun's own occlusion (js/gunao.ts aOcc, aOccD by U.lgAoK's layer) in the colours' alpha, as 1 - it: wasm/bevyrender/src/lightgrid.wesl)
-  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean, skin = false, occ = false): MeshSlot | null {
+  // (flat: three's flatShading, each face its own normal: its vertices sent apart, each with the face's)
+  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean, skin = false, occ = false, flat = false): MeshSlot | null {
     let gi = this._geo.get(g);
     if (!gi) {
       gi = { ver: -1, slots: new Map() };
       this._geo.set(g, gi);
       g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
     }
-    const ver = this.geoVer(g) + (occ && g.attributes.aOccD ? this._aoKVer * 100003 : 0), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '') + (occ ? 'o' : '');
+    const ver = this.geoVer(g) + (occ && g.attributes.aOccD ? this._aoKVer * 100003 : 0), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '') + (occ ? 'o' : '') + (flat ? 'f' : '');
     let s = gi.slots.get(k);
     if (s && s.ver === ver && s.start === start && s.count === count) return s.ok ? s : null;
     if (!s) { s = { key: this._meshKey++, ver, start, count, ok: false, min: [0, 0, 0], max: [0, 0, 0], dyn: false }; gi.slots.set(k, s); }
     s.ver = ver; s.start = start; s.count = count;
     s.dyn = s.dyn || (gi.ver !== -1 && gi.ver !== ver); // (rewritten after it was first sent: its bounds go stale, so it isn't culled)
     gi.ver = ver;
-    s.ok = this.upload(g, s, col, tan, skin, occ);
+    s.ok = this.upload(g, s, col, tan, skin, occ, flat);
     return s.ok ? s : null;
   },
-  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean, skin = false, occ = false): boolean {
+  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean, skin = false, occ = false, flat = false): boolean {
     const t0 = performance.now();
     const P = g.attributes.position as THREE.BufferAttribute | undefined;
     if (!P || P.count === 0) return false;
@@ -180,7 +183,20 @@ export const BevyView = {
       }
     }
     const SI = skin ? (g.attributes.skinIndex as THREE.BufferAttribute | undefined) : undefined, SW = skin ? (g.attributes.skinWeight as THREE.BufferAttribute | undefined) : undefined;
-    const ji = SI && SW ? grab(SI, 4) : undefined, jw = SI && SW ? grab(SW, 4) : undefined;
+    let ji = SI && SW ? grab(SI, 4) : undefined, jw = SI && SW ? grab(SW, 4) : undefined;
+    if (flat) { // (each triangle's three vertices its own, the face's normal on each)
+      const nt = Math.floor((idx ? idx.length : nv) / 3), at = (t: number, k: number) => (idx ? idx[t * 3 + k] : t * 3 + k);
+      const apart = (a: Float32Array | undefined, n: number) => { if (!a) return a; const o = new Float32Array(nt * 3 * n); for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) o.set(a.subarray(at(t, k) * n, at(t, k) * n + n), (t * 3 + k) * n); return o; };
+      const p2 = apart(pos, 3)!, n2 = new Float32Array(nt * 9);
+      for (let t = 0; t < nt; t++) {
+        const o = t * 9, ax = p2[o + 3] - p2[o], ay = p2[o + 4] - p2[o + 1], az = p2[o + 5] - p2[o + 2], bx = p2[o + 6] - p2[o], by = p2[o + 7] - p2[o + 1], bz = p2[o + 8] - p2[o + 2];
+        let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        for (let k = 0; k < 3; k++) { n2[o + k * 3] = nx; n2[o + k * 3 + 1] = ny; n2[o + k * 3 + 2] = nz; }
+      }
+      this.host.mesh(s.key, p2, n2, apart(uv, 2), apart(uv1, 2), apart(cl, 4), undefined, tan && !!uv, apart(ji, 4), apart(jw, 4));
+      this.ms.uploads += performance.now() - t0;
+      return true;
+    }
     this.host.mesh(s.key, pos, nrm, uv, uv1, cl, idx || undefined, tan && !!uv && !!nrm, ji, jw);
     this.ms.uploads += performance.now() - t0;
     return true;
@@ -563,21 +579,53 @@ export const BevyView = {
   studioSlot(): number { return this._studioN++; },
   studio(slot: number, scene: THREE.Scene, cam: THREE.Camera, w: number, h: number, done: (im: ImageData) => void, once = false) {
     if (!this.start1()) return false;
+    this.studioOp(0, slot, scene, cam, w, h);
+    this._studioW.set(slot, { w, h, once, done });
+    this.flushSoon();
+    return true;
+  },
+  // a scene into a render target a material shows (the hangar's televisions: js/highlights.ts draw), as three's target has it (light,
+  // untoned); the target's texture stands for the view's image
+  studioTex(slot: number, scene: THREE.Scene, cam: THREE.Camera, rt: THREE.WebGLRenderTarget) {
+    if (!this.start1()) return false;
+    const t = rt.texture;
+    if (!this._views.has(t)) { this._views.add(t); const ti = this._tex.get(t); if (ti) ti.ver = -1; }
+    this.host.studio_make(slot, 1, this.id(t), rt.width, rt.height);
+    this.studioOp(1, slot, scene, cam, rt.width, rt.height);
+    return true;
+  },
+  // the level from a camera, read back for a canvas (a ship's optical camera: js/space.ts camDraw), toned as the frame is
+  studioLevel(slot: number, cam: THREE.PerspectiveCamera, w: number, h: number, done: (im: ImageData) => void) {
+    if (!this.start1()) return false;
+    this.studioOp(2, slot, null, cam, w, h);
+    this._studioW.set(slot, { w, h, once: false, done });
+    this.flushSoon();
+    return true;
+  },
+  // (the scene walked (none: the level's, as the frame has it), the camera's operation)
+  studioOp(kind: number, slot: number, scene: THREE.Scene | null, cam: THREE.Camera, w: number, h: number) {
     const c: any = cam, ortho = !!c.isOrthographicCamera;
-    this.setCtx(scene.environment ? 1 : 2, true, (scene as any).environmentIntensity ?? 1);
-    const amb = this.walk(scene, cam, 20 + slot, cam.layers, false, true);
-    this.setCtx(0, false, 1);
-    const bg: any = scene.background;
+    let amb = [0, 0, 0];
+    if (scene) {
+      this.setCtx(scene.environment ? 1 : 2, true, (scene as any).environmentIntensity ?? 1);
+      amb = this.walk(scene, cam, 20 + slot, cam.layers, false, true);
+      this.setCtx(0, false, 1);
+    } else if (cam.parent === null) cam.updateMatrixWorld();
+    const bg: any = scene && scene.background, fog: any = scene && scene.fog, v: any = c.view;
     this.put(16, slot, w, h, ortho ? 1 : 0); this.putArr(cam.matrixWorld.elements);
     if (ortho) this.put((c.right - c.left) / 2 / (c.zoom || 1), (c.top - c.bottom) / 2 / (c.zoom || 1), c.near, c.far);
     else this.put(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(c.fov) / 2) / (c.zoom || 1)) * 180 / Math.PI, c.aspect, c.near, c.far);
     if (bg && bg.isColor) this.put(bg.r, bg.g, bg.b); else this.put(-1, 0, 0);
-    this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI);
-    this._studioW.set(slot, { w, h, once, done });
-    // (the game's next frame takes it; if none comes soon, a frame for the views alone, and again till the pictures are back)
+    this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, kind);
+    if (v && v.enabled) this.put(Math.round(v.fullWidth), Math.round(v.fullHeight), v.offsetX, v.offsetY, Math.round(v.width), Math.round(v.height)); else this.put(0, 0, 0, 0, 0, 0);
+    if (fog && fog.isFog) this.put(1, fog.color.r, fog.color.g, fog.color.b, fog.near, fog.far);
+    else if (fog && fog.isFogExp2) this.put(2, fog.color.r, fog.color.g, fog.color.b, fog.density, 0);
+    else this.put(0, 0, 0, 0, 0, 0);
+  },
+  // (the game's next frame takes it; if none comes soon, a frame for the views alone, and again till the pictures are back)
+  flushSoon() {
     const f0 = this.frameNo;
     if (!this._flushT) this._flushT = window.setTimeout(() => this.flushCheck(f0), 60);
-    return true;
   },
   flushCheck(f0: number) {
     this._flushT = 0;
@@ -626,16 +674,17 @@ export const BevyView = {
       const mat = this.material(d.mat);
       if (mat < 0) continue;
       const occ = !!g.attributes.aOcc && !d.mat.transparent && !!d.mat.isMeshStandardMaterial; // (a gun's own occlusion: an opaque lit material's, in the colours' alpha)
-      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap, !!skin, occ);
+      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap, !!skin, occ, !!d.mat.flatShading);
       if (!ms) continue;
       if (o.isInstancedMesh) {
         const n = o.count, puff = MatKind.of(d.mat) === 'smokePuff', ic = o.instanceColor, ia = g.attributes.aAlpha;
-        const tc = puff && ic ? (this._tc || (this._tc = new THREE.Color())) : undefined;
+        const tc = ic ? (this._tc || (this._tc = new THREE.Color())) : undefined;
         for (let i = 0; i < n; i++) {
           o.getMatrixAt(i, m2);
           m.multiplyMatrices(o.matrixWorld, m2);
           // (a smoke puff: its colour (setColorAt: lit by the level) and its fade (aAlpha) in a material of its own: js/smokefx.ts)
-          const mi = puff ? this.material(d.mat, tc ? tc.fromArray(ic.array, i * 3) : undefined, ia ? ia.getX(i) : 1, i) : mat;
+          // (any other's own colour (setColorAt): a material of its own a colour, as a batched mesh's)
+          const mi = puff ? this.material(d.mat, tc ? tc.fromArray(ic.array, i * 3) : undefined, ia ? ia.getX(i) : 1, i) : tc ? this.material(d.mat, tc.fromArray(ic.array, i * 3)) : mat;
           if (mi >= 0) this.draw1(o, d.slot + '#' + i, ms, mi, layer, m.elements);
         }
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);

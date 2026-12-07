@@ -139,7 +139,8 @@ picture (the whole gun is near), the room's slow mottle and the faces' tilt in t
 Two things the frame needs from three's path that aren't drawing: `levelBefore`/`levelAfter` round the draw (js/proxydraw.ts brings
 the batches that draw what moves up to date there: without it a ship's doors weren't drawn), and the page's canvas for sizes
 (`R.canvas`: three's own is one never shown, 150 px high; js/interiorcull.ts judged what's seen by it). A `BatchedMesh`'s pieces'
-own colours (`setColorAt`) are materials of their own, one per colour.
+own colours (`setColorAt`) are materials of their own, one per colour, and so are an `InstancedMesh`'s (`instanceColor`: the
+hangar's rockwork). `flatShading` is a mesh of its own, unindexed, each face's normal its vertices'.
 
 ## Views of their own (js/gfx.ts, `OP_STUDIO`)
 
@@ -158,6 +159,17 @@ on the canvas, a 2D one, a frame or so later.
 
 Against three (scratch/bevy/ref: `icon_cmp.png`, `bevy_gunsmith.png`, `look_cmp.png`): the same; Bevy's a touch darker, its
 hemisphere light an ambient (the sky's and the ground's averaged).
+
+Two more kinds of view use the same slots (`OP_STUDIO`'s kind):
+
+- **A texture** (`BevyView.studioTex`: the highlights' TV, js/highlights.ts). The camera draws HDR into an image registered as the
+  render target's texture's id, as a screen's feed is; nothing's read back. The TV's ShaderMaterial is ported (`tv` in
+  `src/sh.wesl`: the picture toned, the overlay, the scanlines and the vignette, un-toned). Three's pass through the TV's own
+  picture isn't needed.
+- **The level from another camera, read back** (`BevyView.studioLevel`: js/space.ts's optical views, `camDraw`). It's on layer 0
+  with the level's fog and tone, its picture read back as a canvas's is.
+
+The course's spectator screens (js/course.ts) are screen feeds (`R.drawView`).
 
 ## The rooms' reflections (`src/probe.rs`, `src/probe.wesl`)
 
@@ -292,7 +304,7 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 ## Not drawn yet (counted in `BevyView.skipped`)
 
 - **ShaderMaterials not tagged for `sh.wesl`.** The skip label lists their uniforms.
-- Render targets on materials other than the screens' (`texture: Me`: the hangar's and the highlights' pictures).
+- The highlights' export (js/exportworker.ts): three's own renderer, in a worker.
 - Environment maps other than the rooms' reflections (a material's own `envMap`, `envMapIntensity`).
 - `renderOrder` in general.
 

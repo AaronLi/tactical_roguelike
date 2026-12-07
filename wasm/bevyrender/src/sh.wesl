@@ -21,6 +21,8 @@
 //   8 heat     the heat picture's bodies (js/nightvision.ts _heatMat, src/nv.rs): v1.x how warm; skinned or not
 //   10 thermal a thermal sight's screen (js/nightvision.ts thermalMaterial): v1 live, zoom, palette, dim; v2.x pmil; t0 the scope
 //              camera's picture, heat (src/thermal.rs), t1 the readout
+//   11 tv      the hangar's televisions (js/highlights.ts mount): v1 live, time; t0 the picture (a view of its own's image, js/bevyview.ts
+//              studioTex: untoned light, its top row first), t1 the graphics over it
 //   9 outline  an evidence outline's shell (js/views.ts outlineMats, src/outline.rs): v1 its push (px), opacity, three's res; v2 its
 //              channel; blended by the largest
 // Three draws 1 to 5 untoned (no tonemapping_fragment in them); here the tone pass (src/tone.wesl) follows, so what they write is
@@ -112,6 +114,7 @@ fn prog() -> i32 {
     @if(SH_P8) { return 8; }
     @if(SH_P9) { return 9; }
     @if(SH_P10) { return 10; }
+    @if(SH_P11) { return 11; }
     return i32(sh.v[0].x);
 }
 
@@ -576,6 +579,27 @@ fn thermal(in: Out) -> vec4<f32> {
     return vec4(un_tone(dec(c * live * dim)), 1.0);
 }
 
+// (src/tone.wesl bp_tone: the frame's tone curve, which three's television shader runs on its picture itself)
+fn tone_c(c0: vec3<f32>) -> vec3<f32> {
+    var c = c0;
+    let m = max(c.r, max(c.g, c.b));
+    if (m < K) { return c; }
+    let f = 1.0 - D * D / (m + D - K);
+    c *= f / m;
+    return mix(c, vec3(f), 1.0 - 1.0 / (0.15 * (m - f) + 1.0));
+}
+fn tv(in: Out) -> vec4<f32> {
+    let uv = in.uv;
+    var c = tone_c(textureSample(t0, s0, vec2(uv.x, 1.0 - uv.y)).rgb) * sh.v[1].x;
+    let o = textureSample(t1, s1, uv);
+    c = mix(c, o.rgb, o.a);
+    c *= 0.93 + 0.07 * sin(uv.y * 900.0 + sh.v[1].y * 3.0);
+    let d = uv - 0.5;
+    c *= 1.0 - dot(d, d) * 0.6;
+    // (three's toneMapped false, its light written out as it is: un-toned for the tone pass after)
+    return vec4(un_tone(c * 1.08), 1.0);
+}
+
 @fragment
 fn fragment(in: Out) -> @location(0) vec4<f32> {
     let p = prog();
@@ -588,5 +612,6 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     if (p == 8) { return vec4(sh.v[1].x, 1.0 / (1.0 + distance(in.world, view.world_position)), 0.0, 1.0); } // (its heat, its distance as 1 / (1 + d))
     if (p == 9) { return sh.v[2] * sh.v[1].y; } // (its opacity in its channel)
     if (p == 10) { return thermal(in); }
+    if (p == 11) { return tv(in); }
     return vec4(1.0, 0.0, 1.0, 1.0);
 }

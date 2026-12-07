@@ -17,7 +17,7 @@ pub struct ShU {
 }
 
 /// The programs (sh.wesl's): 1 window, 2 reticle, 3 cone, 4 streaks, 5 rush, 6 fx (sprites, points, lines), 7 a scope's lens,
-/// 8 heat, 9 an outline's shell.
+/// 8 heat, 9 an outline's shell, 10 a thermal sight's screen, 11 the hangar's televisions.
 pub const P_FX: u8 = 6;
 pub const P_PIP: u8 = 7;
 pub const P_HEAT: u8 = 8;

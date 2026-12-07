@@ -13,6 +13,7 @@ import { LightGrid } from './lightgrid.js';
 import { Materials } from './materials.js';
 import { Gunsmith } from './parts.js';
 import { R as G_R } from './render.js';
+import { BevyView } from './bevyview.js';
 import type { Me } from './player.js';
 import { ReplayEnv } from './replayenv.js';
 import { Rig as G_Rig } from './rig.js';
@@ -644,7 +645,7 @@ export const Highlights = (() => {
       fragmentShader: TONE + `uniform sampler2D sc; uniform sampler2D ov; uniform float live; uniform float time; varying vec2 vUv;
         void main(){ vec3 c = bpTone(texture2D(sc, vUv).rgb) * live; vec4 o = texture2D(ov, vUv); c = mix(c, o.rgb, o.a);
           c *= 0.93 + 0.07 * sin(vUv.y * 900.0 + time * 3.0); vec2 d = vUv - 0.5; c *= 1.0 - dot(d, d) * 0.6; gl_FragColor = linearToOutputTexel(vec4(c * 1.08, 1.0)); }` });
-    P.mat = mat;
+    P.mat = mat; mat.userData.bevy = 'tv'; // (?gfx=bevy: wasm/bevyrender/src/sh.wesl's tv program, js/bevyview.ts)
     const dark = new T.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.4, metalness: 0.3 }), steel = new T.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.5, metalness: 0.6 });
     const at = helpers && helpers.at, tvs = at ? TVS.map((_, i) => { const a = at('tv', i); return [a.position.x, a.position.y, a.position.z, (a.userData.ry as number) || 0, a.userData.w as number]; }) : TVS;
     for (const [x, y, z, ry, w, cab] of tvs.concat([cabinTv(ReplayEnv.Hangar!.HELI)])) {
@@ -2743,6 +2744,13 @@ export const Highlights = (() => {
     if (P.st >= s.dur) { sfxFor(s, 'end'); next(); return true; }
     return false;
   }
+  // a scene into the televisions' picture (P.rt): three's renderer, or under ?gfx=bevy a view of its own into the image that stands
+  // for it (js/bevyview.ts studioTex)
+  let tvSlot = -1;
+  function pic(sc: THREE.Scene, cam: THREE.Camera) {
+    if (BevyView.on) { if (tvSlot < 0) tvSlot = BevyView.studioSlot(); BevyView.studioTex(tvSlot, sc, cam, P.rt!); return; }
+    const R2 = G_R.renderer; R2.setRenderTarget(P.rt); R2.clear(); R2.render(sc, cam); R2.setRenderTarget(null);
+  }
   // a frame of it: the picture into the render target, the graphics over it (true when there's a picture under them)
   function draw() {
     const s = P.prog[P.seg], R2 = G_R.renderer, U = LightGrid && LightGrid.U, gridW = U ? U.lgGrid.value.w : 0;
@@ -2751,9 +2759,10 @@ export const Highlights = (() => {
       camFor(s);
       if (U) U.lgGrid.value.w = 0;
       const hid = P.hide.filter((o: any) => o.visible); for (const o of hid) o.visible = false; // (what the lens is inside: js/highlights.ts clearance)
-      R2.setRenderTarget(P.rt); R2.clear(); R2.render(P.scene, P.cam);
-      // (a round on its way to someone behind a wall: them, a solid glow over everything, until it gets there)
-      if (s.thru && s.tau < momentT(s.clip)!) {
+      pic(P.scene, P.cam);
+      // (a round on its way to someone behind a wall: them, a solid glow over everything, until it gets there; not under ?gfx=bevy yet)
+      if (s.thru && s.tau < momentT(s.clip)! && !BevyView.on) {
+        R2.setRenderTarget(P.rt);
         const bg = P.scene.background, ac = R2.autoClear;
         P.scene.background = null; P.scene.overrideMaterial = thruMat();
         P.cam.layers.set(5); R2.autoClear = false; R2.clearDepth(); R2.render(P.scene, P.cam);
@@ -2770,13 +2779,13 @@ export const Highlights = (() => {
         if (P.gt && P.gt.world) { P.gt.world.visible = true; P.gt.dg.visible = false; P.gt.box.visible = false; P.gcam.position.copy(P.gt.ov.pos); P.gcam.lookAt(P.gt.ov.look); }
       }
       if (U) U.lgGrid.value.w = 0;
-      R2.setRenderTarget(P.rt); R2.clear(); R2.render(P.gs, P.gcam); R2.setRenderTarget(null);
+      pic(P.gs, P.gcam);
       if (U) U.lgGrid.value.w = gridW;
       live = 1;
     } else if (s.kind === 'armour' && P.ac && P.ac.plan) {
       acPlay(P.st);
       if (U) U.lgGrid.value.w = 0;
-      R2.setRenderTarget(P.rt); R2.clear(); R2.render(P.ac.scene, P.ac.cam); R2.setRenderTarget(null);
+      pic(P.ac.scene, P.ac.cam);
       if (U) U.lgGrid.value.w = gridW;
       live = 1;
     } else if (s.kind === 'xray' && P.xrig) {
@@ -2791,7 +2800,7 @@ export const Highlights = (() => {
       cx.setViewOffset(W, H, -W * 0.06, 0, W, H); // (the body a little right of centre: the read-out's on the left)
       for (const o of P.xorg || []) o.mesh.material.opacity = 0.6 + 0.4 * Math.abs(Math.sin(P.time * 5 + o.pct));
       if (U) U.lgGrid.value.w = 0;
-      R2.setRenderTarget(P.rt); R2.clear(); R2.render(P.xs, P.xcam); R2.setRenderTarget(null);
+      pic(P.xs, P.xcam);
       if (U) U.lgGrid.value.w = gridW;
       live = 1;
     }
