@@ -508,6 +508,27 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    seldom fires under 6 degrees (37% of 3-degree targets hit); stairs L9 46% crossed (from 62%); recoil at the game's
    strengths (at most 0.47 N s a shot) makes no measurable difference, so nothing here shows the walker handling a real
    kick. Kept as `runs/walk12_m9a/` and the tag `walker-m9a`.
+6h. **On the sights, a real kick, an aim seen through them** (stage 10 "sights", runs `walk13a` 45 min, `walk13` 150,
+   `walk14` 120, `walk15` 90, from walker-m9a; `walkgpu.py` EYE, SIGHT, RAISE, INWARD, KICK, BLUR, RECOVER).
+   - *The sights*: while a shot is asked for, the eye (a point in the neck's frame) is paid for lying on the gun's sight
+     line (a slope from 30 cm off plus widths 15 and 4 cm; the two widths alone moved the rifle 4 cm of 22 in 45 min) and
+     the head for facing along the bore. The hold reward forgives the gun raised (rifle 16 cm, pistol 28) and 6 cm
+     inward; the head may tilt 1.1 rad while a shot is asked for.
+   - *The kick*: a shot's impulse is recoil x `env.kick` N s: KICK0 (3/40, the game's old scale) ramped to KICK 2.2 over
+     `--kick-ramp` steps (rifle 1.8 -> 4 N s a shot), with a muzzle-rise torque 0.06 of it.
+   - *The aim seen*: the aim direction in the inputs carries an error that wanders (unit-variance OU, 1.5 s) with
+     sigma 0.005 rad on the sights rising to 0.10 with the eye 10 cm and more off them; sigma x 10 is one more input
+     (OBS 296); the critic gets the true aim (PRIV 21). Hits and rewards go by the true direction.
+   - *Firing under the kick*: with the kick real the walker stopped pulling the trigger (walk13, walk14: mean trigger
+     at its floor, the only shots noise): the pose rewards (about 11 a decision) lost to a kick outweighed a hit.
+     Fixed in walk15: for RECOVER 12 decisions after a shot the gun's pose rewards are paid no lower than before the
+     shot (through a string of shots: before the string, fading 3% a shot); `trig` 0.6, `hit` 4.
+   Results (`runs/walk15_m10a/README.md`): the eye 1-2 cm off the sight line (29 cm at walker-m9a), the bore 1.6-2.7
+   degrees off a held aim; at 4 N s a shot no falls; about 1.6 aimed shots a second (walker-m9a 4-8 with no kick to
+   speak of), 82-91% hitting at 5.7 degrees and wider. **Not fixed**: shots with none asked for 0.7-0.8 a second
+   standing still (0.2-0.3 walking); the firing rate does not follow the target's size; 3-degree targets 28-65% of
+   shots; stairs L9 17% crossed (46%). **The game must** blur the aim it feeds by the eye-to-sights distance and feed
+   the sigma, and scale its recoil impulse by 2.2 N s a unit. Kept as `runs/walk15_m10a/` and the tag `walker-m10a`.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

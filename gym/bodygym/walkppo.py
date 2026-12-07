@@ -22,7 +22,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .walkgpu import WalkGpuEnv, STAGES, EP_LEN, DT
+from .walkgpu import WalkGpuEnv, STAGES, EP_LEN, DT, KICK0
 from .terrain import KINDS
 from .ppo_mj import TorchNorm
 
@@ -52,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted', 'sight')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -78,7 +78,7 @@ class Episodes:
                     aim=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
                     stock=(lambda m: float(np.mean(np.array(self.d['stock'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
                     shots_s=float(np.sum(self.d['shots']) / max(np.sum(self.d['wanted']), 1e-6)), hit_rate=float(np.sum(self.d['hits']) / max(np.sum(self.d['shots']), 1.0)),
-                    hits_s=float(np.sum(self.d['hits']) / max(np.sum(self.d['wanted']), 1e-6)), unasked=float(np.mean(self.d['unasked'])),
+                    hits_s=float(np.sum(self.d['hits']) / max(np.sum(self.d['wanted']), 1e-6)), unasked=float(np.mean(self.d['unasked'])), sight=float(np.sum(self.d['sight']) / max(np.sum(self.d['wanted']), 1e-6) * 100),
                     aim_p=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))(np.array(self.d['pistol']) > 0.5),
                     fall_armed=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['armed']) > 0.5),
                     crossed={int(k): float(np.mean(np.array(self.d['crossed'])[np.array(self.d['kind']) == k])) for k in set(self.d['kind'])})
@@ -113,6 +113,8 @@ def main():
     ap.add_argument('--init', default='', help="start from another run's checkpoint (weights and norms; the critic padded if the extras grew)")
     ap.add_argument('--energy-ramp', type=float, default=300e6, help='steps over which the energy term comes in, from its stage-2 start (0: at once)')
     ap.add_argument('--trig', type=float, default=0.5, help="the cost of the trigger output's mean past 0.5 either side")
+    ap.add_argument('--kick', type=float, default=2.2, help="stage 10: a shot's impulse (N s) per unit of the game's recoil, at the end of its ramp")
+    ap.add_argument('--kick-ramp', type=float, default=250e6, help='steps of this run over which the kick grows to it')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker.xml pairs); 0: they pass through (only the overlap cost)')
     a = ap.parse_args()
@@ -166,6 +168,7 @@ def main():
         elif a.init and s.get('e_start') is not None: e_start = s['e_start'] - s['total']
         else: e_start = total
     env.set_stage(stage, assist)
+    total0 = total
 
     def save(path):
         torch.save({'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'pnorm': pnorm.state(), 'ret': ret_var.state(),
@@ -182,7 +185,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg', 'stock_cm', 'shots_s', 'hit_rate', 'hits_s', 'unasked_s', 'tol_level']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg', 'stock_cm', 'shots_s', 'hit_rate', 'hits_s', 'unasked_s', 'tol_level', 'sight_cm', 'kick']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -226,6 +229,8 @@ def main():
         if stage >= 2:
             if e_start is None: e_start = total
             env.energy_k = min(1.0, (total - e_start) / a.energy_ramp) if a.energy_ramp > 0 else 1.0
+        if STAGES[stage].get('sights'):  # (the kick from the game's scale to a real gun's over this run's first steps)
+            env.kick = KICK0 + (a.kick - KICK0) * min(1.0, (total - total0) / a.kick_ramp)
         # ---------------- update (the normalizers fixed during it; updated after, with the mirrored data too)
         B = N * S
         fo, fp, fa = obs_b.reshape(B, -1), priv_b.reshape(B, -1), act_b.reshape(B, -1)
@@ -307,7 +312,7 @@ def main():
         row += [round(sm[k], 4) for k in ('herr', 'herr_deep', 'fall_crouch')] if sm else [''] * 3
         row += [round(float(env.plevel.mean()) * STAGES[stage].get('push', 0), 3), round(rl / S, 4), round(rm / S, 4)]
         row += [round(sm[k], 4) for k in ('stuck', 'aim', 'fall_armed', 'legs', 'pose', 'aim_p', 'stock', 'shots_s', 'hit_rate', 'hits_s', 'unasked')] if sm else [''] * 11
-        row += [round(float(env.tlevel[env.armed].mean()), 3) if env.armed.any() else '']
+        row += [round(float(env.tlevel[env.armed].mean()), 3) if env.armed.any() else ''] + [round(sm['sight'], 2) if sm else '', round(env.kick, 3)]
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
@@ -317,7 +322,7 @@ def main():
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
                   (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') +
-                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
+                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' + (f' | eye off sights {sm["sight"]:.1f}cm kick {env.kick:.2f}' if STAGES[stage].get("sights") else '') if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)
