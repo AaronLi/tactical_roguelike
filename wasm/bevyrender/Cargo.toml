@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 bevy = { version = "=0.20.1", default-features = false, features = [
   "std", "async_executor", "bevy_asset", "bevy_log", "bevy_window", "bevy_render", "bevy_core_pipeline", "bevy_pbr",
   "bevy_light", "bevy_camera", "bevy_mesh", "bevy_image", "bevy_shader", "bevy_material", "bevy_color", "bevy_mikktspace", "webgl2",
+  "bevy_post_process", # (for its MSAA writeback only: a camera after the level's takes up its frame as its passes left it, src/lib.rs)
 ] }
 wasm-bindgen = "=0.2.130"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"] }

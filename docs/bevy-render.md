@@ -55,9 +55,33 @@ Each pass is a Bevy `FullscreenMaterial` (a component on a camera while the pass
 | Blur, across then down (`blur_h.wesl`, `blur_v.wesl`) | the hands' (the whole frame) | _blurPasses: 13 taps; three's are 1.5 texels apart at half size, these 3 pixels apart at full |
 | Tone curve (`tone.wesl`) | the hands', last | js/tone.ts bpTone, once over the frame (three applies it in each material's shader) |
 
-With MSAA, the hands' camera started from the level's frame as the level's main pass drew it, before its passes, so the
-fisheye was lost (Bevy 0.20, WebGL2; forcing the MSAA write-back didn't help). MSAA is therefore off on both cameras while the
-fisheye's on. That's only the death camera; the first time costs building the no-MSAA pipelines.
+With MSAA, the hands' camera starts from the multisampled texture, so a pass on the level's camera is kept only by the MSAA
+write-back, which copies the level's finished frame back in before the hands draw. That's in `bevy_post_process`: the crate turns
+the feature on for it alone (`PostProcessPlugin` is left out of the default plugins; `MsaaWritebackPlugin` is added by itself).
+Without it the fisheye and the outlines were lost under MSAA.
+
+## The evidence outlines
+
+Three draws them over the level with the stencil (js/views.ts `outlineMats`, js/render.ts `drawWorld`). The silhouette marks the
+stencil, and three bands pushed out along the smoothed normals (2.2, 5 and 9 px, opacity 1, 0.42 and 0.16) each draw where the stencil is
+still below theirs. They're tested against a depth of only the walls, floors and doors (layer 1), and skipped under night vision.
+`src/outline.rs`:
+
+- **The outline camera.** Order −4, into an image at the frame's size, layer 6, from the level camera's place. It draws the layer-1
+  meshes as depth (`OUT_MAT`, black), then the shells in `OutlineMat` (`src/outline.wesl`: three's vertex push, three's `res`). Each
+  band's opacity goes in its colour's channel (r yellow, g the blue halo, b the silhouette), blended by `max`, so each pixel keeps
+  the innermost band's opacity, as the stencil had it.
+- **The pass on the level's camera.** `Outline`, before the fisheye and the tone curve: `src/outlinecomp.wesl` lays the bands over
+  the frame in their colour and leaves the silhouettes alone.
+- **Display space.** Three's target holds the picture as shown (toned in each material, then sRGB), and the bands blend into
+  that. The pass does the same: it tones and encodes the frame, mixes the band in, decodes, and undoes the tone's shoulder.
+  Blended in linear light instead, the faint bands came out about 2.5 times as strong.
+- **From the page.** js/bevyview.ts `drawOutline`, while `R.hasGlow` and no goggles: the layer-1 meshes and the layer-2 shells
+  (their material's `userData.bevyOutline`) as items on layer 6. `OP_OUTLINE` carries on/off, `res`, and the yellow's pulse and
+  the blue's.
+
+Against three (scratch/bevy/ref `*_outline_*`): the same widths to the pixel, and the same strengths up to the pulse. Three's edges
+are antialiased; these aren't (the image has no MSAA).
 
 ## Night vision and thermal
 
@@ -114,7 +138,7 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
   rest of the `onBeforeCompile` patches: wind, the space kinds (pbrVertex, rockLit), and the light grid's remaining parts (below).
 - Sprites, points and lines.
 - Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
-- The passes: night vision and thermal, the evidence outlines, the focused layer (sharp over the blur).
+- The passes: the focused layer (sharp over the blur).
 
 ## First run (2026-12-06, headless, software rendering)
 

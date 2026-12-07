@@ -11,7 +11,9 @@
 
 mod nv;
 mod scope;
+mod outline;
 use scope::{PipMat, PipU, ScopePlugin};
+use outline::{Outline, OutlineImage, OutlineMat, OutlinePlugin, OutlineU};
 use nv::{HeatImage, HeatMat, Nv, NvLevel, NvPlugin};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::render::render_resource::TextureUsages;
@@ -144,6 +146,8 @@ const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, 
 const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
 const OP_VIEW: u32 = 13; // a view (js/render.ts drawView): the target's texture's id, its width, height, world matrix (16), fov, aspect, near, far
 const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (src/scope.rs)
+const OP_OUTLINE: u32 = 14; // the evidence outlines (src/outline.rs): on, three's res (x, y), the yellow's pulse, the blue's
+const OUT_MAT: u32 = 15_000_100; // (the outline's materials, OUT_MAT + 0..=7: the walls' depth, the silhouette, the yellow bands, the blue: js/bevyview.ts)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
@@ -189,6 +193,7 @@ enum MatH {
     Lg(Handle<LgMat>, Vec4),
     Heat(Handle<HeatMat>),
     Pip(Handle<PipMat>),
+    Out(Handle<OutlineMat>),
 }
 
 /// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
@@ -215,8 +220,10 @@ struct Store {
     scope_cam: Option<Entity>,
     scope_img: Handle<Image>,
     white: Handle<Image>,
-    want_fish: bool,
     want_nv: bool,
+    out_cam: Option<Entity>,
+    out_img: Handle<Image>,
+    out_res: (f32, f32),
 }
 
 #[wasm_bindgen]
@@ -246,6 +253,7 @@ impl Host {
             DefaultPlugins
                 .build()
                 .disable::<TransformPlugin>()
+                .disable::<bevy::post_process::PostProcessPlugin>() // (its MSAA writeback alone, below)
                 .set(WindowPlugin {
                     primary_window: Some(Window { resolution: WindowResolution::new(w, h).with_scale_factor_override(1.0), ..default() }),
                     exit_condition: ExitCondition::DontExit,
@@ -261,6 +269,9 @@ impl Host {
                 })
                 .add_after::<WindowPlugin>(CanvasPlugin(Mutex::new(Some(Canvas(ptr))))),
         );
+        // (the hands' camera takes up the level's frame as the level's passes left it, multisampled or not: the writeback copies it back
+        // into the multisampled texture the hands draw over; without it they drew over the level as it was before its outlines and fisheye)
+        app.add_plugins(bevy::post_process::msaa_writeback::MsaaWritebackPlugin);
         app.add_plugins(MaterialPlugin::<LgMat>::default());
         app.add_plugins((
             FullscreenMaterialPlugin::<Fish>::default(),
@@ -269,6 +280,7 @@ impl Host {
             FullscreenMaterialPlugin::<Tone>::default(),
             NvPlugin,
             ScopePlugin,
+            OutlinePlugin,
         ));
         bevy::asset::embedded_asset!(app, "fish.wesl");
         bevy::asset::embedded_asset!(app, "blur_h.wesl");
@@ -372,6 +384,38 @@ impl Host {
         self.store.scope_cam = Some(sc);
         self.store.scope_img = simg;
         self.store.white = white;
+        // the outline camera (src/outline.rs): the walls' depth and the outline's shells (layer 6) into an image at the frame's size,
+        // from the level's camera's place; on while there's an outline (OP_OUTLINE), and the quad that lays it over the level
+        let (w, h) = self.size;
+        let world = self.app.world_mut();
+        let mut oi = Image::new_target_texture(w.max(1), h.max(1), TextureFormat::Rgba16Float, None);
+        oi.sampler = ImageSampler::nearest();
+        let oimg = world.resource_mut::<Assets<Image>>().add(oi);
+        let oc = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -4, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: oimg.clone(), scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection::default()),
+                Msaa::Off,
+                Hdr,
+                Tonemapping::None,
+                RenderLayers::layer(6),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        let occ = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, ..default() });
+        self.store.mats.insert(OUT_MAT, MatH::Std(occ));
+        // (OUT_MAT + 1: the silhouette, its channel b; + 2..4 the yellow's bands (r), + 5..7 the blue's (g): three's px and opacity)
+        let bands = [(2.2, 1.0), (5.0, 0.42), (9.0, 0.16)];
+        for k in 0..7u32 {
+            let ((px, op), c) = if k == 0 { ((0.0, 1.0), Vec4::Z) } else { (bands[((k - 1) % 3) as usize], if k < 4 { Vec4::X } else { Vec4::Y }) };
+            let m = world.resource_mut::<Assets<OutlineMat>>().add(OutlineMat { u: OutlineU { u: Vec4::new(px, op, w as f32, h as f32), c } });
+            self.store.mats.insert(OUT_MAT + 1 + k, MatH::Out(m));
+        }
+        world.insert_resource(OutlineImage(oimg.clone()));
+        self.store.out_cam = Some(oc);
+        self.store.out_img = oimg;
     }
 
     /// A scope's lens (src/pip.wesl): its numbers (PipU's, in order: 16), and its reticle's and readout's textures (-1 none).
@@ -438,6 +482,36 @@ impl Host {
         self.follow_level(e, 1.0);
     }
 
+    /// The evidence outlines this frame (OP_OUTLINE: src/outline.rs): the outline camera and the pass that lays its picture over the
+    /// level (Outline, on the level's camera) on or off; three's res for the bands' push (their materials told when it changes); the yellow's pulse, the blue's.
+    fn outline(&mut self, a: &[f32]) {
+        let on = a[0] > 0.0;
+        let world = self.app.world_mut();
+        if let Some(oc) = self.store.out_cam {
+            if let Some(mut cam) = world.entity_mut(oc).get_mut::<Camera>() {
+                if cam.is_active != on { cam.is_active = on; }
+            }
+        }
+        if !on {
+            let c0 = self.store.cams[0];
+            world.entity_mut(c0).remove::<Outline>();
+            return;
+        }
+        if self.store.out_res != (a[1], a[2]) {
+            self.store.out_res = (a[1], a[2]);
+            let hs: Vec<Handle<OutlineMat>> = self.store.mats.values().filter_map(|m| if let MatH::Out(h) = m { Some(h.clone()) } else { None }).collect();
+            let mut mats = world.resource_mut::<Assets<OutlineMat>>();
+            for h in hs {
+                if let Some(mut m) = mats.get_mut(h.id()) {
+                    m.u.u.z = a[1];
+                    m.u.u.w = a[2];
+                }
+            }
+        }
+        let c0 = self.store.cams[0];
+        world.entity_mut(c0).insert(Outline { p: Vec4::new(a[3], a[4], 0.0, 0.0) });
+    }
+
     /// A camera of the module's own takes the level camera's fog (its linear range stretched by k), ambient and background.
     fn follow_level(&mut self, e: Entity, k: f32) {
         let c0 = self.store.cams[0];
@@ -494,6 +568,9 @@ impl Host {
         let world = self.app.world_mut();
         if let Some(mut img) = world.resource_mut::<Assets<Image>>().get_mut(&self.store.heat_img) {
             img.resize(Extent3d { width: w.div_ceil(2).max(1), height: h.div_ceil(2).max(1), depth_or_array_layers: 1 });
+        }
+        if let Some(mut img) = world.resource_mut::<Assets<Image>>().get_mut(&self.store.out_img) {
+            img.resize(Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 });
         }
         let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
         if let Ok(mut win) = q.single_mut(world) {
@@ -803,7 +880,6 @@ impl Host {
                     let a = &ops[i..i + 4];
                     i += 4;
                     let (c0, c1) = (self.store.cams[0], self.store.cams[1]);
-                    self.store.want_fish = a[0] > 0.0;
                     let world = self.app.world_mut();
                     let mut e0 = world.entity_mut(c0);
                     if a[0] > 0.0 { e0.insert(Fish { p: Vec4::new(a[0], a[1], 0.0, 0.0) }); } else { e0.remove::<Fish>(); }
@@ -842,6 +918,11 @@ impl Host {
                     i += 23;
                     self.view(a);
                 }
+                OP_OUTLINE => {
+                    let a = &ops[i..i + 5];
+                    i += 5;
+                    self.outline(a);
+                }
                 OP_SCOPE => {
                     let a = &ops[i..i + 21];
                     i += 21;
@@ -875,9 +956,8 @@ impl Host {
                 }
             }
         }
-        // (no MSAA while the fisheye's on: with it, the hands' camera takes up the level's frame from before its passes (the
-        // multisampled texture as the level drew it, Bevy 0.20 on WebGL2), and the fisheye was lost. Nor through night vision:
-        // its distance reads the depth, which WebGL2 can't sample multisampled; three's tubes went without it too)
+        // (no MSAA through night vision: its distance reads the depth, which WebGL2 can't sample multisampled; three's tubes went
+        // without it too)
         // (the views not asked for this frame: off, their pictures kept)
         let world = self.app.world_mut();
         for (_, (e, _, seen)) in self.store.views.iter_mut() {
@@ -889,7 +969,7 @@ impl Host {
             *seen = false;
         }
         // (and the depth readable only then: a multisampled texture that's sampled is one WebGL2 can't make, glow panics)
-        let msaa = if self.store.want_fish || self.store.want_nv { Msaa::Off } else { Msaa::Sample4 };
+        let msaa = if self.store.want_nv { Msaa::Off } else { Msaa::Sample4 };
         let world = self.app.world_mut();
         for &c in &self.store.cams {
             let mut e = world.entity_mut(c);
@@ -957,8 +1037,8 @@ impl Host {
         let world = self.app.world_mut();
         let proj = Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: a[18], near: a[19], far: a[20], ..default() });
         if layer == 0 {
-            if let Some(hc) = self.store.heat_cam {
-                world.entity_mut(hc).insert((gt(&a[1..17]), proj.clone()));
+            for c in [self.store.heat_cam, self.store.out_cam].into_iter().flatten() {
+                world.entity_mut(c).insert((gt(&a[1..17]), proj.clone()));
             }
         }
         let mut em = world.entity_mut(e);
@@ -1004,23 +1084,13 @@ impl Host {
         };
         let mut em = world.entity_mut(e);
         em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
+        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>, MeshMaterial3d<OutlineMat>)>();
         match mat {
-            MatH::Std(h) => {
-                em.remove::<(MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>)>();
-                em.insert(MeshMaterial3d(h));
-            }
-            MatH::Lg(h, _) => {
-                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>)>();
-                em.insert(MeshMaterial3d(h));
-            }
-            MatH::Heat(h) => {
-                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<PipMat>)>();
-                em.insert(MeshMaterial3d(h));
-            }
-            MatH::Pip(h) => {
-                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>)>();
-                em.insert(MeshMaterial3d(h));
-            }
+            MatH::Std(h) => { em.insert(MeshMaterial3d(h)); }
+            MatH::Lg(h, _) => { em.insert(MeshMaterial3d(h)); }
+            MatH::Heat(h) => { em.insert(MeshMaterial3d(h)); }
+            MatH::Pip(h) => { em.insert(MeshMaterial3d(h)); }
+            MatH::Out(h) => { em.insert(MeshMaterial3d(h)); }
         }
         if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }
         if flags & 2 == 0 { em.insert(NotShadowReceiver); } else { em.remove::<NotShadowReceiver>(); }

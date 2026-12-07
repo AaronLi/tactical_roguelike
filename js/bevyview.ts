@@ -24,6 +24,7 @@ export const BevyView = {
   scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number }, // (the scope's camera: js/render.ts _renderPip)
   nv: null as null | { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null }, // (night vision: js/nightvision.ts bevy)
   _nvOff: new Float32Array(45),
+  outline: false, // (the evidence outlines this frame: js/render.ts drawBevy, as drawWorld's hasGlow)
   skipped: {} as Record<string, number>,
   ms: { walk: 0, frame: 0, uploads: 0 },
   // ---- ids ----
@@ -367,6 +368,7 @@ export const BevyView = {
       this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
     });
     if (NVU && NVU.heat) this.drawHeat(NVU.heat, NVU.spots || [], m);
+    this.drawOutline(passes[0].scene, m, m2);
     // the views asked for this frame (OP_VIEW: the target's texture's id, its size, the camera)
     for (const { cam, rt } of this._viewQ) {
       const t = rt.texture, ti = this.tex(t);
@@ -424,6 +426,43 @@ export const BevyView = {
         }
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
+  },
+  // ---- the evidence outlines (js/views.ts outlineMats, js/render.ts drawWorld; wasm/bevyrender/src/outline.rs): on the outline
+  // layer (6), seen only by the outline camera, the walls, floors and doors (three's layer 1) as depth (OUT_MAT) and the shells (layer
+  // 2) in their materials (OUT_MAT + userData.bevyOutline), the bands' pulse from their opacity (OP_OUTLINE) ----
+  OUT_MAT: 15000100,
+  drawOutline(scene: THREE.Scene, m: THREE.Matrix4, m2: THREE.Matrix4) {
+    let ky = 1, kb = 1;
+    if (this.outline) {
+      const visit = (o: any) => {
+        if (!o.visible) return;
+        if (o.isMesh && !o.isBatchedMesh && o.geometry && o.geometry.attributes && o.geometry.attributes.position) {
+          const mt = o.material, k = !Array.isArray(mt) && mt.userData ? mt.userData.bevyOutline : undefined;
+          if (o.layers.isEnabled(2) && k) {
+            if (k === 2) ky = mt.uniforms.opacity.value / mt.userData.base;
+            if (k === 5) kb = mt.uniforms.opacity.value / mt.userData.base;
+            this.drawAs(o, 'ol', this.OUT_MAT + k, m, m2);
+          } else if (o.layers.isEnabled(1)) this.drawAs(o, 'oc', this.OUT_MAT, m, m2);
+        }
+        const ch = o.children;
+        for (let i = 0; i < ch.length; i++) visit(ch[i]);
+      };
+      visit(scene);
+    }
+    this.put(14, this.outline ? 1 : 0, window.innerWidth, window.innerHeight, ky, kb);
+  },
+  // a mesh whole (its draw range, every group) in one material, on layer 6
+  drawAs(o: any, sub: string, mat: number, m: THREE.Matrix4, m2: THREE.Matrix4) {
+    const g: THREE.BufferGeometry = o.geometry;
+    if (o.isSkinnedMesh) return;
+    const total = g.index ? g.index.count : g.attributes.position.count, dr = g.drawRange;
+    const start = dr.start, end = Math.min(total, dr.start + (isFinite(dr.count) ? dr.count : total));
+    if (end <= start) return;
+    const ms = this.mesh(g, 'all', start, end - start, false, false, false);
+    if (!ms) return;
+    if (o.isInstancedMesh) {
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m2); m.multiplyMatrices(o.matrixWorld, m2); this.draw1(o, sub + '#' + i, ms, mat, 6, m.elements); }
+    } else this.draw1(o, sub, ms, mat, 6, o.matrixWorld.elements);
   },
   // ---- night vision's thermal channel: what's warm on the heat layer (3), seen only by the heat camera (wasm/bevyrender/src/nv.rs),
   // each in its warmth (HEAT_MAT + tenths: lib.rs), the hot spots as spheres ----

@@ -1725,6 +1725,7 @@ export const R = {
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     if (BevyView.ready) BevyView.grid(LightGrid.U);
     BevyView.nv = NV.bevy(dbs);
+    BevyView.outline = this.hasGlow && !BevyView.nv; // (the evidence outlines, as drawWorld: not through night vision)
     for (const f of this.feeds) f(this.renderer); // (the screens' feeds: R.drawView)
     // the scope's picture: its camera, while you're bringing the gun up or looking through it (frameFeeds; _renderPip sets BevyView.scope)
     BevyView.scope = null;

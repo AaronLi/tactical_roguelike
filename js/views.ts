@@ -306,6 +306,7 @@ export const Views = {
     const res = this._outRes || (this._outRes = { value: new THREE.Vector2(window.innerWidth, window.innerHeight) });
     const silhouette = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, fog: false,
       stencilWrite: true, stencilRef: 4, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+    silhouette.userData.bevyOutline = 1; // (the Bevy renderer's outline material for each: js/bevyview.ts outline)
     // ref 3, 2, 1: each band draws where the stencil is still below its ref, then raises it
     const bands = [[3, 2.2, 1], [2, 5, 0.42], [1, 9, 0.16]].map(([ref, px, op], i) => {
       const m = new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false,
@@ -313,6 +314,7 @@ export const Views = {
         stencilWrite: true, stencilRef: ref, stencilFunc: THREE.GreaterStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
       m.userData.base = op;
       m.userData.order = i + 1;
+      m.userData.bevyOutline = (blue ? 5 : 2) + i;
       return m;
     });
     return (this[key] = { silhouette, bands, res });
