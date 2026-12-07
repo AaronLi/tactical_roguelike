@@ -63,21 +63,23 @@ use bevy::render::RenderPlugin;
 use bevy::transform::TransformPlugin;
 use bevy::window::{ExitCondition, PrimaryWindow, RawHandleWrapper, RawHandleWrapperHolder, WindowResolution, WindowWrapper};
 use raw_window_handle::{
-    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WebCanvasWindowHandle, WebDisplayHandle,
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WebCanvasWindowHandle, WebDisplayHandle, WebOffscreenCanvasWindowHandle,
     WindowHandle,
 };
 use wasm_bindgen::prelude::*;
 
 // ---- the canvas as a window ----
 
-/// The page's canvas, as the raw handle wgpu makes its surface from (a pointer to the canvas's `JsValue`, kept for good).
-struct Canvas(NonNull<c_void>);
+/// The page's canvas, as the raw handle wgpu makes its surface from (a pointer to the canvas's `JsValue`, kept for good), or an
+/// OffscreenCanvas (a worker's: the highlights video's, js/highlights.ts exportHere).
+struct Canvas(NonNull<c_void>, bool);
 // (one thread in a page: nothing else ever holds it)
 unsafe impl Send for Canvas {}
 unsafe impl Sync for Canvas {}
 impl HasWindowHandle for Canvas {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(self.0))) })
+        let h = if self.1 { RawWindowHandle::WebOffscreenCanvas(WebOffscreenCanvasWindowHandle::new(self.0)) } else { RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(self.0)) };
+        Ok(unsafe { WindowHandle::borrow_raw(h) })
     }
 }
 impl HasDisplayHandle for Canvas {
@@ -336,10 +338,12 @@ fn gt(a: &[f32]) -> GlobalTransform {
 
 #[wasm_bindgen]
 impl Host {
-    /// A renderer on the canvas, its drawing buffer w × h. Not ready to draw until `poll` says so.
+    /// A renderer on the canvas (the page's, or an OffscreenCanvas in a worker), its drawing buffer w × h. Not ready to draw until
+    /// `poll` says so.
     #[wasm_bindgen(constructor)]
-    pub fn new(canvas: web_sys::HtmlCanvasElement, w: u32, h: u32, webgpu: bool) -> Host {
-        let js: Box<JsValue> = Box::new(canvas.into());
+    pub fn new(canvas: JsValue, w: u32, h: u32, webgpu: bool) -> Host {
+        let off = canvas.is_instance_of::<web_sys::OffscreenCanvas>();
+        let js: Box<JsValue> = Box::new(canvas);
         let ptr = NonNull::from(Box::leak(js)).cast::<c_void>();
         let mut app = App::new();
         app.add_plugins(
@@ -360,7 +364,7 @@ impl Host {
                     })),
                     ..default()
                 })
-                .add_after::<WindowPlugin>(CanvasPlugin(Mutex::new(Some(Canvas(ptr))))),
+                .add_after::<WindowPlugin>(CanvasPlugin(Mutex::new(Some(Canvas(ptr, off))))),
         );
         // (the hands' camera takes up the level's frame as the level's passes left it, multisampled or not: the writeback copies it back
         // into the multisampled texture the hands draw over; without it they drew over the level as it was before its outlines and fisheye)

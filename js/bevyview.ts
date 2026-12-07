@@ -41,7 +41,7 @@ const SH_PROGS: Record<string, { prog: number; fill: (m: any, p: Float32Array, t
   cone: { prog: 3, fill(m, p) { const a = m.userData.bevyApex; if (a) p.set([a.x, a.y, a.z], 4); } },
   // js/nightvision.ts thermalMaterial: a thermal sight's screen, its picture the module's scope camera's heat (SCOPE_TEX), its readout
   // js/highlights.ts mount: the hangar's televisions, their picture a view of its own's image (studioTex), the graphics over it
-  tv: { prog: 11, fill(m, p, t) { const u = m.uniforms; p.set([u.live.value, u.time.value], 4); t[0] = u.sc.value; t[1] = u.ov.value; } },
+  tv: { prog: 11, fill(m, p, t) { const u = m.uniforms; p.set([u.live.value, u.time.value, u.screen ? u.screen.value : 1], 4); t[0] = u.sc.value; t[1] = u.ov.value; } },
   thermal: { prog: 10, fill(m, p, t) { const u = m.uniforms; p.set([u.live.value, u.zoom.value, u.pal.value, u.dim.value, u.pmil.value], 4); t[0] = SCOPE_TEX; t[1] = u.osd.value; } },
 };
 // (a material's slot showing the module's scope camera's picture: sent as -3)
@@ -812,7 +812,7 @@ export const BevyView = {
       };
       visit(scene);
     }
-    this.put(14, this.outline ? 1 : 0, window.innerWidth, window.innerHeight, ky, kb);
+    this.put(14, this.outline ? 1 : 0, window.innerWidth || this._viewR.w, window.innerHeight || this._viewR.h, ky, kb); // (a worker has no window: its frame's size)
   },
   // a mesh whole (its draw range, every group) in one material, on layer 6
   drawAs(o: any, sub: string, mat: number, m: THREE.Matrix4, m2: THREE.Matrix4) {

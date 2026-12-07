@@ -6,7 +6,7 @@ import { VMAnim } from './vmanim.js';
 import { R } from './render.js';
 import { FrameSteps } from './framesteps.js';
 import { TONE } from './tone.js';
-import { Game } from './game.js';
+import { ReplayEnv } from './replayenv.js'; // (the game through it, not imported: the highlights' worker loads this file, js/exportentry.ts)
 import { Sim } from './sim.js';
 import { Wind } from './wind.js';
 /** A display surface (display_<name>): the canvas the game draws on and the texture that shows it on the mesh. Draw, then set tex.needsUpdate. */
@@ -394,7 +394,7 @@ export const Viewmodel = (() => {
       // it (eight points along the line: from a room out through a window, only the part outside; into a room, none of it)
       let side = 0;
       if (Wind && Wind.mean && q.lag) {
-        const cam = R.scopeCam || R.camera, f = cam.getWorldDirection(new T.Vector3()), o = cam.getWorldPosition(new T.Vector3()), wv = Wind.vec(), rl = Math.hypot(f.x, f.z), map = Game.map;
+        const cam = R.scopeCam || R.camera, f = cam.getWorldDirection(new T.Vector3()), o = cam.getWorldPosition(new T.Vector3()), wv = Wind.vec(), rl = Math.hypot(f.x, f.z), map = ReplayEnv.Game && ReplayEnv.Game.map;
         let out = 0;
         for (let i = 0; i < 8; i++) { const s = r * (i + 0.5) / 8; if (Sim.windy(map, o.x + f.x * s, o.y + f.y * s, o.z + f.z * s)) out++; }
         if (out && rl > 1e-3) side = ((wv.x * -f.z + wv.z * f.x) / rl) * q.lag * out / 8; // (metres to the right: the wind's part along the right of the line, -f.z, f.x)

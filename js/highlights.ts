@@ -663,7 +663,7 @@ export const Highlights = (() => {
       P.tvs.push({ g, brk, scr, w, h, led, cab: !!cab });
       // F at it: the broadcast saved as a recording, a .zip the main menu makes the video from (exportPack; the box
       // round the screen, in the hall's coordinates, for js/hangar.ts aim)
-      if (helpers && helpers.addTarget && !cab) {
+      if (VIDEO_EXPORT && helpers && helpers.addTarget && !cab) {
         const ax = Math.abs(Math.cos(ry)) > 0.5, hw = w / 2 + 0.1, fz = Math.cos(ry) * 0.5, fx = Math.sin(ry) * 0.5;
         helpers.addTarget({ id: 'tv' + P.tvs.length, kind: 'pos', reach: 7, label: 'the highlights',
           box: ax ? [x - hw, y - h / 2 - 0.1, Math.min(z, z + fz), x + hw, y + h / 2 + 0.1, Math.max(z, z + fz)] : [Math.min(x, x + fx), y - h / 2 - 0.1, z - hw, Math.max(x, x + fx), y + h / 2 + 0.1, z + hw],
@@ -705,6 +705,9 @@ export const Highlights = (() => {
   // OfflineAudioContext, the same sounds at the same moments) and encoded as Opus, the two put in a WebM (writeWebm).
   // Made there rather than in the hangar: the game isn't running beside it, so it has the memory to itself.
   const FPS = 30, PACK_V = 1;
+  // The video's export is broken for now (its worker stalls partway through a video): the main menu's "Render highlights video" is
+  // hidden (index.html .hl-row) and the TVs don't offer to save a recording, which is only for that. True brings both back.
+  const VIDEO_EXPORT = false;
   const yieldNow = () => new Promise<void>((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); }); // (not throttled in a background tab, as a timer is)
   async function videoCodec() {
     // (VP8 first, in its realtime mode: about 3.5 ms a frame here; VP9 left to take its time, 300)
@@ -876,7 +879,7 @@ export const Highlights = (() => {
         else if (m.t === 'err') bad(new Error(m.err));
       };
       w.onerror = (e) => { e.preventDefault(); bad(new Error(e.message || 'worker error')); };
-      w.postMessage({ t: 'go', data, cfg: vc.cfg, stickers });
+      w.postMessage({ t: 'go', data, cfg: vc.cfg, stickers, bevy: BevyView.on });
     });
   }
   // data for the recording: a deep copy without what can't be kept (functions, meshes, materials, DOM nodes, and
@@ -931,15 +934,30 @@ export const Highlights = (() => {
       if (s.kind === 'ad' && s.store && typeof s.store.left === 'number') { const n = s.store.left; s.store.left = () => n; }
       P.prog.push(s);
     }
-    const cv = new OffscreenCanvas(W, H), R2 = new T.WebGLRenderer({ canvas: cv, antialias: false, stencil: true, preserveDrawingBuffer: false });
-    G_R.renderer = R2;
+    // (m.bevy: the page's ?gfx=bevy, the module on this canvas, js/bevyview.ts; else three's renderer)
+    const cv = new OffscreenCanvas(W, H), bevy = BevyView.on = !!m.bevy;
+    const R2 = bevy ? null : new T.WebGLRenderer({ canvas: cv, antialias: false, stencil: true, preserveDrawingBuffer: false });
+    if (R2) G_R.renderer = R2;
+    else {
+      await BevyView.start(cv as unknown as HTMLCanvasElement);
+      if (BevyView.failed) throw new Error("the renderer didn't start: " + BevyView.failed);
+      while (!BevyView.start1()) await new Promise((r) => setTimeout(r, 16));
+    }
     P.rt = new T.WebGLRenderTarget(W, H, { samples: 2 });
     P.cv = new OffscreenCanvas(W, H) as unknown as HTMLCanvasElement; P.g = P.cv.getContext('2d')!;
     P.ov = Dyn.tex(new T.CanvasTexture(P.cv)); P.ov.minFilter = T.LinearFilter;
-    P.mat = new T.ShaderMaterial({ toneMapped: false, depthTest: false, uniforms: { sc: { value: P.rt.texture }, ov: { value: P.ov }, live: { value: 0 }, time: { value: 0 } },
+    P.mat = new T.ShaderMaterial({ toneMapped: false, depthTest: false, uniforms: { sc: { value: P.rt.texture }, ov: { value: P.ov }, live: { value: 0 }, time: { value: 0 }, screen: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: TONE + ' uniform sampler2D sc; uniform sampler2D ov; uniform float live; varying vec2 vUv; void main(){ vec3 c = bpTone(texture2D(sc, vUv).rgb) * live; vec4 o = texture2D(ov, vUv); gl_FragColor = linearToOutputTexel(vec4(mix(c, o.rgb, o.a), 1.0)); }' });
-    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), P.mat), qs = new T.Scene(), qc = new T.Camera(); quad.frustumCulled = false; qs.add(quad);
+    P.mat.userData.bevy = 'tv'; // (the TVs' program, its screen's lines off: wasm/bevyrender/src/sh.wesl)
+    // (the quad fills the frame: three's vertex shader puts it there, the module's camera sees it so, 90° and as wide as the frame)
+    const quad = new T.Mesh(new T.PlaneGeometry(2 * W / H, 2), P.mat), qs = new T.Scene(), qc = new T.PerspectiveCamera(90, W / H, 0.1, 10);
+    quad.position.z = -1; quad.frustumCulled = false; qs.add(quad);
+    const frame = () => {
+      if (R2) { R2.setRenderTarget(null); R2.render(qs, qc); return; }
+      BevyView.post = [0, W / H, 0, 0, 0]; BevyView.nv = null; BevyView.scope = null; BevyView.probe = null; BevyView.env = null; BevyView.outline = false;
+      BevyView.draw([{ scene: qs, cam: qc, gridOff: true }], { x: W, y: H });
+    };
     await loadGuns();
     stage();
     P.ready = true; P.vol = 1;
@@ -955,7 +973,7 @@ export const Highlights = (() => {
       AT.t = n / FPS;
       if (n && step(1 / FPS) && P.seg === 0) break;
       draw();
-      R2.setRenderTarget(null); R2.render(qs, qc);
+      frame();
       const fr = new VideoFrame(cv, { timestamp: Math.round(n * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
       enc.encode(fr, { keyFrame: n % (FPS * 2) === 0 }); fr.close();
       if (n % 15 === 0) post({ t: 'p', p: n / nF });
@@ -2768,7 +2786,7 @@ export const Highlights = (() => {
         P.cam.layers.set(5); R2.autoClear = false; R2.clearDepth(); R2.render(P.scene, P.cam);
         P.cam.layers.set(0); R2.autoClear = ac; P.scene.overrideMaterial = null; P.scene.background = bg;
       }
-      R2.setRenderTarget(null);
+      if (!BevyView.on) R2.setRenderTarget(null);
       for (const o of hid) o.visible = true;
       if (U) U.lgGrid.value.w = gridW;
       live = 1;

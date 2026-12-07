@@ -15,7 +15,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
   "bevy_post_process", # (for its MSAA writeback only: a camera after the level's takes up its frame as its passes left it, src/lib.rs)
 ] }
 wasm-bindgen = "=0.2.130"
-web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"] }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "OffscreenCanvas", "console"] }
 raw-window-handle = "0.6"
 
 # (the web build: tools/build_bevyrender.mjs; quick to build, small enough: lto and opt-level s are for a release)

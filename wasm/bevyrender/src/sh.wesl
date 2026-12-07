@@ -21,7 +21,7 @@
 //   8 heat     the heat picture's bodies (js/nightvision.ts _heatMat, src/nv.rs): v1.x how warm; skinned or not
 //   10 thermal a thermal sight's screen (js/nightvision.ts thermalMaterial): v1 live, zoom, palette, dim; v2.x pmil; t0 the scope
 //              camera's picture, heat (src/thermal.rs), t1 the readout
-//   11 tv      the hangar's televisions (js/highlights.ts mount): v1 live, time; t0 the picture (a view of its own's image, js/bevyview.ts
+//   11 tv      the hangar's televisions (js/highlights.ts mount): v1 live, time, screen (its lines: not the video's); t0 the picture (a view of its own's image, js/bevyview.ts
 //              studioTex: untoned light, its top row first), t1 the graphics over it
 //   9 outline  an evidence outline's shell (js/views.ts outlineMats, src/outline.rs): v1 its push (px), opacity, three's res; v2 its
 //              channel; blended by the largest
@@ -593,11 +593,14 @@ fn tv(in: Out) -> vec4<f32> {
     var c = tone_c(textureSample(t0, s0, vec2(uv.x, 1.0 - uv.y)).rgb) * sh.v[1].x;
     let o = textureSample(t1, s1, uv);
     c = mix(c, o.rgb, o.a);
-    c *= 0.93 + 0.07 * sin(uv.y * 900.0 + sh.v[1].y * 3.0);
-    let d = uv - 0.5;
-    c *= 1.0 - dot(d, d) * 0.6;
+    // (a TV's screen: its lines, darker to the corners, a touch brighter; not the video's, js/highlights.ts exportHere)
+    if (sh.v[1].z > 0.5) {
+        c *= 0.93 + 0.07 * sin(uv.y * 900.0 + sh.v[1].y * 3.0);
+        let d = uv - 0.5;
+        c *= (1.0 - dot(d, d) * 0.6) * 1.08;
+    }
     // (three's toneMapped false, its light written out as it is: un-toned for the tone pass after)
-    return vec4(un_tone(c * 1.08), 1.0);
+    return vec4(un_tone(c), 1.0);
 }
 
 @fragment
