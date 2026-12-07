@@ -43,6 +43,9 @@ module only what changed. Without the flag nothing changes.
   items aren't culled.
 - **Hooks:** an object's `onBeforeRender` (js/framesteps.ts `perView`: a gun's level of detail, the reticle's size) is called as
   it's walked.
+- **Clip planes:** a material's `clippingPlanes` (one, as the game uses them: the gun's parts cut at a sight's glass) is sent in
+  view space with the item (`p[32..35]`, from the camera's inverse for that pass). The light-grid material's `clip` discards
+  what's on its far side.
 
 ## The passes over the frame
 
@@ -108,6 +111,15 @@ The goggles' IR illuminator is a spotlight on the level (three's `lgNv` term, `d
 tubes went without MSAA too). The depths are read by comparisons, halving the range twenty times: naga gives GLSL a depth texture
 only as a shadow sampler, and a plain read of it doesn't compile (or, as a float texture, reads 0 on SwiftShader).
 
+A thermal sight (`src/thermal.rs`, `src/thermal.wesl`, js/render.ts `_renderPip`'s thermal branch): the scope camera draws the
+level as usual, and while its sight is thermal (`OP_SCOPE`'s 22nd number) it has a `ThScope`. A pass on it, after the level is
+drawn, writes over its picture what `_heatPass` would: heat (r) and distance (g: 1 / (1 + d)). The level is cold, worked out from
+its depth: each pixel's place, and its facing from neighbours two texels away (the nearer side, so no slope across an edge).
+That gives `_heatMat`'s 0.16, ± 0.04 by how the surface faces up, plus its mottle. The bodies and hot spots come from a heat
+camera of the scope's own (order −5, layer 3, 512², the scope's transform and lens), where they're no farther than the level
+there. The scope camera's depth is made bindable for it (MSAA is off on it). The sight's screen is `ShMat`'s thermal program,
+fed the scope's picture (`SCOPE_TEX`) and the readout's canvas. It's drawn every frame, where three draws every other frame.
+
 Not ported: the heat pass every other frame (it's every frame), a reflex sight's window and a scope's lens in the distance
 picture (the whole gun is near), the room's slow mottle and the faces' tilt in the heat (it's flat).
 
@@ -115,7 +127,7 @@ picture (the whole gun is near), the room's slow mottle and the faces' tilt in t
 
 | Picture | How |
 |---|---|
-| A scope's (js/render.ts `_renderPip`) | `src/scope.rs`: a camera of the module's (order −2) into a 512² image while the scope's looked through (`OP_SCOPE`: from `_renderPip`'s camera, the level camera's fog stretched by the power, its ambient and background). The lens's ShaderMaterial is ported (`ShMat`'s pip program in `src/sh.wesl`: js/bevyview.ts `pipMat` sends its uniforms; the material is marked `userData.bevy = 'pip'`). Not yet: a thermal sight's screen. |
+| A scope's (js/render.ts `_renderPip`) | `src/scope.rs`: a camera of the module's (order −2) into a 512² image while the scope's looked through (`OP_SCOPE`: from `_renderPip`'s camera, the level camera's fog stretched by the power, its ambient and background). The lens's ShaderMaterial is ported (`ShMat`'s pip program in `src/sh.wesl`: js/bevyview.ts `pipMat` sends its uniforms; the material is marked `userData.bevy = 'pip'`). A thermal sight's is heat: see above. |
 | A screen's feed (js/render.ts `drawView`: js/space.ts the door camera's) | A camera of the module's (order −3) into an image the size of the target, registered as the target's texture's id (`view_target`, made as soon as the view's first asked for, so the materials showing it find it); `OP_VIEW` places it the frames it's asked for, and it's off the others (its picture kept). The materials that show a view put their items on layer 5, which the level's camera sees and the views' don't (a screen in its own picture would be read and drawn into at once). The image's top row is first, a target's bottom: such a material's v is flipped. |
 
 Two things the frame needs from three's path that aren't drawing: `levelBefore`/`levelAfter` round the draw (js/proxydraw.ts brings
@@ -202,8 +214,12 @@ programs:
 | reticle | js/viewmodel.ts, a red dot's | clipped to the sight's glass (`bevyMask`), capped at 0.95 before un-toning; drawn last (`depth_bias`) |
 | cone | js/render.ts, a weapon light's beam | cut by its spotlight's shadow from Bevy's clustered lights (the light at the apex); additive in display space, converted assuming a 0.15 background |
 | streaks, rush | js/shipmodel.ts, the warp's lines | on the far plane when `bevySky` |
+| thermal | js/nightvision.ts `thermalMaterial`, a thermal sight's screen | the scope's heat picture (y flipped), the readout unflipped |
 
-Three's ShaderMaterials aren't toned and Bevy tones once in a pass, so each program un-tones what it outputs. Three's additive
+Three's ShaderMaterials aren't toned and Bevy tones once in a pass, so each program un-tones what it outputs. `un_tone` undoes
+both halves of the tone curve: the shoulder and its mix towards grey. A colour too saturated to come through that mix at its
+brightness (the thermal cross's full red) is dimmed to the brightest it can be while keeping its hue, instead of being toned to
+white. Three's additive
 blends happen in display space; these are converted back to linear.
 
 Against three (scratch/bevy/ref): the window, the reticle, the beam's shadow cut and brightness, the warp streaks, the ship's
@@ -221,7 +237,6 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 - **ShaderMaterials not tagged for `sh.wesl`.** The skip label lists their uniforms.
 - Render targets on materials other than the screens' (`texture: Me`: the hangar's and the highlights' pictures).
 - Environment maps and the room's reflection (probes).
-- The thermal sight's picture: it needs a heat camera from the scope.
 - `renderOrder` in general.
 
 ## First run (2026-12-06, headless, software rendering)

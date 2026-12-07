@@ -204,7 +204,7 @@ export const NV = {
   // palette (0 white-hot, 1 black-hot, 2 ironbow), a red cross with a gap and a dot, the readout over it (osd), a faint
   // scanline; and as far faded in as you're looking into it (live)
   thermalMaterial(osd: THREE.Texture) {
-    return new THREE.ShaderMaterial({ toneMapped: false,
+    const m = new THREE.ShaderMaterial({ toneMapped: false,
       uniforms: { map: { value: null }, osd: { value: osd }, live: { value: 0 }, eye: { value: new THREE.Vector2() }, pmil: { value: 1 }, zoom: { value: 1 }, pal: { value: 0 }, dim: { value: 1 } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform sampler2D map, osd; uniform float live, zoom, dim, pmil; uniform int pal; varying vec2 vUv;
@@ -225,6 +225,8 @@ export const NV = {
           vec4 o = texture2D(osd, vUv); c = mix(c, o.rgb, o.a);
           gl_FragColor = vec4(c * live * dim, 1.0); // (a screen: its own levels, as they are; dimmed for night vision)
         }` });
+    m.userData.bevy = 'thermal'; // (?gfx=bevy: wasm/bevyrender/src/sh.wesl's thermal program, js/bevyview.ts)
+    return m;
   },
   // (what the heat picture leaves out: a glow, a particle, a beam, a see-through thing that isn't glass; worked out with
   // no arrays made, every frame: a material can turn transparent as it fades)
@@ -401,18 +403,20 @@ export const NV = {
     const w = nv.ir ? nv.spec.ir * THREE.MathUtils.smoothstep(nv.k, 0.75, 1) : 0;
     let ir: number[] | null = null;
     if (w > 0) { const cp = R.camera.position, fw = R._eyeD.set(0, 0, -1).applyQuaternion(R.camera.quaternion); ir = [cp.x, cp.y, cp.z, fw.x, fw.y, fw.z, w]; }
-    let heat: [THREE.Mesh, number][] | null = null, spots: number[][] | null = null;
-    if (sp.thermal) {
-      const hs: [THREE.Mesh, number][] = [], HL = this.HEAT_LAYER;
-      for (const rig of Rig.live) {
-        if (rig.cold || !rig.root.visible) continue;
-        const hi = Math.round((rig.state === 'dead' ? Math.max(0.35, 1 - (rig.deadT || 0) / 420) : 1) * 10);
-        rig.root.traverseVisible((o: any) => { if (o.isMesh && o.layers.isEnabled(HL)) hs.push([o, hi]); });
-      }
-      heat = hs; spots = [];
-      for (const L of [R.muzzleLights, R.blastLights]) for (const l of L) if (l.intensity > 0 && spots.length < 6) spots.push([l.position.x, l.position.y, l.position.z, L === R.blastLights ? 0.6 + l.intensity * 0.25 : 0.1]);
+    const hw = sp.thermal ? this.heatItems() : null;
+    return { u, ir, heat: hw && hw.heat, spots: hw && hw.spots };
+  },
+  // what's warm, for the module (?gfx=bevy: night vision's thermal channel, a thermal sight): each body's meshes on the heat layer, in
+  // tenths of warmth (_heatPass's), and the hot spots (x, y, z, radius)
+  heatItems(): { heat: [THREE.Mesh, number][]; spots: number[][] } {
+    const heat: [THREE.Mesh, number][] = [], HL = this.HEAT_LAYER, spots: number[][] = [];
+    for (const rig of Rig.live) {
+      if (rig.cold || !rig.root.visible) continue;
+      const hi = Math.round((rig.state === 'dead' ? Math.max(0.35, 1 - (rig.deadT || 0) / 420) : 1) * 10);
+      rig.root.traverseVisible((o: any) => { if (o.isMesh && o.layers.isEnabled(HL)) heat.push([o, hi]); });
     }
-    return { u, ir, heat, spots };
+    for (const L of [R.muzzleLights, R.blastLights]) for (const l of L) if (l.intensity > 0 && spots.length < 6) spots.push([l.position.x, l.position.y, l.position.z, L === R.blastLights ? 0.6 + l.intensity * 0.25 : 0.1]);
+    return { heat, spots };
   },
   // and its end, after the gun in your hands is drawn: the tubes' picture onto the screen
   end() { LightGrid.U.lgNv.value.w = 0; this._nvComposite(); },

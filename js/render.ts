@@ -1342,12 +1342,14 @@ export const R = {
     pip.disk.matrixWorld.decompose(sc.position, sc.quaternion, this._pipScale || (this._pipScale = new THREE.Vector3()));
     const d = Math.max(0.03, cam.position.distanceTo(sc.position));
     if (pip.thermal) { // a thermal sight: its sensor's picture of heat, at its widest (the zoom's the screen's: thermalMaterial), 30 times a second (a frame behind: the lag of its processing)
-      if (!pip.heatRT) { pip.heatRT = new THREE.WebGLRenderTarget(288, 288, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); pip.mat.uniforms.map.value = pip.heatRT.texture; }
+      if (!pip.heatRT && !BevyView.on) { pip.heatRT = new THREE.WebGLRenderTarget(288, 288, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); pip.mat.uniforms.map.value = pip.heatRT.texture; }
       pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(this.pipLive || 0, 0.35, 0.8);
       pip.mat.uniforms.dim.value = this.nv && this.nv.k > 0.5 ? NV.NV_DIM * 0.25 : 1; // (its night-vision mode: the screen turned right down, so it doesn't bloom the tubes)
-      if (this.frameNo & 1) return;
+      if (this.frameNo & 1 && !BevyView.on) return;
       sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(pip.r / d)) / pip.mag0; sc.far = this.scopeReach(pip.mag0).far; sc.updateProjectionMatrix();
       pip.mat.uniforms.pmil.value = 0.001 / Math.tan(THREE.MathUtils.degToRad(sc.fov) / 2); // (a mil's share of the screen's radius at the sensor's widest: the windage ticks, times the zoom)
+      // (under ?gfx=bevy: the module's scope camera, its picture heat (wasm/bevyrender/src/thermal.rs), what's warm drawn for it; each frame)
+      if (BevyView.on) { sc.updateMatrixWorld(); BevyView.scope = { m: sc.matrixWorld.elements, fov: sc.fov, near: sc.near, far: sc.far, k: 1, thermal: NV.heatItems() }; return; }
       NV._heatPass(sc, pip.heatRT, false);
       this.renderer.setRenderTarget(null);
       return;
@@ -1734,7 +1736,7 @@ export const R = {
     // the scope's picture: its camera, while you're bringing the gun up or looking through it (frameFeeds; _renderPip sets BevyView.scope)
     BevyView.scope = null;
     const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
-    if (pip) { pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8); if (live > 0.35 && !pip.thermal) this._renderPip(pip); }
+    if (pip) { pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8); if (live > 0.35) this._renderPip(pip); }
     this.levelBefore(); // (as drawLevel: the batches that draw what moves brought up to date, js/proxydraw.ts; the reflection's and the people's shadows' turns)
     const passes: any[] = [{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }];
     if (focus) { const fl = this._focusL || (this._focusL = new THREE.Layers()); fl.set(6); passes.push({ scene: this.scene, cam: this.camera, into: 1, mask: fl }); }

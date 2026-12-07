@@ -39,7 +39,11 @@ const SH_PROGS: Record<string, { prog: number; fill: (m: any, p: Float32Array, t
   streaks: { prog: 4, fill(m, p) { const u = m.uniforms; p.set([u.f.value.x, u.f.value.y, u.f.value.z, u.k.value, u.tm.value], 4); } },
   rush: { prog: 5, fill(m, p) { const u = m.uniforms; p.set([u.f.value.x, u.f.value.y, u.f.value.z, u.k.value], 4); p.set([u.tr.value.x, u.tr.value.y, u.tr.value.z, u.R.value, u.mk.value], 12); } },
   cone: { prog: 3, fill(m, p) { const a = m.userData.bevyApex; if (a) p.set([a.x, a.y, a.z], 4); } },
+  // js/nightvision.ts thermalMaterial: a thermal sight's screen, its picture the module's scope camera's heat (SCOPE_TEX), its readout
+  thermal: { prog: 10, fill(m, p, t) { const u = m.uniforms; p.set([u.live.value, u.zoom.value, u.pal.value, u.dim.value, u.pmil.value], 4); t[0] = SCOPE_TEX; t[1] = u.osd.value; } },
 };
+// (a material's slot showing the module's scope camera's picture: sent as -3)
+const SCOPE_TEX = { isScope: true } as unknown as THREE.Texture;
 
 export const BevyView = {
   on: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search),
@@ -50,7 +54,8 @@ export const BevyView = {
   canvas: null as HTMLCanvasElement | null,
   frameNo: 0,
   post: [0, 1, 0, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down, the blur on the level's frame alone (a focused layer over it); js/render.ts drawBevy)
-  scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number }, // (the scope's camera: js/render.ts _renderPip)
+  // (the scope's camera: js/render.ts _renderPip; a thermal sight's: its picture heat, what's warm drawn in it)
+  scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number; thermal?: { heat: [THREE.Mesh, number][]; spots: number[][] } },
   nv: null as null | { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null }, // (night vision: js/nightvision.ts bevy)
   _nvOff: new Float32Array(45),
   outline: false, // (the evidence outlines this frame: js/render.ts drawBevy, as drawWorld's hasGlow)
@@ -325,7 +330,7 @@ export const BevyView = {
     const pr = SH_PROGS[m.userData.bevy], p = new Float32Array(64), t: (THREE.Texture | null)[] = [null, null, null, null];
     p[0] = pr.prog; const sky = !!m.userData.bevySky; p[1] = sky ? 1 : 0; // (the sky's: on the far plane, tested: fxMat's sky)
     const bias = pr.fill(m, p, t) || 0;
-    const maps = Int32Array.from(t, (x) => this.tex(x));
+    const maps = Int32Array.from(t, (x) => x === SCOPE_TEX ? -3 : this.tex(x));
     const bl = !m.transparent && m.blending === THREE.NormalBlending ? 0 : m.blending === THREE.AdditiveBlending ? 3
       : m.blending === THREE.CustomBlending && m.blendSrc === THREE.OneFactor && m.blendDst === THREE.OneMinusSrcAlphaFactor ? 4 : 1;
     const k = Float32Array.of(bl, m.depthTest || sky ? 1 : 0, m.depthWrite ? 1 : 0, m.side === THREE.DoubleSide ? 1 : m.side === THREE.BackSide ? 2 : 0, m.vertexColors ? 1 : 0, bias, lines ? 1 : 0);
@@ -470,6 +475,7 @@ export const BevyView = {
       this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
     });
     if (NVU && NVU.heat) this.drawHeat(NVU.heat, NVU.spots || [], m);
+    else if (this.scope && this.scope.thermal) this.drawHeat(this.scope.thermal.heat, this.scope.thermal.spots, m);
     this.drawOutline(passes[0].scene, m, m2);
     // the views asked for this frame (OP_VIEW: the target's texture's id, its size, the camera)
     for (const { cam, rt } of this._viewQ) {
@@ -481,7 +487,7 @@ export const BevyView = {
     // the scope's camera (OP_SCOPE): after the level's, whose fog and ambient it takes
     const SC = this.scope;
     this.put(12, SC ? 1 : 0); if (SC) this.putArr(SC.m); else for (let i = 0; i < 16; i++) this.put(0);
-    this.put(SC ? SC.fov : 0, SC ? SC.near : 0, SC ? SC.far : 0, SC ? SC.k : 1);
+    this.put(SC ? SC.fov : 0, SC ? SC.near : 0, SC ? SC.far : 0, SC ? SC.k : 1, SC && SC.thermal ? 1 : 0);
     // what wasn't drawn this frame: hidden; long gone: dropped
     for (const [id, it] of this._items) {
       if (it.seen === this.frameNo) continue;

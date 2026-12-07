@@ -12,6 +12,8 @@
 mod nv;
 mod outline;
 mod sh;
+mod thermal;
+use thermal::{ScopeHeatImage, ThScope, ThermalPlugin};
 use sh::{ShKey, ShMat, ShPlugin, ShU, P_FX, P_HEAT, P_OUT, P_PIP};
 use outline::{Outline, OutlineImage, OutlinePlugin};
 use nv::{HeatImage, Nv, NvLevel, NvPlugin};
@@ -151,7 +153,7 @@ const OP_JOINT_DROP: u32 = 9; // id
 const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off), the blur on the level's camera (1: a focused layer drawn sharp with the hands)
 const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
 const OP_VIEW: u32 = 13; // a view (js/render.ts drawView): the target's texture's id, its width, height, world matrix (16), fov, aspect, near, far
-const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (the scope's camera, setup; its lens sh.wesl's pip program)
+const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch, thermal (its picture heat: src/thermal.rs) (the scope's camera, setup; its lens sh.wesl's pip program)
 const OP_OUTLINE: u32 = 14; // the evidence outlines (src/outline.rs): on, three's res (x, y), the yellow's pulse, the blue's
 const OUT_MAT: u32 = 15_000_100; // (the outline's materials, OUT_MAT + 0..=7: the walls' depth, the silhouette, the yellow bands, the blue: js/bevyview.ts)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
@@ -272,6 +274,7 @@ struct Store {
     skins: HashMap<u32, (Handle<SkinnedMeshInverseBindposes>, Vec<u32>)>,
     cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
     heat_cam: Option<Entity>,
+    scope_heat_cam: Option<Entity>, // (a thermal sight's: src/thermal.rs)
     heat_img: Handle<Image>,
     views: HashMap<u32, (Entity, Handle<Image>, bool)>, // (a view's camera, its image, asked for this frame)
     scope_cam: Option<Entity>,
@@ -340,6 +343,7 @@ impl Host {
             FullscreenMaterialPlugin::<BlurV>::default(),
             FullscreenMaterialPlugin::<Tone>::default(),
             NvPlugin,
+            ThermalPlugin,
             OutlinePlugin,
             ShPlugin,
         ));
@@ -430,13 +434,31 @@ impl Host {
             self.store.mats.insert(HEAT_MAT + i, MatH::Sh(m));
         }
         self.store.heat_cam = Some(hc);
+        // the scope's heat camera (a thermal sight: src/thermal.rs): the heat layer from the scope's place into an image the size of
+        // the scope's, before the scope's camera, which lays it over the level's cold; on while the sight's thermal and looked through
+        let simg_h = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(512, 512, TextureFormat::Rgba16Float, None));
+        let shc = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -5, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: simg_h.clone(), scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection::default()),
+                Msaa::Off,
+                Hdr,
+                Tonemapping::None,
+                RenderLayers::layer(3),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        world.insert_resource(ScopeHeatImage(simg_h));
+        self.store.scope_heat_cam = Some(shc);
         self.store.heat_img = handle;
         // the scope's camera: the level into an image for the lens, on while it's looked through (OP_SCOPE)
         let world = self.app.world_mut();
         let simg = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(512, 512, TextureFormat::Rgba16Float, None));
         let sc = world
             .spawn((
-                Camera3d::default(),
+                Camera3d { depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(), ..default() }, // (its depth read by a thermal sight's pass: src/thermal.rs)
                 Camera { order: -2, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
                 RenderTarget::Image(ImageRenderTarget { handle: simg.clone(), scale_factor: 1.0 }),
                 Projection::Perspective(PerspectiveProjection::default()),
@@ -623,10 +645,31 @@ impl Host {
                 cam.is_active = on;
             }
         }
+        // (a thermal sight: its picture heat, src/thermal.rs; the scope's heat camera on with it, from the same place)
+        let thermal = on && a[21] > 0.5;
+        let tf = gt(&a[1..17]);
+        let proj = Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: 1.0, near: a[18], far: a[19], ..default() });
+        if thermal {
+            e.insert(ThScope { world: tf.to_matrix(), p: Vec4::new(a[18], (a[17].to_radians() * 0.5).tan(), 1.0 / 512.0, 1.0 / 512.0) });
+        } else {
+            e.remove::<ThScope>();
+        }
+        if let Some(shc) = self.store.scope_heat_cam {
+            let mut h = world.entity_mut(shc);
+            if let Some(mut cam) = h.get_mut::<Camera>() {
+                if cam.is_active != thermal {
+                    cam.is_active = thermal;
+                }
+            }
+            if thermal {
+                h.insert((tf, proj.clone()));
+            }
+        }
         if !on {
             return;
         }
-        e.insert((gt(&a[1..17]), Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: 1.0, near: a[18], far: a[19], ..default() })));
+        let mut e = world.entity_mut(sc);
+        e.insert((tf, proj));
         self.follow_level(sc, a[20]);
     }
 
@@ -752,7 +795,7 @@ impl Host {
         for i in 0..16 {
             u.v[i] = Vec4::new(p[i * 4], p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]);
         }
-        let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
+        let tex = |i: i32| if i == -3 { Some(self.store.scope_img.clone()) } else if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() }; // (-3: the scope camera's picture)
         let w = self.store.white.clone();
         let key = ShKey { prog: p[0] as u8, blend: k[0] as u8, depth_test: k[1] > 0.5, depth_write: k[2] > 0.5, side: k[3] as u8, vcol: k[4] > 0.5, lines: k[6] > 0.5 };
         let m = ShMat {
@@ -1102,8 +1145,8 @@ impl Host {
                     self.outline(a);
                 }
                 OP_SCOPE => {
-                    let a = &ops[i..i + 21];
-                    i += 21;
+                    let a = &ops[i..i + 22];
+                    i += 22;
                     self.scope(a);
                 }
                 OP_JOINT => {

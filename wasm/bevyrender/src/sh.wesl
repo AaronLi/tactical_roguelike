@@ -19,6 +19,8 @@
 //              v3 the lit reticle's colour; v4 the point of impact's cell, and whether; t0 the scope camera's picture, t1 the
 //              reticle's, t2 the readout's
 //   8 heat     the heat picture's bodies (js/nightvision.ts _heatMat, src/nv.rs): v1.x how warm; skinned or not
+//   10 thermal a thermal sight's screen (js/nightvision.ts thermalMaterial): v1 live, zoom, palette, dim; v2.x pmil; t0 the scope
+//              camera's picture, heat (src/thermal.rs), t1 the readout
 //   9 outline  an evidence outline's shell (js/views.ts outlineMats, src/outline.rs): v1 its push (px), opacity, three's res; v2 its
 //              channel; blended by the largest
 // Three draws 1 to 5 untoned (no tonemapping_fragment in them); here the tone pass (src/tone.wesl) follows, so what they write is
@@ -40,11 +42,29 @@ struct Sh { v: array<vec4<f32>, 16> };
 
 const K: f32 = 0.76;
 const D: f32 = 0.24;
-fn un_tone(c: vec3<f32>) -> vec3<f32> {
-    let f = max(c.r, max(c.g, c.b));
-    if (f < K) { return c; }
-    let m = D * D / max(1.0 - min(f, 0.999), 1e-3) - D + K;
-    return c * (m / f);
+// (src/tone.wesl bp_tone's inverse: the light that tones to c. Its shoulder takes a brightest channel m to f and mixes a part a of
+// the way to grey f; both undone. A colour too saturated to come out of that mix as bright as it is (a red cross at full) is
+// dimmed to the brightest it can be and keep its hue, rather than toned to white)
+fn tone_m(f: f32) -> f32 { return D * D / max(1.0 - f, 1e-3) - D + K; }
+fn tone_a(f: f32) -> f32 { return 1.0 - 1.0 / (0.15 * (tone_m(f) - f) + 1.0); }
+fn un_tone(c0: vec3<f32>) -> vec3<f32> {
+    let f0 = max(c0.r, max(c0.g, c0.b));
+    if (f0 < K) { return c0; }
+    var f = min(f0, 0.999);
+    var c = c0 * (f / f0);
+    let s = min(c.r, min(c.g, c.b)) / f;
+    if (tone_a(f) > s) {
+        var lo = K;
+        var hi = f;
+        for (var i = 0; i < 12; i++) {
+            let mid = 0.5 * (lo + hi);
+            if (tone_a(mid) > s) { hi = mid; } else { lo = mid; }
+        }
+        c *= lo / f;
+        f = lo;
+    }
+    let a = tone_a(f);
+    return (c - vec3(a * f)) / (1.0 - a) * (tone_m(f) / f);
 }
 
 fn dec(c: vec3<f32>) -> vec3<f32> {
@@ -91,6 +111,7 @@ fn prog() -> i32 {
     @if(SH_P7) { return 7; }
     @if(SH_P8) { return 8; }
     @if(SH_P9) { return 9; }
+    @if(SH_P10) { return 10; }
     return i32(sh.v[0].x);
 }
 
@@ -519,6 +540,42 @@ fn pip(in: Out) -> vec4<f32> {
     return vec4(mix(glass, col, sh.v[1].x), 1.0);
 }
 
+// ---------------------------------------------------------------- 10 a thermal sight's screen
+// the sensor's picture (t0: heat, its pixels kept square: three's 288 across, read at their middles), the middle of it zoomed (digital
+// zoom: coarser as it goes), levelled from the room's temperature to a body's, in a palette (0 white-hot, 1 black-hot, 2 ironbow), a
+// red cross with a gap and a dot, windage ticks, the readout over it (t1), a faint scanline; as far faded in as you're looking into it
+fn iron(t: f32) -> vec3<f32> { return clamp(vec3(1.6 * t - 0.1, 2.2 * t * t - 0.25, 0.55 * sin(3.1416 * t * 1.25) + max(0.0, t - 0.85) * 4.0), vec3(0.0), vec3(1.0)); }
+fn thermal(in: Out) -> vec4<f32> {
+    let uv = in.uv;
+    let live = sh.v[1].x;
+    let zoom = sh.v[1].y;
+    let pal = i32(sh.v[1].z);
+    let dim = sh.v[1].w;
+    let pmil = sh.v[2].x;
+    let p = uv * 2.0 - 1.0;
+    let su = (floor((0.5 + (uv - 0.5) / zoom) * 288.0) + 0.5) / 288.0;
+    let h = textureSample(t0, s0, vec2(su.x, 1.0 - su.y)).r; // (the camera's image: its top row first)
+    let o = textureSample(t1, s1, uv); // (the readout's canvas: the page's textures arrive as three samples them)
+    var t = clamp((h - 0.06) / 0.7, 0.0, 1.0);
+    t = pow(t, 0.75);
+    var c = vec3(t) * 0.95;
+    if (pal == 1) { c = vec3(1.0 - t) * 0.92; } else if (pal == 2) { c = iron(t); }
+    c *= 0.94 + 0.06 * step(0.5, fract(uv.y * 144.0));
+    let ax = abs(p.x);
+    let ay = abs(p.y);
+    let w = 0.008;
+    var cr = select(0.0, 1.0, (ax < w && ay > 0.06 && ay < 0.5) || (ay < w && ax > 0.06 && ax < 0.5) || length(p) < 0.014);
+    let ms = pmil * zoom;
+    let mk = floor(p.x / ms + 0.5);
+    let mbig = step(abs(mk - 5.0 * floor(mk / 5.0)), 0.5);
+    let mx = abs(p.x - mk * ms);
+    if ((mbig > 0.5 || ms > 0.012) && abs(mk) > 0.5 && abs(mk) <= 10.0 && abs(mk * ms) > 0.06 && abs(mk * ms) < 0.5 && mx < w * 0.6 && p.y < 0.0 && -p.y < select(0.025, 0.05, mbig > 0.5)) { cr = max(cr, mix(0.6, 1.0, mbig)); }
+    c = mix(c, vec3(1.0, 0.16, 0.12), cr);
+    c = mix(c, o.rgb, o.a);
+    // (a screen: its own levels as they are (three's toneMapped false, sRGB out): to light, and un-toned for the tone pass after)
+    return vec4(un_tone(dec(c * live * dim)), 1.0);
+}
+
 @fragment
 fn fragment(in: Out) -> @location(0) vec4<f32> {
     let p = prog();
@@ -530,5 +587,6 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
     if (p == 7) { return pip(in); }
     if (p == 8) { return vec4(sh.v[1].x, 1.0 / (1.0 + distance(in.world, view.world_position)), 0.0, 1.0); } // (its heat, its distance as 1 / (1 + d))
     if (p == 9) { return sh.v[2] * sh.v[1].y; } // (its opacity in its channel)
+    if (p == 10) { return thermal(in); }
     return vec4(1.0, 0.0, 1.0, 1.0);
 }
