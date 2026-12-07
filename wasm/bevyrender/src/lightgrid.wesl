@@ -14,6 +14,7 @@ import bevy_pbr::render::{
     mesh_view_bindings::view,
 };
 
+// The grid's numbers (the shared state image's row 2, lib.rs LgWrites) and the material's own (its uniform)
 struct Lg {
     grid: vec4<f32>,  // the map's corner x, z (m), a cell's size, on (0/1)
     size: vec4<f32>,  // W, H (cells), floors, where the lowest floor's layer starts (y)
@@ -24,7 +25,11 @@ struct Lg {
     flags: vec4<f32>, // this material's: painted walls (LG_PAINT), grime (LG_GRIME), a standard material (1; Lambert, Phong 0), kind (0 lit, 1 pbrVertex, 2 rockLit)
     fx: vec4<f32>,    // and: bumps a metre (LG_BUMP, 0 none), how deep (m), the relief's turn of the grid's light (LG_NDIFF, 0 none), roughness in the normal map's alpha (1)
 };
-@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> lg: Lg;
+struct LgM {
+    flags: vec4<f32>,
+    fx: vec4<f32>,
+};
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> lgm: LgM;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var lg_light: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var lg_light_s: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var lg_dir: texture_2d<f32>;
@@ -34,7 +39,12 @@ struct Lg {
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var lg_ao: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var lg_ao_s: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var lg_top: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(110) var lg_caps: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var lg_caps: texture_2d<f32>; // (the shared state: rows 0, 1 the people's capsules, row 2 the grid's numbers)
+fn lg_load() -> Lg {
+    let r = 2;
+    return Lg(textureLoad(lg_caps, vec2<i32>(0, r), 0), textureLoad(lg_caps, vec2<i32>(1, r), 0), textureLoad(lg_caps, vec2<i32>(2, r), 0),
+        textureLoad(lg_caps, vec2<i32>(3, r), 0), textureLoad(lg_caps, vec2<i32>(4, r), 0), textureLoad(lg_caps, vec2<i32>(5, r), 0), lgm.flags, lgm.fx);
+}
 
 // three's BRDF_GGX: Schlick's Fresnel (f90 1), the Smith-correlated visibility, GGX's distribution (a2: roughness to the fourth)
 fn lg_ggx(l: vec3<f32>, v: vec3<f32>, n: vec3<f32>, a2: f32, f0: vec3<f32>) -> vec3<f32> {
@@ -69,6 +79,7 @@ fn lg_fbm(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    let lg = lg_load();
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // a gun's own occlusion (js/gunao.ts aOcc, and a moving part's share as it's placed: vOcc), in an opaque mesh's vertex colours'
     // alpha, as 1 - it (js/bevyview.ts upload): read before the alpha's set to 1

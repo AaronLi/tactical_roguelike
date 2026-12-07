@@ -162,14 +162,10 @@ const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbe
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
 
+/// A lit material's own numbers: its flags (painted walls, grime, standard, kind) and its surface's defines (bumps, their depth,
+/// the relief's turn, roughness in the normal map). The grid's own numbers are in the shared state image (LgState), not here.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Reflect, ShaderType)]
 pub struct LgParams {
-    grid: Vec4,
-    size: Vec4,
-    band: Vec4,
-    ao: Vec4,
-    misc: Vec4,
-    lamp: Vec4,
     flags: Vec4,
     fx: Vec4,
 }
@@ -189,39 +185,56 @@ pub struct Lg {
     #[texture(107)]
     #[sampler(108)]
     ao: Handle<Image>,
-    // the lamps (js/lightgrid.ts lgTop: each cell's four lamps by number, then the lamps), and the people's capsules (LgCaps), read
+    // the lamps (js/lightgrid.ts lgTop: each cell's four lamps by number, then the lamps), and the shared state (LgWrites: the people's capsules, the grid's numbers), read
     // texel by texel: the lamps' highlight and the people's shadows
     #[texture(109, sample_type = "float", filterable = false)]
     top: Handle<Image>,
     #[texture(110, sample_type = "float", filterable = false)]
-    caps: Handle<Image>,
+    state: Handle<Image>,
 }
 
-/// The people's shadows' capsules (js/entshadows.ts, js/bevyview.ts grid): a 49 × 2 float image, the capsules' ends (rows 0 and 1:
-/// a, with its radius in w; b), and in column 48 how many (row 0) and the level's camera's lens (row 1: its projection's [1][1], so
-/// the shader tells the level's drawing from the hands': three's lgLevel). Written in place on the GPU when it changes (write_caps):
-/// the materials' bind groups keep the one texture.
-#[derive(Resource, Clone, ExtractResource)]
-#[extract_app(RenderApp)]
-struct LgCaps {
+/// The grid as every lit material shares it, written in place on the GPU (write_grid), so no material's bind group is made again
+/// when it changes: the state image (49 × 3 floats: the people's capsules' ends, rows 0 and 1 (a, its radius in w; b), column 48
+/// how many (row 0) and the level's camera's near plane (row 1: the shader tells the level's drawing from the hands' by it, three's
+/// lgLevel); row 2 the grid's numbers (grid, size, band, ao, misc, lamp: STATE_ROW's six texels)), and the grid's textures when
+/// they're rewritten at the same size (a door opening: the light and direction every frame while it moves). Slots: 0..5 the
+/// textures (light, direction, paint, occlusion, lamps), 5 the state.
+#[derive(Clone)]
+struct GridWrite {
     img: Handle<Image>,
     data: Arc<Vec<u8>>,
+    w: u32,
+    h: u32,
+    bpp: u32,
     ver: u32,
 }
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+struct LgWrites {
+    w: [Option<GridWrite>; 6],
+}
 const CAPS_W: u32 = 49;
-fn write_caps(caps: Option<Res<LgCaps>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>, mut last: Local<u32>) {
-    let Some(c) = caps else { return };
-    if c.ver == *last {
-        return;
+const STATE_H: u32 = 3;
+const STATE_ROW: usize = 2;
+fn write_grid(gw: Option<Res<LgWrites>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>, mut last: Local<[u32; 6]>) {
+    let Some(gw) = gw else { return };
+    for (k, w) in gw.w.iter().enumerate() {
+        let Some(w) = w else { continue };
+        if w.ver == last[k] {
+            continue;
+        }
+        let Some(gi) = images.get(w.img.id()) else { continue }; // (not on the GPU yet: the next frame)
+        if gi.texture_descriptor.size.width != w.w || gi.texture_descriptor.size.height != w.h {
+            continue; // (the image made again at another size since: it has its data)
+        }
+        queue.write_texture(
+            TexelCopyTextureInfo { texture: &gi.texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+            &w.data,
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w.w * w.bpp), rows_per_image: None },
+            Extent3d { width: w.w, height: w.h, depth_or_array_layers: 1 },
+        );
+        last[k] = w.ver;
     }
-    let Some(gi) = images.get(c.img.id()) else { return }; // (not on the GPU yet: the next frame)
-    queue.write_texture(
-        TexelCopyTextureInfo { texture: &gi.texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
-        &c.data,
-        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(CAPS_W * 16), rows_per_image: None },
-        Extent3d { width: CAPS_W, height: 2, depth_or_array_layers: 1 },
-    );
-    *last = c.ver;
 }
 impl MaterialExtension for Lg {
     fn fragment_shader() -> ShaderRef {
@@ -242,13 +255,16 @@ enum MatH {
     Fx(Handle<FxMat>),
 }
 
-/// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
+/// The grid's textures (light, direction, paint, occlusion, lamps), each one's size and format as made, and the state image and
+/// its floats (LgWrites), the same for every lit material.
 #[derive(Default)]
 struct Grid {
     images: [Option<Handle<Image>>; 5],
-    caps: Option<Handle<Image>>,
-    caps_ver: u32,
-    p: LgParams,
+    dims: [(u32, u32, u32); 5],
+    state: Option<Handle<Image>>,
+    st: Vec<f32>,
+    vers: [u32; 6],
+    writes: LgWrites,
 }
 
 #[derive(Default)]
@@ -321,9 +337,9 @@ impl Host {
         // into the multisampled texture the hands draw over; without it they drew over the level as it was before its outlines and fisheye)
         app.add_plugins(bevy::post_process::msaa_writeback::MsaaWritebackPlugin);
         app.add_plugins(MaterialPlugin::<LgMat>::default());
-        app.add_plugins(ExtractResourcePlugin::<LgCaps>::default());
+        app.add_plugins(ExtractResourcePlugin::<LgWrites>::default());
         if let Some(ra) = app.get_sub_app_mut(RenderApp) {
-            ra.add_systems(Render, write_caps.in_set(RenderSystems::PrepareResources));
+            ra.add_systems(Render, write_grid.in_set(RenderSystems::PrepareResources));
         }
         app.add_plugins((
             FullscreenMaterialPlugin::<Fish>::default(),
@@ -921,9 +937,24 @@ impl Host {
             min_filter: filt,
             ..default()
         });
+        let slot = slot as usize;
+        let bpp = match fmt { 1 => 8, 2 => 16, _ => 4 };
+        // (the same size and format as it has: written in place, every material keeping it as it is; else made again, and every lit
+        // material given it)
+        let g = &mut self.store.grid;
+        if let Some(hd) = g.images[slot].clone() {
+            if g.dims[slot] == (w, h, fmt) {
+                g.vers[slot] += 1;
+                g.writes.w[slot] = Some(GridWrite { img: hd, data: Arc::new(img.data.unwrap_or_default()), w, h, bpp, ver: g.vers[slot] });
+                let wr = g.writes.clone();
+                self.app.world_mut().insert_resource(wr);
+                return;
+            }
+        }
+        g.dims[slot] = (w, h, fmt);
+        g.writes.w[slot] = None;
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
-        let slot = slot as usize;
         match &self.store.grid.images[slot] {
             Some(hd) => {
                 let _ = images.insert(hd.id(), img);
@@ -933,25 +964,27 @@ impl Host {
         self.lg_refresh();
     }
 
-    /// The grid's numbers (Lg's grid, size, band, ao, misc, lamp: 24).
+    /// The grid's numbers (grid, size, band, ao, misc, lamp: 24), into the state image's row 2.
     pub fn grid_params(&mut self, p: &[f32]) {
-        let v = |i: usize| Vec4::new(p[i], p[i + 1], p[i + 2], p[i + 3]);
-        let np = LgParams { grid: v(0), size: v(4), band: v(8), ao: v(12), misc: v(16), lamp: v(20), flags: Vec4::ZERO, fx: Vec4::ZERO };
-        if np == self.store.grid.p {
-            return;
-        }
-        self.store.grid.p = np;
-        self.lg_refresh();
+        self.grid_state(|st| st[STATE_ROW * CAPS_W as usize * 4..][..24].copy_from_slice(&p[..24]));
     }
-    /// The people's capsules (LgCaps: 49 × 2 texels of 4 floats, rows a then b), when they've changed.
+    /// The people's capsules (49 × 2 texels of 4 floats, rows a then b), when they've changed.
     pub fn grid_caps(&mut self, p: &[f32]) {
-        if self.store.grid.caps.is_none() {
+        let n = (CAPS_W * 2 * 4) as usize;
+        self.grid_state(|st| st[..n].copy_from_slice(&p[..n]));
+    }
+    /// The state image's floats changed by f, then written in place.
+    fn grid_state(&mut self, f: impl FnOnce(&mut [f32])) {
+        if self.store.grid.state.is_none() {
             let _ = self.lg_ext([Vec4::ZERO; 2]); // (the image made)
         }
-        let img = self.store.grid.caps.clone().unwrap();
-        self.store.grid.caps_ver += 1;
-        let data: Vec<u8> = p.iter().take((CAPS_W * 2 * 4) as usize).flat_map(|f| f.to_le_bytes()).collect();
-        self.app.world_mut().insert_resource(LgCaps { img, data: Arc::new(data), ver: self.store.grid.caps_ver });
+        let g = &mut self.store.grid;
+        f(&mut g.st);
+        g.vers[5] += 1;
+        let data: Vec<u8> = g.st.iter().flat_map(|f| f.to_le_bytes()).collect();
+        g.writes.w[5] = Some(GridWrite { img: g.state.clone().unwrap(), data: Arc::new(data), w: CAPS_W, h: STATE_H, bpp: 16, ver: g.vers[5] });
+        let wr = g.writes.clone();
+        self.app.world_mut().insert_resource(wr);
     }
     pub fn drop_material(&mut self, id: u32) {
         self.store.mats.remove(&id);
@@ -1145,10 +1178,11 @@ impl Host {
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
         let g = &mut self.store.grid;
-        if g.caps.is_none() {
-            let mut img = Image::new_fill(Extent3d { width: CAPS_W, height: 2, depth_or_array_layers: 1 }, TextureDimension::D2, &[0u8; 16], TextureFormat::Rgba32Float, RenderAssetUsages::RENDER_WORLD);
+        if g.state.is_none() {
+            let mut img = Image::new_fill(Extent3d { width: CAPS_W, height: STATE_H, depth_or_array_layers: 1 }, TextureDimension::D2, &[0u8; 16], TextureFormat::Rgba32Float, RenderAssetUsages::RENDER_WORLD);
             img.sampler = ImageSampler::nearest();
-            g.caps = Some(images.add(img));
+            g.state = Some(images.add(img));
+            g.st = vec![0.0; (CAPS_W * STATE_H * 4) as usize];
         }
         for i in 0..5 {
             if g.images[i].is_none() {
@@ -1162,9 +1196,9 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        Lg { p: LgParams { flags: flags[0], fx: flags[1], ..g.p }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), caps: g.caps.clone().unwrap() }
+        Lg { p: LgParams { flags: flags[0], fx: flags[1] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap() }
     }
-    /// Every lit material given the grid as it is now (its textures replaced, or its numbers changed).
+    /// Every lit material given the grid as it is now (a texture made again at another size or format).
     fn lg_refresh(&mut self) {
         let lits: Vec<(Handle<LgMat>, [Vec4; 2])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
         if lits.is_empty() {

@@ -151,14 +151,18 @@ Materials of the kinds `lit` and `litNoEnv` (js/matkind.ts) become `ExtendedMate
 (`wasm/bevyrender/src/lightgrid.wesl`, a WESL port of js/lightgrid.ts's FS_PAINT and FS_BODY). It carries the grid's light from
 the two slabs a surface is between, turned by the light's direction; the occlusion (baked or the floor plan's open share) on that
 light and on the fill (`diffuse_occlusion`); the residents' paint (`LG_PAINT`); and the grime (`LG_GRIME`, standard materials only).
-The grid's textures (light and direction as half floats, the paint, the occlusion) and its numbers are sent when they change;
-every lit material is then given them again. A door opening rewrites the light textures every frame while it moves.
+The grid is shared, not copied into each material. Each lit material's own uniform holds only its flags and its surface's
+defines (two vec4s). The grid's numbers sit in row 2 of a shared 49×3 float state image, next to the people's capsules (rows 0
+and 1), and the shader reads them with `textureLoad`. When a grid texture is sent again at the same size and format (a door opening
+rewrites the light and direction every frame while it moves), it's written in place on the GPU (`LgWrites`, the `write_grid`
+render system), so no material is rebuilt. Only a texture made again at another size (a new level) gives every lit material the
+new image.
 
 The rest of js/lightgrid.ts:
 
 - **The lamps' highlight.** The cell's four lamps from `lgTop` each give three's GGX highlight.
-- **The people's shadows.** Their capsules (js/entshadows.ts) go in a 49×2 float texture that a render system rewrites in place
-  each frame (`LgCaps`, `RenderQueue::write_texture`), so no material is rebuilt. They draw only on the level's pass: the hands'
+- **The people's shadows.** Their capsules (js/entshadows.ts) go in the state image's first two rows, written in place when
+  they change. They draw only on the level's pass: the hands'
   camera has its near plane 0.999 times the level's, and the shader tells the two apart by it.
 - **A gun's own occlusion** (aOcc) goes in the vertex colour's alpha.
 - **The material's defines** come in a second vec4 (`fx`):
