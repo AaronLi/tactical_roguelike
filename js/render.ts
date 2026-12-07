@@ -725,6 +725,7 @@ export const R = {
         vertexShader: 'uniform mat4 shMat; varying vec3 vC, vN, vV; varying vec4 vS; void main() { vC = color; vN = normalMatrix * normal; vec4 q = modelViewMatrix * vec4(position, 1.0); vV = -q.xyz; vS = shMat * modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * q; }',
         fragmentShader: 'uniform sampler2DShadow shMap; varying vec3 vC, vN, vV; varying vec4 vS; void main() { vec3 s = vS.xyz / vS.w; if (texture(shMap, s) < 0.5) discard; float a = abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(vC * a * a * a * 0.11, 1.0); }' }));
       const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserDotTex, color: 0xfff4e0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+      cone.material.userData.bevy = 'cone'; cone.material.userData.bevyApex = cone.position; // (?gfx=bevy: js/bevyview.ts SH_PROGS, its light found by where it is)
       cone.visible = lamp.visible = false; cone.frustumCulled = false; this.scene.add(cone, lamp); this.cones.push({ cone, lamp });
     }
     this.pLasers = [];
@@ -749,7 +750,7 @@ export const R = {
     const len = 9 * k, r = len * Math.tan(0.3), at = _tv.subVectors(this.camera.position, pos).normalize().dot(dir); // (at: how nearly it's pointing at you)
     C.cone.position.copy(pos); C.cone.quaternion.setFromUnitVectors(_tv2.set(0, -1, 0), _tv.copy(dir)); C.cone.scale.set(r, len, r);
     // (the beam is cut by its own light's shadow: bound here, as the light's picked; its map is made the first time it's drawn, so the beam waits for it)
-    const cu = C.cone.material.uniforms; cu.shMat.value = s.shadow.matrix; cu.shMap.value = s.shadow.map ? s.shadow.map.depthTexture : null; C.cone.visible = !!cu.shMap.value;
+    const cu = C.cone.material.uniforms; cu.shMat.value = s.shadow.matrix; cu.shMap.value = s.shadow.map ? s.shadow.map.depthTexture : null; C.cone.visible = !!cu.shMap.value || BevyView.on; // (Bevy's: its own light's shadow, in the shader)
     C.lamp.position.copy(pos).addScaledVector(dir, 0.02); C.lamp.scale.setScalar(0.1 + 0.5 * k * Math.max(0, at) ** 3); C.lamp.visible = seen;
   },
   // a laser from a to b (where it lands), red or green: a faint beam and a bright dot

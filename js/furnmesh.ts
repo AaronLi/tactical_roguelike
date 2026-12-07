@@ -32,7 +32,7 @@ export const FurnMesh = (() => {
     // (its pictures sampled as written, sRGB, mixed with the colours below as they're written, and the result turned
     // linear at the end: js/util.ts)
     const [sky, near] = S.outsidePaint(rnd, mkView);
-    return new THREE.ShaderMaterial({
+    const m = new THREE.ShaderMaterial({
       uniforms: { sky: { value: sky }, near: { value: near }, drop: { value: drop } },
       vertexShader: `
         varying vec3 vW; varying vec3 vN;
@@ -83,6 +83,8 @@ export const FurnMesh = (() => {
           gl_FragColor = linearToOutputTexel(vec4(pow(col * 0.9 + vec3(0.02, 0.025, 0.035) + fres * 0.06, vec3(2.2)), 1.0));
         }`,
     });
+    m.userData.bevy = 'window'; // (?gfx=bevy draws it as its port: js/bevyview.ts SH_PROGS, wasm/bevyrender/src/sh.wesl)
+    return m;
   }
 
 

@@ -96,6 +96,7 @@ export const Viewmodel = (() => {
       uniforms: u, vertexShader: RETICLE_VERT, fragmentShader: RETICLE_FRAG, transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false, toneMapped: false,
       stencilWrite: true, stencilRef: 1, stencilFunc: T.EqualStencilFunc, stencilFail: T.KeepStencilOp, stencilZFail: T.KeepStencilOp, stencilZPass: T.KeepStencilOp,
     });
+    mat.userData.bevy = 'reticle'; mat.userData.bevyMask = { mesh: mask, round: !!o.round, w: o.w, h: o.h }; // (?gfx=bevy: js/bevyview.ts SH_PROGS, the stencil as a shape)
     const ret = new T.Mesh(new T.PlaneGeometry(1, 1), mat);
     ret.position.set(0, o.y, -(o.f + RETICLE_D));
     ret.renderOrder = 21;

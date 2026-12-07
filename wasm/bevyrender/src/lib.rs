@@ -13,7 +13,9 @@ mod nv;
 mod scope;
 mod outline;
 mod fx;
+mod sh;
 use scope::{PipMat, PipU, ScopePlugin};
+use sh::{ShKey, ShMat, ShPlugin, ShU};
 use fx::{FxKey, FxMat, FxPlugin, FxU};
 use outline::{Outline, OutlineImage, OutlineMat, OutlinePlugin, OutlineU};
 use nv::{HeatImage, HeatMat, Nv, NvLevel, NvPlugin};
@@ -195,6 +197,7 @@ enum MatH {
     Lg(Handle<LgMat>, Vec4),
     Heat(Handle<HeatMat>),
     Pip(Handle<PipMat>),
+    Sh(Handle<ShMat>),
     Out(Handle<OutlineMat>),
     Fx(Handle<FxMat>),
 }
@@ -285,6 +288,7 @@ impl Host {
             ScopePlugin,
             OutlinePlugin,
             FxPlugin,
+            ShPlugin,
         ));
         bevy::asset::embedded_asset!(app, "fish.wesl");
         bevy::asset::embedded_asset!(app, "blur_h.wesl");
@@ -676,6 +680,37 @@ impl Host {
             _ => {
                 let h = mats.add(m);
                 self.store.mats.insert(id, MatH::Fx(h));
+            }
+        }
+    }
+
+    /// One of the game's own shaders, ported (src/sh.rs, src/sh.wesl): its 16 vec4s (v[0].x the program), its four textures (-1:
+    /// none) and k: blend (0 none, 1 normal, 3 additive, 4 premultiplied), depth test, depth write, side, vertex colours, sort bias, lines (an fx_mesh).
+    pub fn sh_material(&mut self, id: u32, p: &[f32], maps: &[i32], k: &[f32]) {
+        let mut u = ShU::default();
+        for i in 0..16 {
+            u.v[i] = Vec4::new(p[i * 4], p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]);
+        }
+        let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
+        let w = self.store.white.clone();
+        let key = ShKey { blend: k[0] as u8, depth_test: k[1] > 0.5, depth_write: k[2] > 0.5, side: k[3] as u8, vcol: k[4] > 0.5, lines: k[6] > 0.5 };
+        let m = ShMat {
+            u,
+            t0: tex(maps[0]).unwrap_or(w.clone()),
+            t1: tex(maps[1]).unwrap_or(w.clone()),
+            t2: tex(maps[2]).unwrap_or(w.clone()),
+            t3: tex(maps[3]).unwrap_or(w),
+            key,
+            bias: k[5],
+        };
+        let mut mats = self.app.world_mut().resource_mut::<Assets<ShMat>>();
+        match self.store.mats.get(&id) {
+            Some(MatH::Sh(h)) => {
+                let _ = mats.insert(h.id(), m);
+            }
+            _ => {
+                let h = mats.add(m);
+                self.store.mats.insert(id, MatH::Sh(h));
             }
         }
     }
@@ -1130,7 +1165,7 @@ impl Host {
         };
         let mut em = world.entity_mut(e);
         em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
-        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>, MeshMaterial3d<OutlineMat>, MeshMaterial3d<FxMat>)>();
+        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>, MeshMaterial3d<OutlineMat>, MeshMaterial3d<FxMat>, MeshMaterial3d<ShMat>)>();
         match mat {
             MatH::Std(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Lg(h, _) => { em.insert(MeshMaterial3d(h)); }
@@ -1138,6 +1173,7 @@ impl Host {
             MatH::Pip(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Out(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Fx(h) => { em.insert(MeshMaterial3d(h)); }
+            MatH::Sh(h) => { em.insert(MeshMaterial3d(h)); }
         }
         if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }
         if flags & 2 == 0 { em.insert(NotShadowReceiver); } else { em.remove::<NotShadowReceiver>(); }

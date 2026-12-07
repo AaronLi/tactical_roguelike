@@ -11,6 +11,36 @@
 // What it can't draw yet is skipped and counted (BevyView.skipped): three's ShaderMaterials (the game's own shaders), sprites,
 // points, lines, skinned meshes, render targets used as textures.
 import { MatKind } from './matkind.js';
+// The ported shaders (wasm/bevyrender/src/sh.wesl): a program's number and how its numbers (p: 16 vec4s, p[0] the program) and
+// textures (t: four) come from three's material; it returns the transparent sort's bias, if any. A material is given one by its
+// maker: m.userData.bevy = the program's name.
+let _v: THREE.Vector3, _ax: THREE.Vector3, _ay: THREE.Vector3, _az: THREE.Vector3; // (made the first time: THREE is there by then)
+const SH_PROGS: Record<string, { prog: number; fill: (m: any, p: Float32Array, t: (THREE.Texture | null)[]) => number | void }> = {
+  // js/furnmesh.ts outsideMaterial
+  window: { prog: 1, fill(m, p, t) { const u = m.uniforms; p[4] = u.drop.value; t[0] = u.sky.value; t[1] = u.near.value; } },
+  // js/viewmodel.ts reflex: the dot, and its sight's glass (three's stencil mask: userData.bevyMask, its shape) as a shape to pass
+  // through; drawn after the gun (three's renderOrder 21)
+  reticle: { prog: 2, fill(m, p) {
+    const u = m.uniforms, mk = m.userData.bevyMask;
+    p.set([u.pxPerTan.value, u.spanPx.value, u.dotMOA.value, u.ringMOA.value, u.ticks.value, u.holo.value, u.t.value, u.nvDim.value], 4);
+    p.set([u.col.value.x, u.col.value.y, u.col.value.z, 0, u.core.value.x, u.core.value.y, u.core.value.z, 0], 12);
+    if (mk && mk.mesh) {
+      if (!_v) { _v = new THREE.Vector3(); _ax = new THREE.Vector3(); _ay = new THREE.Vector3(); _az = new THREE.Vector3(); }
+      const w = mk.mesh.matrixWorld; w.extractBasis(_ax, _ay, _az); _v.setFromMatrixPosition(w);
+      const sx = _ax.length(), sy = _ay.length();
+      p.set([_v.x, _v.y, _v.z, mk.round ? 1 : 0], 20);
+      _ax.normalize(); _ay.normalize(); _az.normalize();
+      p.set([_ax.x, _ax.y, _ax.z, mk.w / 2 * sx, _ay.x, _ay.y, _ay.z, (mk.round ? mk.w : mk.h) / 2 * sy, _az.x, _az.y, _az.z, 0], 24);
+    }
+    return 1000;
+  } },
+  // js/render.ts tacLight: a weapon light's beam, cut by its light's shadow (Bevy's spot light at its apex: the cone's origin)
+  // js/shipmodel.ts stars: the drive's smear of the stars, and the motes going by (lines; the sky's: userData.bevySky)
+  streaks: { prog: 4, fill(m, p) { const u = m.uniforms; p.set([u.f.value.x, u.f.value.y, u.f.value.z, u.k.value, u.tm.value], 4); } },
+  rush: { prog: 5, fill(m, p) { const u = m.uniforms; p.set([u.f.value.x, u.f.value.y, u.f.value.z, u.k.value], 4); p.set([u.tr.value.x, u.tr.value.y, u.tr.value.z, u.R.value, u.mk.value], 12); } },
+  cone: { prog: 3, fill(m, p) { const a = m.userData.bevyApex; if (a) p.set([a.x, a.y, a.z], 4); } },
+};
+
 export const BevyView = {
   on: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search),
   webgpu: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search) && /[?&]webgpu(&|$)/.test(location.search),
@@ -185,24 +215,28 @@ export const BevyView = {
   // three's material as Bevy's standard one's numbers (wasm/bevyrender/src/lib.rs Host::material), or null: not drawable here
   // (tint: a BatchedMesh's piece's own colour, setColorAt: the material's colour times it, a material of its own for each colour)
   _tints: new WeakMap<THREE.Material, Map<number, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>>(),
-  material(m: any, tint?: THREE.Color): number {
+  // (alpha, slot: an instance's own fade, a smoke puff's (js/smokefx.ts: aAlpha), the opacity times it, in a material of the
+  // instance's (slot: its index) rather than the colour's, its numbers changed as the instance's do)
+  material(m: any, tint?: THREE.Color, alpha?: number, slot?: number): number {
     if (!m || m.visible === false || m.colorWrite === false) return -1;
     if (m.isShaderMaterial && m.userData && m.userData.bevy === 'pip') return this.pipMat(m);
+    if (m.isShaderMaterial && m.userData && SH_PROGS[m.userData.bevy]) return this.shMat(m);
     if (m.isShaderMaterial || m.isRawShaderMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial || m.isShadowMaterial || m.isSpriteMaterial || m.isPointsMaterial || m.isLineBasicMaterial) {
-      this.skip('material: ' + (m.type || 'shader') + (m.name ? ' ' + m.name : ''));
+      this.skip('material: ' + (m.type || 'shader') + (m.name ? ' ' + m.name : '') + (m.uniforms ? ' {' + Object.keys(m.uniforms).slice(0, 4).join(',') + '}' : '')); // (its uniforms: which shader it is)
       return -1;
     }
-    let mi = tint ? undefined : this._mat.get(m);
-    if (tint) {
+    const own = !!tint || slot !== undefined;
+    let mi = own ? undefined : this._mat.get(m);
+    if (own) {
       let tm = this._tints.get(m);
       if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
-      const k = tint.getHex();
+      const k = slot !== undefined ? -1 - slot : tint!.getHex();
       mi = tm.get(k);
       if (!mi) { mi = { id: this._next++, p: new Float32Array(27), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
     } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(27), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
     const p = new Float32Array(27), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
-    p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = m.transparent ? m.opacity : 1;
+    p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = (m.transparent ? m.opacity : 1) * (alpha === undefined ? 1 : alpha);
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
     if (e) { p[4] = e.r * ei; p[5] = e.g * ei; p[6] = e.b * ei; }
     if (m.isMeshStandardMaterial) { p[7] = m.roughness; p[8] = m.metalness; }
@@ -247,6 +281,27 @@ export const BevyView = {
     if (maps[0] !== pi.maps[0] || maps[1] !== pi.maps[1]) same = false;
     if (!same) { pi.p = p; pi.maps = maps; this.host.pip_material(pi.id, p, maps); }
     return pi.id;
+  },
+
+  // the game's own shaders, ported (wasm/bevyrender/src/sh.wesl): a material tagged userData.bevy with a program's name (SH_PROGS,
+  // below) is sent as that program's numbers and textures, with three's blending, depth test and write, side
+  _shM: new WeakMap<object, { id: number; p: Float32Array; maps: Int32Array; k: Float32Array }>(),
+  shMat(m: any, lines = false): number {
+    let si = this._shM.get(m);
+    if (!si) { si = { id: this.id(m), p: new Float32Array(64).fill(NaN), maps: new Int32Array(4).fill(-2), k: new Float32Array(7).fill(NaN) }; this._shM.set(m, si); }
+    const pr = SH_PROGS[m.userData.bevy], p = new Float32Array(64), t: (THREE.Texture | null)[] = [null, null, null, null];
+    p[0] = pr.prog; const sky = !!m.userData.bevySky; p[1] = sky ? 1 : 0; // (the sky's: on the far plane, tested: fxMat's sky)
+    const bias = pr.fill(m, p, t) || 0;
+    const maps = Int32Array.from(t, (x) => this.tex(x));
+    const bl = !m.transparent && m.blending === THREE.NormalBlending ? 0 : m.blending === THREE.AdditiveBlending ? 3
+      : m.blending === THREE.CustomBlending && m.blendSrc === THREE.OneFactor && m.blendDst === THREE.OneMinusSrcAlphaFactor ? 4 : 1;
+    const k = Float32Array.of(bl, m.depthTest || sky ? 1 : 0, m.depthWrite ? 1 : 0, m.side === THREE.DoubleSide ? 1 : m.side === THREE.BackSide ? 2 : 0, m.vertexColors ? 1 : 0, bias, lines ? 1 : 0);
+    let same = true;
+    for (let i = 0; i < 64 && same; i++) if (p[i] !== si.p[i]) same = false;
+    for (let i = 0; i < 7 && same; i++) if (k[i] !== si.k[i]) same = false;
+    for (let i = 0; i < 4 && same; i++) if (maps[i] !== si.maps[i]) same = false;
+    if (!same) { si.p = p; si.maps = maps; si.k = k; this.host.sh_material(si.id, p, maps, k); }
+    return si.id;
   },
 
   // ---- views: the level from another camera into a target a screen shows (js/render.ts drawView): a camera of the module's into an
@@ -418,11 +473,14 @@ export const BevyView = {
       const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap, !!skin);
       if (!ms) continue;
       if (o.isInstancedMesh) {
-        const n = o.count;
+        const n = o.count, puff = MatKind.of(d.mat) === 'smokePuff', ic = o.instanceColor, ia = g.attributes.aAlpha;
+        const tc = puff && ic ? (this._tc || (this._tc = new THREE.Color())) : undefined;
         for (let i = 0; i < n; i++) {
           o.getMatrixAt(i, m2);
           m.multiplyMatrices(o.matrixWorld, m2);
-          this.draw1(o, d.slot + '#' + i, ms, mat, layer, m.elements);
+          // (a smoke puff: its colour (setColorAt: lit by the level) and its fade (aAlpha) in a material of its own: js/smokefx.ts)
+          const mi = puff ? this.material(d.mat, tc ? tc.fromArray(ic.array, i * 3) : undefined, ia ? ia.getX(i) : 1, i) : mat;
+          if (mi >= 0) this.draw1(o, d.slot + '#' + i, ms, mi, layer, m.elements);
         }
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
@@ -438,7 +496,12 @@ export const BevyView = {
     if (!o.visible) return;
     const m = Array.isArray(o.material) ? o.material[0] : o.material;
     if (!m || m.visible === false || m.colorWrite === false) return;
-    if (!m.isSpriteMaterial && !m.isPointsMaterial && !m.isLineBasicMaterial) { this.skip('fx material: ' + m.type); return; }
+    if (m.isShaderMaterial && o.isLine && SH_PROGS[m.userData.bevy]) { // (a ported shader on lines: wasm/bevyrender/src/sh.wesl vertex_l)
+      const ls = this.fxMesh(o.geometry, o.isLineSegments ? 's' : o.isLineLoop ? 'o' : 'l', !!m.vertexColors);
+      if (ls) this.draw1(o, 'fx', ls, this.shMat(m, true), layer, o.matrixWorld.elements);
+      return;
+    }
+    if (!m.isSpriteMaterial && !m.isPointsMaterial && !m.isLineBasicMaterial) { this.skip('fx material: ' + m.type + (m.uniforms ? ' {' + Object.keys(m.uniforms).slice(0, 4).join(',') + '}' : '')); return; }
     const mode = o.isSprite ? 1 : o.isPoints ? 2 : 0;
     let ms: MeshSlot | null;
     if (mode === 1) {
@@ -486,6 +549,7 @@ export const BevyView = {
       g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
     }
     const P = g.attributes.position as THREE.BufferAttribute, C = vcol ? (g.attributes.color as THREE.BufferAttribute | undefined) : undefined;
+    const H = kind !== 'p' ? (g.attributes.head as THREE.BufferAttribute | undefined) : undefined; // (a line's end, js/shipmodel.ts stars: in uv.x)
     const total = g.index ? g.index.count : P.count, dr = g.drawRange;
     const start = Math.max(0, dr.start), end = Math.min(total, dr.start + (isFinite(dr.count) ? dr.count : total));
     const ver = this.geoVer(g), k = 'fx' + kind + (vcol ? 'c' : '');
@@ -509,7 +573,7 @@ export const BevyView = {
       for (let j = 0; j < rep; j++) {
         const q = i * rep + j;
         pos[q * 3] = x; pos[q * 3 + 1] = y; pos[q * 3 + 2] = z;
-        if (rep === 4) { uv[q * 2] = CU[j]; uv[q * 2 + 1] = CV[j]; }
+        if (rep === 4) { uv[q * 2] = CU[j]; uv[q * 2 + 1] = CV[j]; } else if (H) uv[q * 2] = H.getX(v);
         if (C) { col[q * 4] = C.getX(v); col[q * 4 + 1] = C.getY(v); col[q * 4 + 2] = C.getZ(v); if (C.itemSize > 3) col[q * 4 + 3] = C.getW(v); }
       }
     }

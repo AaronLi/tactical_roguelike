@@ -967,6 +967,7 @@ export const ShipModel = (() => {
       vertexShader: 'attribute float head; uniform vec3 f; uniform float k; uniform float tm; varying vec3 vC; float h(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); } void main() { vec3 d = normalize(position); float s = fract(h(position) + tm * (0.5 + 0.8 * h(position.yzx))); vec3 e = d - f * dot(d, f); float le = length(e); e = le > 1e-4 ? e / le : normalize(cross(f, vec3(0.3, 1.0, 0.2))); float th = mix(0.02, 2.5, s * s), a = head > 0.5 ? th : max(0.0, th - k * (0.12 + 0.8 * s)); vec3 p = f * cos(a) + e * sin(a); float fade = smoothstep(0.06, 0.45, th) * (1.0 - smoothstep(0.82, 1.0, s)); vC = color * mix(0.12, 1.25, head) * fade * min(1.0, k * 5.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(p * 900.0, 1.0); }',
       fragmentShader: 'varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }',
     });
+    lm.userData.bevy = 'streaks'; lm.userData.bevySky = true; // (?gfx=bevy: js/bevyview.ts SH_PROGS)
     const streaks = new T.LineSegments(lg, lm); streaks.frustumCulled = false; streaks.renderOrder = -9; pts.add(streaks); // (always drawn, black at k 0: its shader made with the stars', not the moment a drive starts)
     // and near her, motes going by: in a box 2R across round her (wrapped, so there are always more), each moved back past her by
     // how far she's gone (tr) and drawn as a line back toward where it came from, longer the faster she goes (k); faded in at the
@@ -982,6 +983,7 @@ export const ShipModel = (() => {
       vertexShader: 'attribute float head; uniform vec3 f; uniform vec3 tr; uniform float k; uniform float mk; uniform float R; varying vec3 vC; void main() { vec3 p = mod(position - tr + R, 2.0 * R) - R; float d = length(p); vec3 q = head > 0.5 ? p : p + f * (k * 260.0); float fade = (1.0 - smoothstep(0.5 * R, R, d)) * smoothstep(6.0, 40.0, d); vC = color * mix(0.0, 1.3, head) * fade * clamp(mk * 4.0 - 0.05, 0.0, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0); }',
       fragmentShader: 'varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }',
     });
+    rm.userData.bevy = 'rush'; rm.userData.bevySky = true;
     const rush = new T.LineSegments(rg, rm); rush.frustumCulled = false; rush.renderOrder = -9; pts.add(rush);
     pts.userData.streak = lm.uniforms; pts.userData.streaks = streaks;
     return pts;
