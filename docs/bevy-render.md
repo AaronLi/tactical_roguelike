@@ -118,6 +118,28 @@ the batches that draw what moves up to date there: without it a ship's doors wer
 (`R.canvas`: three's own is one never shown, 150 px high; js/interiorcull.ts judged what's seen by it). A `BatchedMesh`'s pieces'
 own colours (`setColorAt`) are materials of their own, one per colour.
 
+## Sprites, points and lines
+
+`src/fx.rs` and `src/fx.wesl` hold one unlit material, `FxMat`, for three's `SpriteMaterial`, `PointsMaterial` and
+`LineBasicMaterial`. It covers their colour, opacity, map (and its uv transform), vertex colours, fog and alpha test. Blending
+(none, normal, or additive as three's SrcAlpha/One), depth test and depth write are the pipeline's key. js/bevyview.ts
+`drawFx`, `fxMat` and `fxMesh` send them; their meshes come from `fx_mesh` (positions, uv, colours, plus a topology).
+
+- **Sprites.** One shared quad (±0.5). The vertex shader is three's sprite shader: in view space, sized by the object's scale
+  (times the distance without size attenuation), turned by `rotation`, offset by the object's `center`.
+- **Points.** Four corners each, built on the page when the geometry changes, and pushed out on the screen as three's
+  `gl_PointSize` sizes them. With attenuation that's a clip offset of size/2, whatever the lens; without it, `size` pixels. The map
+  is read at three's (PointCoord.x, 1 − PointCoord.y).
+- **Lines.** Line topology: segments as a list, a line as a strip, a loop as a strip closed. They're one pixel wide, as WebGL
+  draws them.
+- **The sky.** Three draws it first (a negative `renderOrder` with no depth test) and everything else over it. Here it goes on the
+  far plane with the depth test on, so it shows only where nothing else is drawn: the sun's sprites and the stars.
+- **Draw order.** Other uses of `renderOrder` aren't kept; Bevy sorts what's see-through by distance.
+
+Against three (scratch/bevy/ref `*_fx_*`: sprites plain, additive, fixed-size and rotated, off-centre; points vertex-coloured,
+fixed-size and textured; a strip, segments and a loop): the same, but for the order overlapping see-through points blend in. The
+warehouse sky's clouds are points, and now draw.
+
 ## The light grid
 
 Materials of the kinds `lit` and `litNoEnv` (js/matkind.ts) become `ExtendedMaterial<StandardMaterial, Lg>`
@@ -136,7 +158,6 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 
 - **The game's own shaders.** These are three's ShaderMaterials (the sky, screens, the scope's picture, smoke and others) and the
   rest of the `onBeforeCompile` patches: wind, the space kinds (pbrVertex, rockLit), and the light grid's remaining parts (below).
-- Sprites, points and lines.
 - Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
 - The passes: the focused layer (sharp over the blur).
 

@@ -12,7 +12,9 @@
 mod nv;
 mod scope;
 mod outline;
+mod fx;
 use scope::{PipMat, PipU, ScopePlugin};
+use fx::{FxKey, FxMat, FxPlugin, FxU};
 use outline::{Outline, OutlineImage, OutlineMat, OutlinePlugin, OutlineU};
 use nv::{HeatImage, HeatMat, Nv, NvLevel, NvPlugin};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
@@ -194,6 +196,7 @@ enum MatH {
     Heat(Handle<HeatMat>),
     Pip(Handle<PipMat>),
     Out(Handle<OutlineMat>),
+    Fx(Handle<FxMat>),
 }
 
 /// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
@@ -281,6 +284,7 @@ impl Host {
             NvPlugin,
             ScopePlugin,
             OutlinePlugin,
+            FxPlugin,
         ));
         bevy::asset::embedded_asset!(app, "fish.wesl");
         bevy::asset::embedded_asset!(app, "blur_h.wesl");
@@ -634,6 +638,48 @@ impl Host {
             }
         }
     }
+    /// A sprite's, points' or lines' mesh (src/fx.rs): positions, uv (a point's corner), colours (RGBA), and the topology (0
+    /// triangles, 1 line list, 2 line strip); every vertex has all three.
+    pub fn fx_mesh(&mut self, key: u32, topo: u32, pos: Vec<f32>, uv: Vec<f32>, col: Vec<f32>, idx: Option<Vec<u32>>) {
+        let t = match topo { 1 => PrimitiveTopology::LineList, 2 => PrimitiveTopology::LineStrip, _ => PrimitiveTopology::TriangleList };
+        let mut m = Mesh::new(t, RenderAssetUsages::RENDER_WORLD);
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect::<Vec<[f32; 3]>>());
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<[f32; 2]>>());
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect::<Vec<[f32; 4]>>());
+        if let Some(i) = idx {
+            m.insert_indices(Indices::U32(i));
+        }
+        let mut meshes = self.app.world_mut().resource_mut::<Assets<Mesh>>();
+        match self.store.meshes.get(&key) {
+            Some(h) => {
+                let _ = meshes.insert(h.id(), m);
+            }
+            None => {
+                let h = meshes.add(m);
+                self.store.meshes.insert(key, h);
+            }
+        }
+    }
+
+    /// A sprite's, points' or lines' material (src/fx.rs FxMat): FxU's numbers (20), then the blending (0 none, 1 normal, 3
+    /// additive), depth test, depth write, side; the map's texture id (-1 none).
+    pub fn fx_material(&mut self, id: u32, p: &[f32], map: i32) {
+        let v = |o: usize| Vec4::new(p[o], p[o + 1], p[o + 2], p[o + 3]);
+        let key = FxKey { blend: p[20] as u8, depth_test: p[21] > 0.5, depth_write: p[22] > 0.5, side: p[23] as u8 };
+        let map = if map < 0 { None } else { self.store.images.get(&(map as u32)).cloned() };
+        let m = FxMat { u: FxU { col: v(0), a: v(4), b: v(8), m0: v(12), m1: v(16) }, map: map.unwrap_or(self.store.white.clone()), key };
+        let mut mats = self.app.world_mut().resource_mut::<Assets<FxMat>>();
+        match self.store.mats.get(&id) {
+            Some(MatH::Fx(h)) => {
+                let _ = mats.insert(h.id(), m);
+            }
+            _ => {
+                let h = mats.add(m);
+                self.store.mats.insert(id, MatH::Fx(h));
+            }
+        }
+    }
+
     pub fn drop_mesh(&mut self, key: u32) {
         self.store.meshes.remove(&key);
     }
@@ -1084,13 +1130,14 @@ impl Host {
         };
         let mut em = world.entity_mut(e);
         em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
-        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>, MeshMaterial3d<OutlineMat>)>();
+        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>, MeshMaterial3d<OutlineMat>, MeshMaterial3d<FxMat>)>();
         match mat {
             MatH::Std(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Lg(h, _) => { em.insert(MeshMaterial3d(h)); }
             MatH::Heat(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Pip(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Out(h) => { em.insert(MeshMaterial3d(h)); }
+            MatH::Fx(h) => { em.insert(MeshMaterial3d(h)); }
         }
         if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }
         if flags & 2 == 0 { em.insert(NotShadowReceiver); } else { em.remove::<NotShadowReceiver>(); }

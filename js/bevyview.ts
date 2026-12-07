@@ -349,7 +349,7 @@ export const BevyView = {
         if (inLayer) {
           if (o.isLight) this.light(o, layer, amb);
           else if (o.isMesh) this.drawMesh(o, scene, cam, layer, m, m2, r);
-          else if (o.isSprite || o.isPoints || o.isLine) this.skip((o.isSprite ? 'Sprite' : o.isPoints ? 'Points' : 'Line'));
+          else if (o.isSprite || o.isPoints || o.isLine) this.drawFx(o, scene, cam, layer, r);
         }
         const ch = o.children;
         for (let i = 0; i < ch.length; i++) visit(ch[i]);
@@ -427,6 +427,100 @@ export const BevyView = {
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
   },
+  // ---- sprites, points and lines (wasm/bevyrender/src/fx.rs, fx.wesl): one unlit material for the three, as three's SpriteMaterial,
+  // PointsMaterial and LineBasicMaterial (its colour, opacity, map, vertex colours, fog, alpha test, blending, depth test and write);
+  // a sprite's the one quad, made upright in the shader; points four corners each, pushed out there; lines in line topology ----
+  _fxM: new Map<string, { id: number; p: Float32Array; map: number }>(),
+  _fxDrop: new WeakSet<object>(),
+  _quad: null as MeshSlot | null,
+  drawFx(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, r: any) {
+    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { try { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); } catch (e) { /* (a hook that needs three's renderer) */ } }
+    if (!o.visible) return;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!m || m.visible === false || m.colorWrite === false) return;
+    if (!m.isSpriteMaterial && !m.isPointsMaterial && !m.isLineBasicMaterial) { this.skip('fx material: ' + m.type); return; }
+    const mode = o.isSprite ? 1 : o.isPoints ? 2 : 0;
+    let ms: MeshSlot | null;
+    if (mode === 1) {
+      if (!this._quad) {
+        const key = this._meshKey++;
+        this.host.fx_mesh(key, 0, Float32Array.of(-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0), Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1), new Float32Array(16).fill(1), Uint32Array.of(0, 1, 2, 0, 2, 3));
+        this._quad = { key, ver: 0, start: 0, count: 6, ok: true, min: [-0.5, -0.5, 0], max: [0.5, 0.5, 0], dyn: true };
+      }
+      ms = this._quad;
+    } else ms = this.fxMesh(o.geometry, o.isPoints ? 'p' : o.isLineSegments ? 's' : o.isLineLoop ? 'o' : 'l', !!m.vertexColors);
+    if (!ms) return;
+    const c = o.center;
+    this.draw1(o, 'fx', ms, this.fxMat(m, mode, c ? c.x : 0.5, c ? c.y : 0.5, o.renderOrder < 0 && m.depthTest === false), layer, o.matrixWorld.elements);
+  },
+  // (sky: drawn before the rest, untested, in three (a negative renderOrder, no depth test): on the far plane here, tested)
+  fxMat(m: any, mode: number, cx: number, cy: number, sky: boolean): number {
+    const k = this.id(m) + ':' + mode + ':' + cx + ',' + cy + (sky ? ':s' : '');
+    let mi = this._fxM.get(k);
+    if (!mi) {
+      mi = { id: this._next++, p: new Float32Array(24).fill(NaN), map: -2 }; this._fxM.set(k, mi);
+      if (!this._fxDrop.has(m)) { this._fxDrop.add(m); const pre = this.id(m) + ':'; m.addEventListener('dispose', () => { for (const [kk, e] of this._fxM) if (kk.startsWith(pre)) { this.host && this.host.drop_material(e.id); this._fxM.delete(kk); } }); }
+    }
+    const p = new Float32Array(24), col = m.color || { r: 1, g: 1, b: 1 }, um = m.map;
+    p[0] = col.r; p[1] = col.g; p[2] = col.b; p[3] = m.opacity === undefined ? 1 : m.opacity;
+    p[4] = mode; p[5] = m.size || 1; p[6] = m.sizeAttenuation === false ? 0 : 1; p[7] = m.rotation || 0;
+    p[8] = cx; p[9] = cy; p[10] = m.alphaTest || 0;
+    p[11] = (um ? 1 : 0) | (m.vertexColors ? 2 : 0) | (m.fog !== false ? 4 : 0) | (m.blending === THREE.AdditiveBlending ? 8 : 0) | (sky ? 16 : 0);
+    if (um) { if (um.matrixAutoUpdate) um.updateMatrix(); const el = um.matrix.elements; p[12] = el[0]; p[13] = el[3]; p[14] = el[6]; p[16] = el[1]; p[17] = el[4]; p[18] = el[7]; }
+    else { p[12] = 1; p[17] = 1; }
+    p[20] = m.blending === THREE.AdditiveBlending ? 3 : m.transparent ? 1 : 0;
+    p[21] = m.depthTest === false && !sky ? 0 : 1; p[22] = m.depthWrite === false ? 0 : 1; p[23] = 1; // (no side culled: a sprite faces you, points and lines have none)
+    const map = this.tex(um);
+    let same = map === mi.map;
+    if (same) for (let i = 0; i < 24; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (!same) { mi.p = p; mi.map = map; this.host.fx_material(mi.id, p, map); }
+    return mi.id;
+  },
+  // points ('p': four corners each), segments ('s'), a strip ('l') or a loop ('o': the strip closed), over the draw range
+  fxMesh(g: THREE.BufferGeometry, kind: string, vcol: boolean): MeshSlot | null {
+    if (!g || !g.attributes || !g.attributes.position) return null;
+    let gi = this._geo.get(g);
+    if (!gi) {
+      gi = { ver: -1, slots: new Map() };
+      this._geo.set(g, gi);
+      g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
+    }
+    const P = g.attributes.position as THREE.BufferAttribute, C = vcol ? (g.attributes.color as THREE.BufferAttribute | undefined) : undefined;
+    const total = g.index ? g.index.count : P.count, dr = g.drawRange;
+    const start = Math.max(0, dr.start), end = Math.min(total, dr.start + (isFinite(dr.count) ? dr.count : total));
+    const ver = this.geoVer(g), k = 'fx' + kind + (vcol ? 'c' : '');
+    let s = gi.slots.get(k);
+    if (s && s.ver === ver && s.start === start && s.count === end - start) return s.ok ? s : null;
+    if (!s) { s = { key: this._meshKey++, ver, start, count: end - start, ok: false, min: [0, 0, 0], max: [0, 0, 0], dyn: true }; gi.slots.set(k, s); }
+    s.ver = ver; s.start = start; s.count = end - start;
+    const t0 = performance.now();
+    // the vertices in order (the index's, where there is one)
+    const vs: number[] = [];
+    for (let i = start; i < end; i++) vs.push(g.index ? g.index.getX(i) : i);
+    if (kind === 'o' && vs.length > 1) vs.push(vs[0]);
+    const n = vs.length;
+    s.ok = n >= (kind === 'p' ? 1 : 2);
+    if (!s.ok) return null;
+    const rep = kind === 'p' ? 4 : 1, pos = new Float32Array(n * rep * 3), uv = new Float32Array(n * rep * 2), col = new Float32Array(n * rep * 4).fill(1);
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity], CU = [0, 1, 1, 0], CV = [0, 0, 1, 1];
+    for (let i = 0; i < n; i++) {
+      const v = vs[i], x = P.getX(v), y = P.getY(v), z = P.getZ(v);
+      if (x < mn[0]) mn[0] = x; if (y < mn[1]) mn[1] = y; if (z < mn[2]) mn[2] = z; if (x > mx[0]) mx[0] = x; if (y > mx[1]) mx[1] = y; if (z > mx[2]) mx[2] = z;
+      for (let j = 0; j < rep; j++) {
+        const q = i * rep + j;
+        pos[q * 3] = x; pos[q * 3 + 1] = y; pos[q * 3 + 2] = z;
+        if (rep === 4) { uv[q * 2] = CU[j]; uv[q * 2 + 1] = CV[j]; }
+        if (C) { col[q * 4] = C.getX(v); col[q * 4 + 1] = C.getY(v); col[q * 4 + 2] = C.getZ(v); if (C.itemSize > 3) col[q * 4 + 3] = C.getW(v); }
+      }
+    }
+    let idx: Uint32Array | undefined;
+    if (rep === 4) { idx = new Uint32Array(n * 6); for (let i = 0; i < n; i++) { const b = i * 4; idx.set([b, b + 1, b + 2, b, b + 2, b + 3], i * 6); } }
+    s.min = mn; s.max = mx;
+    this.host.fx_mesh(s.key, kind === 'p' ? 0 : kind === 's' ? 1 : 2, pos, uv, col, idx);
+    this.ms.uploads += performance.now() - t0;
+    return s;
+  },
+
   // ---- the evidence outlines (js/views.ts outlineMats, js/render.ts drawWorld; wasm/bevyrender/src/outline.rs): on the outline
   // layer (6), seen only by the outline camera, the walls, floors and doors (three's layer 1) as depth (OUT_MAT) and the shells (layer
   // 2) in their materials (OUT_MAT + userData.bevyOutline), the bands' pulse from their opacity (OP_OUTLINE) ----
