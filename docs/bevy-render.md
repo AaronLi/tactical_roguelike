@@ -73,7 +73,7 @@ still below theirs. They're tested against a depth of only the walls, floors and
 `src/outline.rs`:
 
 - **The outline camera.** Order −4, into an image at the frame's size, layer 6, from the level camera's place. It draws the layer-1
-  meshes as depth (`OUT_MAT`, black), then the shells in `OutlineMat` (`src/outline.wesl`: three's vertex push, three's `res`). Each
+  meshes as depth (`OUT_MAT`, black), then the shells (`ShMat`'s outline program, `src/sh.wesl`: three's vertex push, three's `res`). Each
   band's opacity goes in its colour's channel (r yellow, g the blue halo, b the silhouette), blended by `max`, so each pixel keeps
   the innermost band's opacity, as the stencil had it.
 - **The pass on the level's camera.** `Outline`, before the fisheye and the tone curve: `src/outlinecomp.wesl` lays the bands over
@@ -90,14 +90,14 @@ are antialiased; these aren't (the image has no MSAA).
 
 ## Night vision and thermal
 
-`src/nv.rs` (`NvPlugin`) and `src/nv.wesl`, `src/nvdist.wesl`, `src/heat.wesl`: js/nightvision.ts's passes, from the numbers
+`src/nv.rs` (`NvPlugin`) and `src/nv.wesl`, `src/nvdist.wesl`, `src/sh.wesl`'s heat program: js/nightvision.ts's passes, from the numbers
 `NV.bevy` sends each frame (`OP_NV`: the `Nv` uniform, in order after an on/off). It's not a `FullscreenMaterial`: it's one system
 with its own targets, run on the hands' camera before the blur and the tone curve.
 
 | Step | Where | As three's |
 |---|---|---|
 | The level's distance (`fs_dist`), half size | the level's camera, once it's drawn (`NvLevel`: its near plane and lens) | `nvDistMaterial`, from Bevy's reversed infinite depth (depth = near / z) |
-| The heat picture | a third camera (order −1, layer 3, into an image at half size): the warm bodies' meshes and the hot spots, each a twin item in `HeatMat` (js/bevyview.ts `drawHeat`) | `_heatPass`'s warm layer and spots |
+| The heat picture | a third camera (order −1, layer 3, into an image at half size): the warm bodies' meshes and the hot spots, each a twin item in a heat `ShMat`, skinned or not (js/bevyview.ts `drawHeat`) | `_heatPass`'s warm layer and spots |
 | Heat and distance together (`fs_vm`) | the hands' camera | the room's temperature (0.16; the sky 0), a body's heat where it's no farther than the level there (walls stop it), the gun in your hands over both (near, `NV_VM_D`) |
 | The frame halved seven times | the hands' | the frame's mipmaps: each level is a texture of its own, since WebGL2 can't sample one mip of a texture that's being drawn into (Bevy's bloom does the same) |
 | The gain (1×1, two kept) and the halos (1/16) | the hands' | `nvGainMaterial`, `nvHaloMaterial` |
@@ -115,7 +115,7 @@ picture (the whole gun is near), the room's slow mottle and the faces' tilt in t
 
 | Picture | How |
 |---|---|
-| A scope's (js/render.ts `_renderPip`) | `src/scope.rs`: a camera of the module's (order −2) into a 512² image while the scope's looked through (`OP_SCOPE`: from `_renderPip`'s camera, the level camera's fog stretched by the power, its ambient and background). The lens's ShaderMaterial is ported (`src/pip.wesl`, `PipMat`: js/bevyview.ts `pipMat` sends its uniforms; the material is marked `userData.bevy = 'pip'`). Not yet: a thermal sight's screen. |
+| A scope's (js/render.ts `_renderPip`) | `src/scope.rs`: a camera of the module's (order −2) into a 512² image while the scope's looked through (`OP_SCOPE`: from `_renderPip`'s camera, the level camera's fog stretched by the power, its ambient and background). The lens's ShaderMaterial is ported (`ShMat`'s pip program in `src/sh.wesl`: js/bevyview.ts `pipMat` sends its uniforms; the material is marked `userData.bevy = 'pip'`). Not yet: a thermal sight's screen. |
 | A screen's feed (js/render.ts `drawView`: js/space.ts the door camera's) | A camera of the module's (order −3) into an image the size of the target, registered as the target's texture's id (`view_target`, made as soon as the view's first asked for, so the materials showing it find it); `OP_VIEW` places it the frames it's asked for, and it's off the others (its picture kept). The materials that show a view put their items on layer 5, which the level's camera sees and the views' don't (a screen in its own picture would be read and drawn into at once). The image's top row is first, a target's bottom: such a material's v is flipped. |
 
 Two things the frame needs from three's path that aren't drawing: `levelBefore`/`levelAfter` round the draw (js/proxydraw.ts brings
@@ -125,7 +125,7 @@ own colours (`setColorAt`) are materials of their own, one per colour.
 
 ## Sprites, points and lines
 
-`src/fx.rs` and `src/fx.wesl` hold one unlit material, `FxMat`, for three's `SpriteMaterial`, `PointsMaterial` and
+`ShMat`'s fx program (`src/sh.wesl`) is one unlit material for three's `SpriteMaterial`, `PointsMaterial` and
 `LineBasicMaterial`. It covers their colour, opacity, map (and its uv transform), vertex colours, fog and alpha test. Blending
 (none, normal, or additive as three's SrcAlpha/One), depth test and depth write are the pipeline's key. js/bevyview.ts
 `drawFx`, `fxMat` and `fxMesh` send them; their meshes come from `fx_mesh` (positions, uv, colours, plus a topology).
@@ -183,7 +183,16 @@ Not ported yet: the room's reflection (lgEnv*, the probes).
 
 ## The game's own shaders (`src/sh.rs`, `src/sh.wesl`)
 
-A ShaderMaterial tagged `userData.bevy = '<program>'` is drawn by one Bevy material, `ShMat`. It has 16 vec4s of numbers (each
+`ShMat` is the one material for everything that isn't three's standard one (`StandardMaterial`, or `LgMat` with the light grid):
+the ported ShaderMaterials below, and the fx (sprites, points, lines), a scope's lens, the heat picture's bodies and the outline's
+shells, which `fx_material`, `pip_material` and `setup` make as programs of it. The program is in the pipeline's key as a shader def
+(`SH_P<n>`), and `prog()` returns it as a constant, so each program compiles to a shader of its own. The vertex entry comes from
+the layout: lines (`vertex_l`), heat (`vertex_h`, or `vertex_hs` for skinned bodies, with Bevy's skin bindings), an outline's shell
+(`vertex_n`), or a mesh with or without colours (`vertex_c`, `vertex`). Blending adds a fifth mode, max, for the outline's bands.
+Code bound only on some views stays behind its def (the fog: `@if(DISTANCE_FOG)`), since every program's code is in every
+pipeline's module.
+
+A ShaderMaterial tagged `userData.bevy = '<program>'` is drawn by it too. It has 16 vec4s of numbers (each
 program's own, packed by js/bevyview.ts `SH_PROGS`), four textures, and a key for blending, depth, sides and vertex layout. The
 programs:
 

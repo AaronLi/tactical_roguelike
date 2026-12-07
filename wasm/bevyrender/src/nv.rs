@@ -8,7 +8,7 @@
 //          the last frame's picture: two, as the gain)
 //   copy   that picture onto the frame
 // Before them, the distance and heat at half the size (src/nvdist.wesl): the level's distance from its depth on the level's camera
-// (NvLevel: nv_level_system), then on the hands' the bodies' heat from the heat camera's picture (src/heat.wesl: a camera of its own
+// (NvLevel: nv_level_system), then on the hands' the bodies' heat from the heat camera's picture (src/sh.wesl's heat program: a camera of its own
 // on the heat layer, lib.rs) and the gun in your hands over both (fs_vm): what's close is soft, and the thermal channel's edges.
 use bevy::asset::AssetServer;
 use bevy::core_pipeline::fullscreen_material::fullscreen_material_system;
@@ -19,8 +19,6 @@ use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewDepthStencilTexture;
-use bevy::pbr::{Material, MaterialPlugin};
-use bevy::shader::ShaderRef;
 use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin};
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, uniform_buffer};
 use bevy::render::render_resource::*;
@@ -56,18 +54,6 @@ pub struct NvLevel {
 #[extract_app(RenderApp)]
 pub struct HeatImage(pub Handle<Image>);
 
-/// The heat picture's material: how warm (x).
-#[derive(Asset, AsBindGroup, TypePath, Clone)]
-pub struct HeatMat {
-    #[uniform(0)]
-    pub h: Vec4,
-}
-impl Material for HeatMat {
-    fn fragment_shader() -> ShaderRef {
-        "embedded://bevyrender/heat.wesl".into()
-    }
-}
-
 /// The level's distance (fs_dist's), kept for the hands' camera's passes.
 #[derive(Resource, Default)]
 struct NvShared {
@@ -83,11 +69,9 @@ impl Plugin for NvPlugin {
             ExtractComponentPlugin::<NvLevel>::default(),
             UniformComponentPlugin::<NvLevel>::default(),
             ExtractResourcePlugin::<HeatImage>::default(),
-            MaterialPlugin::<HeatMat>::default(),
         ));
         bevy::asset::embedded_asset!(app, "nv.wesl");
         bevy::asset::embedded_asset!(app, "nvdist.wesl");
-        bevy::asset::embedded_asset!(app, "heat.wesl");
         let Some(ra) = app.get_sub_app_mut(RenderApp) else { return };
         ra.init_resource::<NvShared>().add_systems(RenderStartup, init_nv).add_systems(
             Core3d,

@@ -1,21 +1,33 @@
-// The game's own three ShaderMaterials, ported (js/bevyview.ts shMat): one material for them all (src/sh.wesl), the program a
-// number in its uniforms (each a function there, three's GLSL in WGSL), 16 vec4s of its numbers and four textures. Its blending
-// (none, normal, additive, premultiplied), depth test and write and side are the pipeline's key; vcol: the mesh has colours (the
-// vertex entry that reads them). bias: the transparent sort's (three's renderOrder, where it matters: the reticle over the gun).
+// Every material of the module's own that isn't three's standard one (src/sh.wesl): the game's ShaderMaterials, ported
+// (js/bevyview.ts shMat), three's sprites, points and lines (fx_material), a scope's lens (pip_material), the heat picture's bodies
+// (nv.rs) and the evidence outline's shells (outline.rs). 16 vec4s of numbers (v[0].x the program) and four textures. The program
+// is in the pipeline's key too, a shader def (SH_P<n>), so each is its own small shader, not one with every program in it. The
+// rest of the key: blending (none, normal, additive, premultiplied, max), depth test and write, side, vcol (the mesh has colours),
+// lines (an fx_mesh: position, uv, colour). The vertex layout picks the entry. bias: the transparent sort's (three's renderOrder,
+// where it matters: the reticle over the gun).
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderDefVal, ShaderRef};
 
 #[derive(Clone, Copy, Default, ShaderType)]
 pub struct ShU {
     pub v: [Vec4; 16],
 }
 
-/// blend: 0 none, 1 normal, 3 additive, 4 premultiplied (One, OneMinusSrcAlpha); side: 0 front, 1 double, 2 back
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// The programs (sh.wesl's): 1 window, 2 reticle, 3 cone, 4 streaks, 5 rush, 6 fx (sprites, points, lines), 7 a scope's lens,
+/// 8 heat, 9 an outline's shell.
+pub const P_FX: u8 = 6;
+pub const P_PIP: u8 = 7;
+pub const P_HEAT: u8 = 8;
+pub const P_OUT: u8 = 9;
+
+/// blend: 0 none, 1 normal, 3 additive, 4 premultiplied (One, OneMinusSrcAlpha), 5 max (One, One: the outline's bands); side: 0
+/// front, 1 double, 2 back
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ShKey {
+    pub prog: u8,
     pub blend: u8,
     pub depth_test: bool,
     pub depth_write: bool,
@@ -64,9 +76,25 @@ impl Material for ShMat {
     }
     fn specialize(_: &MaterialPipeline, d: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         let k = key.bind_group_data;
-        // (lines: lib.rs fx_mesh's (position, uv, colour; line topology), read by vertex_l; else a mesh's position, normal, uv and
-        // perhaps colours. Three entry points in the file: one must be named)
-        if k.lines {
+        for st in [Some(&mut d.vertex.shader_defs), d.fragment.as_mut().map(|f| &mut f.shader_defs)].into_iter().flatten() {
+            st.push(ShaderDefVal::Bool(format!("SH_P{}", k.prog).into(), true));
+        }
+        // (lines: lib.rs fx_mesh's (position, uv, colour; line topology), read by vertex_l. Heat: the position alone, and a skinned
+        // body's joints (vertex_h, vertex_hs: Bevy's mesh pipeline gives the skin's bindings and SKINNED). An outline's shell: the
+        // position and normal (vertex_n). Else a mesh's position, normal, uv and perhaps colours. Entry points by the name)
+        if k.prog == P_HEAT {
+            let skinned = layout.0.contains(Mesh::ATTRIBUTE_JOINT_INDEX);
+            let mut at = vec![Mesh::ATTRIBUTE_POSITION.at_shader_location(0)];
+            if skinned {
+                at.push(Mesh::ATTRIBUTE_JOINT_INDEX.at_shader_location(6));
+                at.push(Mesh::ATTRIBUTE_JOINT_WEIGHT.at_shader_location(7));
+            }
+            d.vertex.buffers = vec![layout.0.get_layout(&at)?];
+            d.vertex.entry_point = Some(if skinned { "vertex_hs" } else { "vertex_h" }.into());
+        } else if k.prog == P_OUT {
+            d.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0), Mesh::ATTRIBUTE_NORMAL.at_shader_location(1)])?];
+            d.vertex.entry_point = Some("vertex_n".into());
+        } else if k.lines {
             d.vertex.buffers = vec![layout.0.get_layout(&[
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                 Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
@@ -90,6 +118,10 @@ impl Material for ShMat {
             0 => None,
             3 => Some(BlendState { color: add(BlendFactor::SrcAlpha, BlendFactor::One), alpha: add(BlendFactor::Zero, BlendFactor::One) }),
             4 => Some(BlendState { color: add(BlendFactor::One, BlendFactor::OneMinusSrcAlpha), alpha: add(BlendFactor::One, BlendFactor::OneMinusSrcAlpha) }),
+            5 => {
+                let max = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max };
+                Some(BlendState { color: max, alpha: max })
+            }
             _ => Some(BlendState { color: add(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha), alpha: add(BlendFactor::One, BlendFactor::OneMinusSrcAlpha) }),
         };
         if let Some(f) = d.fragment.as_mut() {

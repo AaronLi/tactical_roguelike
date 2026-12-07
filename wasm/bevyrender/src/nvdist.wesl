@@ -2,7 +2,7 @@
 //   fs_dist  on the level's camera, once it's drawn: the distance (g: 1 / (1 + d), 0 far off) from its depth (Bevy's reversed,
 //            infinite: depth = near / z)
 //   fs_vm    on the hands' camera: the heat (r) and the distance (g) together: the room's temperature, the warm bodies and hot
-//            spots (the heat camera's picture, src/heat.wesl) where they're no farther than the level there (walls stop it), and
+//            spots (the heat camera's picture, src/sh.wesl's heat program) where they're no farther than the level there (walls stop it), and
 //            the gun in your hands over it all, near and at the room's temperature (where the hands' depth has anything)
 // (the two passes' bindings kept apart: one module, two layouts)
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;

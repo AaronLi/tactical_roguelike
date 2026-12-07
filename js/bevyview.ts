@@ -294,7 +294,7 @@ export const BevyView = {
     return mi.id;
   },
 
-  // a scope's lens (js/viewmodel.ts pipLens; wasm/bevyrender/src/pip.wesl): its uniforms as numbers, its reticle's and readout's
+  // a scope's lens (js/viewmodel.ts pipLens; wasm/bevyrender/src/sh.wesl's pip program): its uniforms as numbers, its reticle's and readout's
   // textures; its picture is the module's scope camera's
   _pipM: new WeakMap<object, { id: number; p: Float32Array; maps: Int32Array }>(),
   pipMat(m: any): number {
@@ -544,7 +544,7 @@ export const BevyView = {
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
   },
-  // ---- sprites, points and lines (wasm/bevyrender/src/fx.rs, fx.wesl): one unlit material for the three, as three's SpriteMaterial,
+  // ---- sprites, points and lines (wasm/bevyrender/src/sh.wesl's fx program): one unlit material for the three, as three's SpriteMaterial,
   // PointsMaterial and LineBasicMaterial (its colour, opacity, map, vertex colours, fog, alpha test, blending, depth test and write);
   // a sprite's the one quad, made upright in the shader; points four corners each, pushed out there; lines in line topology ----
   _fxM: new Map<string, { id: number; p: Float32Array; map: number }>(),

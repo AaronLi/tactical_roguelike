@@ -10,15 +10,11 @@
 //! nothing recomputes them): whatever three's scene graph says is where a thing is.
 
 mod nv;
-mod scope;
 mod outline;
-mod fx;
 mod sh;
-use scope::{PipMat, PipU, ScopePlugin};
-use sh::{ShKey, ShMat, ShPlugin, ShU};
-use fx::{FxKey, FxMat, FxPlugin, FxU};
-use outline::{Outline, OutlineImage, OutlineMat, OutlinePlugin, OutlineU};
-use nv::{HeatImage, HeatMat, Nv, NvLevel, NvPlugin};
+use sh::{ShKey, ShMat, ShPlugin, ShU, P_FX, P_HEAT, P_OUT, P_PIP};
+use outline::{Outline, OutlineImage, OutlinePlugin};
+use nv::{HeatImage, Nv, NvLevel, NvPlugin};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::render::render_resource::TextureUsages;
 use std::collections::HashMap;
@@ -155,7 +151,7 @@ const OP_JOINT_DROP: u32 = 9; // id
 const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off), the blur on the level's camera (1: a focused layer drawn sharp with the hands)
 const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
 const OP_VIEW: u32 = 13; // a view (js/render.ts drawView): the target's texture's id, its width, height, world matrix (16), fov, aspect, near, far
-const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (src/scope.rs)
+const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (the scope's camera, setup; its lens sh.wesl's pip program)
 const OP_OUTLINE: u32 = 14; // the evidence outlines (src/outline.rs): on, three's res (x, y), the yellow's pulse, the blue's
 const OUT_MAT: u32 = 15_000_100; // (the outline's materials, OUT_MAT + 0..=7: the walls' depth, the silhouette, the yellow bands, the blue: js/bevyview.ts)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
@@ -248,11 +244,7 @@ type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
 enum MatH {
     Std(Handle<StandardMaterial>),
     Lg(Handle<LgMat>, [Vec4; 2]),
-    Heat(Handle<HeatMat>),
-    Pip(Handle<PipMat>),
-    Sh(Handle<ShMat>),
-    Out(Handle<OutlineMat>),
-    Fx(Handle<FxMat>),
+    Sh(Handle<ShMat>), // (every other: src/sh.rs)
 }
 
 /// The grid's textures (light, direction, paint, occlusion, lamps), each one's size and format as made, and the state image and
@@ -347,9 +339,7 @@ impl Host {
             FullscreenMaterialPlugin::<BlurV>::default(),
             FullscreenMaterialPlugin::<Tone>::default(),
             NvPlugin,
-            ScopePlugin,
             OutlinePlugin,
-            FxPlugin,
             ShPlugin,
         ));
         bevy::asset::embedded_asset!(app, "fish.wesl");
@@ -376,6 +366,14 @@ impl Host {
 
     fn setup(&mut self) {
         let world = self.app.world_mut();
+        // (a texture for a material's slot with none: white, clear)
+        self.store.white = world.resource_mut::<Assets<Image>>().add(Image::new_fill(
+            Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            &[255, 255, 255, 0],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        ));
         for layer in 0..2usize {
             let e = world
                 .spawn((
@@ -401,7 +399,7 @@ impl Host {
             self.store.cams.push(e);
         }
         // the heat camera (night vision's thermal channel, src/nv.rs): the heat layer (3: the bodies and hot spots in their heat,
-        // HeatMat) into an image at half the size, from the level's camera's place; on while a thermal channel's down
+        // ShMat's heat program) into an image at half the size, from the level's camera's place; on while a thermal channel's down
         let (w, h) = self.size;
         let img = Image::new_target_texture(w.div_ceil(2).max(1), h.div_ceil(2).max(1), TextureFormat::Rgba16Float, None);
         let world = self.app.world_mut();
@@ -422,12 +420,17 @@ impl Host {
         world.insert_resource(HeatImage(handle.clone()));
         // (its materials: a tenth of warmth each, ids past the page's counter)
         for i in 0..=10u32 {
-            let m = world.resource_mut::<Assets<HeatMat>>().add(HeatMat { h: Vec4::new(i as f32 / 10.0, 0.0, 0.0, 0.0) });
-            self.store.mats.insert(HEAT_MAT + i, MatH::Heat(m));
+            let mut u = ShU::default();
+            u.v[0].x = P_HEAT as f32;
+            u.v[1].x = i as f32 / 10.0;
+            let wh = self.store.white.clone();
+            let m = ShMat { u, t0: wh.clone(), t1: wh.clone(), t2: wh.clone(), t3: wh, key: ShKey { prog: P_HEAT, depth_test: true, depth_write: true, ..default() }, bias: 0.0 };
+            let m = world.resource_mut::<Assets<ShMat>>().add(m);
+            self.store.mats.insert(HEAT_MAT + i, MatH::Sh(m));
         }
         self.store.heat_cam = Some(hc);
         self.store.heat_img = handle;
-        // the scope's camera (src/scope.rs): the level into an image for the lens, on while it's looked through (OP_SCOPE)
+        // the scope's camera: the level into an image for the lens, on while it's looked through (OP_SCOPE)
         let world = self.app.world_mut();
         let simg = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(512, 512, TextureFormat::Rgba16Float, None));
         let sc = world
@@ -444,16 +447,8 @@ impl Host {
                 GlobalTransform::IDENTITY,
             ))
             .id();
-        let white = world.resource_mut::<Assets<Image>>().add(Image::new_fill(
-            Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            TextureDimension::D2,
-            &[255, 255, 255, 0],
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::RENDER_WORLD,
-        ));
         self.store.scope_cam = Some(sc);
         self.store.scope_img = simg;
-        self.store.white = white;
         // the outline camera (src/outline.rs): the walls' depth and the outline's shells (layer 6) into an image at the frame's size,
         // from the level's camera's place; on while there's an outline (OP_OUTLINE), and the quad that lays it over the level
         let (w, h) = self.size;
@@ -480,34 +475,40 @@ impl Host {
         let bands = [(2.2, 1.0), (5.0, 0.42), (9.0, 0.16)];
         for k in 0..7u32 {
             let ((px, op), c) = if k == 0 { ((0.0, 1.0), Vec4::Z) } else { (bands[((k - 1) % 3) as usize], if k < 4 { Vec4::X } else { Vec4::Y }) };
-            let m = world.resource_mut::<Assets<OutlineMat>>().add(OutlineMat { u: OutlineU { u: Vec4::new(px, op, w as f32, h as f32), c } });
-            self.store.mats.insert(OUT_MAT + 1 + k, MatH::Out(m));
+            let mut u = ShU::default();
+            u.v[0].x = P_OUT as f32;
+            u.v[1] = Vec4::new(px, op, w as f32, h as f32);
+            u.v[2] = c;
+            let wh = self.store.white.clone();
+            let m = ShMat { u, t0: wh.clone(), t1: wh.clone(), t2: wh.clone(), t3: wh, key: ShKey { prog: P_OUT, blend: 5, depth_test: true, depth_write: false, ..default() }, bias: 0.0 };
+            let m = world.resource_mut::<Assets<ShMat>>().add(m);
+            self.store.mats.insert(OUT_MAT + 1 + k, MatH::Sh(m));
         }
         world.insert_resource(OutlineImage(oimg.clone()));
         self.store.out_cam = Some(oc);
         self.store.out_img = oimg;
     }
 
-    /// A scope's lens (src/pip.wesl): its numbers (PipU's, in order: 16), and its reticle's and readout's textures (-1 none).
+    /// A scope's lens (src/sh.wesl's pip program): its numbers (a, eye, illum, poi: 16), and its reticle's and readout's textures (-1 none).
     pub fn pip_material(&mut self, id: u32, p: &[f32], maps: &[i32]) {
         let v = |o: usize| Vec4::new(p[o], p[o + 1], p[o + 2], p[o + 3]);
         let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
-        let m = PipMat {
-            u: PipU { a: v(0), eye: v(4), illum: v(8), poi: v(12) },
-            map: self.store.scope_img.clone(),
-            rmap: tex(maps[0]).unwrap_or(self.store.white.clone()),
-            dmap: tex(maps[1]).unwrap_or(self.store.white.clone()),
-        };
-        let mut mats = self.app.world_mut().resource_mut::<Assets<PipMat>>();
-        match self.store.mats.get(&id) {
-            Some(MatH::Pip(h)) => {
-                let _ = mats.insert(h.id(), m);
-            }
-            _ => {
-                let h = mats.add(m);
-                self.store.mats.insert(id, MatH::Pip(h));
-            }
+        let mut u = ShU::default();
+        u.v[0].x = P_PIP as f32;
+        for k in 0..4 {
+            u.v[1 + k] = v(k * 4);
         }
+        let wh = self.store.white.clone();
+        let m = ShMat {
+            u,
+            t0: self.store.scope_img.clone(),
+            t1: tex(maps[0]).unwrap_or(wh.clone()),
+            t2: tex(maps[1]).unwrap_or(wh.clone()),
+            t3: wh,
+            key: ShKey { prog: P_PIP, depth_test: true, depth_write: true, ..default() },
+            bias: 0.0,
+        };
+        self.put_sh(id, m);
     }
 
     /// A view's target (js/bevyview.ts view): an image of its size, standing for the target's texture (its id) in the materials that
@@ -569,12 +570,12 @@ impl Host {
         }
         if self.store.out_res != (a[1], a[2]) {
             self.store.out_res = (a[1], a[2]);
-            let hs: Vec<Handle<OutlineMat>> = self.store.mats.values().filter_map(|m| if let MatH::Out(h) = m { Some(h.clone()) } else { None }).collect();
-            let mut mats = world.resource_mut::<Assets<OutlineMat>>();
+            let hs: Vec<Handle<ShMat>> = (1..8).filter_map(|k| if let Some(MatH::Sh(h)) = self.store.mats.get(&(OUT_MAT + k)) { Some(h.clone()) } else { None }).collect();
+            let mut mats = world.resource_mut::<Assets<ShMat>>();
             for h in hs {
                 if let Some(mut m) = mats.get_mut(h.id()) {
-                    m.u.u.z = a[1];
-                    m.u.u.w = a[2];
+                    m.u.v[1].z = a[1];
+                    m.u.v[1].w = a[2];
                 }
             }
         }
@@ -704,7 +705,7 @@ impl Host {
             }
         }
     }
-    /// A sprite's, points' or lines' mesh (src/fx.rs): positions, uv (a point's corner), colours (RGBA), and the topology (0
+    /// A sprite's, points' or lines' mesh (src/sh.wesl's fx program draws it): positions, uv (a point's corner), colours (RGBA), and the topology (0
     /// triangles, 1 line list, 2 line strip); every vertex has all three.
     pub fn fx_mesh(&mut self, key: u32, topo: u32, pos: Vec<f32>, uv: Vec<f32>, col: Vec<f32>, idx: Option<Vec<u32>>) {
         let t = match topo { 1 => PrimitiveTopology::LineList, 2 => PrimitiveTopology::LineStrip, _ => PrimitiveTopology::TriangleList };
@@ -727,23 +728,20 @@ impl Host {
         }
     }
 
-    /// A sprite's, points' or lines' material (src/fx.rs FxMat): FxU's numbers (20), then the blending (0 none, 1 normal, 3
+    /// A sprite's, points' or lines' material (src/sh.wesl's fx program): its numbers (colour, a, b, the map's rows: 20), then the blending (0 none, 1 normal, 3
     /// additive), depth test, depth write, side; the map's texture id (-1 none).
     pub fn fx_material(&mut self, id: u32, p: &[f32], map: i32) {
         let v = |o: usize| Vec4::new(p[o], p[o + 1], p[o + 2], p[o + 3]);
-        let key = FxKey { blend: p[20] as u8, depth_test: p[21] > 0.5, depth_write: p[22] > 0.5, side: p[23] as u8 };
+        let key = ShKey { prog: P_FX, blend: p[20] as u8, depth_test: p[21] > 0.5, depth_write: p[22] > 0.5, side: p[23] as u8, vcol: false, lines: true };
         let map = if map < 0 { None } else { self.store.images.get(&(map as u32)).cloned() };
-        let m = FxMat { u: FxU { col: v(0), a: v(4), b: v(8), m0: v(12), m1: v(16) }, map: map.unwrap_or(self.store.white.clone()), key };
-        let mut mats = self.app.world_mut().resource_mut::<Assets<FxMat>>();
-        match self.store.mats.get(&id) {
-            Some(MatH::Fx(h)) => {
-                let _ = mats.insert(h.id(), m);
-            }
-            _ => {
-                let h = mats.add(m);
-                self.store.mats.insert(id, MatH::Fx(h));
-            }
+        let mut u = ShU::default();
+        u.v[0].x = P_FX as f32;
+        for k in 0..5 {
+            u.v[1 + k] = v(k * 4);
         }
+        let wh = self.store.white.clone();
+        let m = ShMat { u, t0: map.unwrap_or(wh.clone()), t1: wh.clone(), t2: wh.clone(), t3: wh, key, bias: 0.0 };
+        self.put_sh(id, m);
     }
 
     /// One of the game's own shaders, ported (src/sh.rs, src/sh.wesl): its 16 vec4s (v[0].x the program), its four textures (-1:
@@ -755,7 +753,7 @@ impl Host {
         }
         let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
         let w = self.store.white.clone();
-        let key = ShKey { blend: k[0] as u8, depth_test: k[1] > 0.5, depth_write: k[2] > 0.5, side: k[3] as u8, vcol: k[4] > 0.5, lines: k[6] > 0.5 };
+        let key = ShKey { prog: p[0] as u8, blend: k[0] as u8, depth_test: k[1] > 0.5, depth_write: k[2] > 0.5, side: k[3] as u8, vcol: k[4] > 0.5, lines: k[6] > 0.5 };
         let m = ShMat {
             u,
             t0: tex(maps[0]).unwrap_or(w.clone()),
@@ -765,6 +763,10 @@ impl Host {
             key,
             bias: k[5],
         };
+        self.put_sh(id, m);
+    }
+    /// A material of src/sh.rs's under the page's id: made, or the one there replaced.
+    fn put_sh(&mut self, id: u32, m: ShMat) {
         let mut mats = self.app.world_mut().resource_mut::<Assets<ShMat>>();
         match self.store.mats.get(&id) {
             Some(MatH::Sh(h)) => {
@@ -1268,14 +1270,10 @@ impl Host {
         };
         let mut em = world.entity_mut(e);
         em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
-        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>, MeshMaterial3d<OutlineMat>, MeshMaterial3d<FxMat>, MeshMaterial3d<ShMat>)>();
+        em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<ShMat>)>();
         match mat {
             MatH::Std(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Lg(h, _) => { em.insert(MeshMaterial3d(h)); }
-            MatH::Heat(h) => { em.insert(MeshMaterial3d(h)); }
-            MatH::Pip(h) => { em.insert(MeshMaterial3d(h)); }
-            MatH::Out(h) => { em.insert(MeshMaterial3d(h)); }
-            MatH::Fx(h) => { em.insert(MeshMaterial3d(h)); }
             MatH::Sh(h) => { em.insert(MeshMaterial3d(h)); }
         }
         if flags & 1 == 0 { em.insert(NotShadowCaster); } else { em.remove::<NotShadowCaster>(); }

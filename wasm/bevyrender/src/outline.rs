@@ -1,15 +1,13 @@
 // The evidence outlines (js/views.ts outlineMats, js/render.ts drawWorld): three draws them over the level with the stencil, the
 // silhouette marking it and three bands pushed out round it each drawing where it's still below theirs, against a depth of only the
 // walls, floors and doors. Here: the outline camera (lib.rs: from the level's camera's place, layer 6) draws the walls, floors and
-// doors as depth (black: OCC_MAT) and the shells (OutlineMat) into an image, each band's opacity in its colour's channel, blended
+// doors as depth (black: OCC_MAT) and the shells (src/sh.wesl's outline program) into an image, each band's opacity in its colour's channel, blended
 // by the largest (so the innermost band's, as the stencil had it); then a pass on the level's camera (Outline), before its fisheye
 // and the tone curve, lays that image's bands over the frame in their colour, not over the silhouettes (src/outlinecomp.wesl).
 use bevy::asset::AssetServer;
 use bevy::core_pipeline::fullscreen_material::fullscreen_material_system;
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::core_pipeline::{schedule::Core3d, Core3dSystems, FullscreenShader};
-use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -20,43 +18,8 @@ use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{RenderApp, RenderStartup};
-use bevy::shader::ShaderRef;
 
 use crate::Fish;
-
-/// A shell: its push in pixels (x), its opacity (y), three's res (z, w); its channel (c).
-#[derive(Asset, AsBindGroup, TypePath, Clone)]
-pub struct OutlineMat {
-    #[uniform(0)]
-    pub u: OutlineU,
-}
-#[derive(Clone, Copy, Default, ShaderType)]
-pub struct OutlineU {
-    pub u: Vec4,
-    pub c: Vec4,
-}
-impl Material for OutlineMat {
-    fn vertex_shader() -> ShaderRef {
-        "embedded://bevyrender/outline.wesl".into()
-    }
-    fn fragment_shader() -> ShaderRef {
-        "embedded://bevyrender/outline.wesl".into()
-    }
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-    fn specialize(_: &MaterialPipeline, d: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
-        d.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0), Mesh::ATTRIBUTE_NORMAL.at_shader_location(1)])?];
-        let max = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max };
-        if let Some(f) = d.fragment.as_mut() {
-            for t in f.targets.iter_mut().flatten() {
-                t.blend = Some(BlendState { color: max, alpha: max });
-            }
-        }
-        d.primitive.cull_mode = Some(Face::Back);
-        Ok(())
-    }
-}
 
 /// On the level's camera while there's an outline: the yellow's pulse (x), the blue's (y).
 #[derive(Component, ExtractComponent, Clone, Copy, Default, ShaderType)]
@@ -77,9 +40,7 @@ impl Plugin for OutlinePlugin {
             ExtractComponentPlugin::<Outline>::default(),
             UniformComponentPlugin::<Outline>::default(),
             ExtractResourcePlugin::<OutlineImage>::default(),
-            MaterialPlugin::<OutlineMat>::default(),
         ));
-        bevy::asset::embedded_asset!(app, "outline.wesl");
         bevy::asset::embedded_asset!(app, "outlinecomp.wesl");
         let Some(ra) = app.get_sub_app_mut(RenderApp) else { return };
         ra.add_systems(RenderStartup, init_outline).add_systems(
