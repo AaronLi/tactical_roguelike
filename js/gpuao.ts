@@ -15,7 +15,8 @@ import { Level } from './level.js';
 export const GpuAo = (() => {
   const T = THREE;
   const S = 4, NDIR = 20, LAYER = 6;
-  const on = () => new URLSearchParams(location.search).get('gpuao') === '1';
+  // (and not under ?gfx=bevy: it draws with three's renderer; the box bake stands, as it does by default)
+  const on = () => { const q = new URLSearchParams(location.search); return q.get('gpuao') === '1' && q.get('gfx') !== 'bevy'; };
   let rtAB: THREE.WebGLRenderTarget | null = null; // (both bakes side by side, the up/down one on the left, the walls' on the right: one texture, js/lightgrid.ts lgAoAB)
   let heightMat: THREE.ShaderMaterial | null = null, aoMat: THREE.ShaderMaterial | null = null, quad: THREE.Mesh | null = null, qScene: THREE.Scene | null = null, qCam: THREE.OrthographicCamera | null = null;
 

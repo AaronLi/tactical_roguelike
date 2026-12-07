@@ -669,7 +669,7 @@ export const Viewmodel = (() => {
   // (counted by js/render.ts render, once a frame it draws: nextFrame)
   let tick = 0;
   const nextFrame = () => { tick++; };
-  function lodBefore(this: THREE.Mesh, renderer: THREE.WebGLRenderer, _scene: THREE.Scene, camera: THREE.Camera, _geo?: THREE.BufferGeometry, mat?: THREE.Material) {
+  function lodBefore(this: THREE.Mesh, renderer: { getCurrentViewport(v: THREE.Vector4): THREE.Vector4 }, _scene: THREE.Scene, camera: THREE.Camera, _geo?: THREE.BufferGeometry, mat?: THREE.Material) {
     if (mat && ((mat as any).isMeshDepthMaterial || (mat as any).isMeshDistanceMaterial)) return; // (a light's shadow pass: not a view of it, and a weapon light close by had it at its finest)
     const u = this.userData.lod as LodState, f = tick;
     if (u.frame !== f) {

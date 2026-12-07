@@ -34,7 +34,7 @@ export const Gfx = {
       dispose: () => { r.dispose(); Gfx.views.delete(v); },
     };
     Gfx.views.add(v);
-    if (bevy) { BevyView.three = r; BevyView.start(v.canvas); }
+    if (bevy) { BevyView.start(v.canvas); }
     return v;
   },
 };

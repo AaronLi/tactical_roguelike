@@ -28,6 +28,7 @@ struct Lg {
 struct LgM {
     flags: vec4<f32>,
     fx: vec4<f32>,
+    clip: vec4<f32>, // a clipping plane in the view's frame (normal, constant: kept where it's positive; 0 none): the stock by the eye
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> lgm: LgM;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var lg_light: texture_2d<f32>;
@@ -80,6 +81,7 @@ fn lg_fbm(p: vec2<f32>) -> f32 {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     let lg = lg_load();
+    if (any(lgm.clip != vec4(0.0)) && dot(lgm.clip.xyz, (view.view_from_world * vec4(in.world_position.xyz, 1.0)).xyz) + lgm.clip.w < 0.0) { discard; }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // a gun's own occlusion (js/gunao.ts aOcc, and a moving part's share as it's placed: vOcc), in an opaque mesh's vertex colours'
     // alpha, as 1 - it (js/bevyview.ts upload): read before the alpha's set to 1

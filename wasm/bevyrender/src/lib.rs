@@ -164,6 +164,7 @@ const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbe
 pub struct LgParams {
     flags: Vec4,
     fx: Vec4,
+    clip: Vec4, // (a clipping plane in the view's frame: normal, constant; kept where it's positive; all 0 none)
 }
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct Lg {
@@ -243,7 +244,7 @@ type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
 #[derive(Clone)]
 enum MatH {
     Std(Handle<StandardMaterial>),
-    Lg(Handle<LgMat>, [Vec4; 2]),
+    Lg(Handle<LgMat>, [Vec4; 3]),
     Sh(Handle<ShMat>), // (every other: src/sh.rs)
 }
 
@@ -892,7 +893,7 @@ impl Host {
         if lit {
             let g = |i: usize| p.get(i).copied().unwrap_or(0.0);
             // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit; then bumps a metre, their depth, the relief's turn, the roughness in the normal map)
-            let flags = [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31))];
+            let flags = [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31)), Vec4::new(g(32), g(33), g(34), g(35))];
             let ext = self.lg_ext(flags);
             let world = self.app.world_mut();
             let mut mats = world.resource_mut::<Assets<LgMat>>();
@@ -978,7 +979,7 @@ impl Host {
     /// The state image's floats changed by f, then written in place.
     fn grid_state(&mut self, f: impl FnOnce(&mut [f32])) {
         if self.store.grid.state.is_none() {
-            let _ = self.lg_ext([Vec4::ZERO; 2]); // (the image made)
+            let _ = self.lg_ext([Vec4::ZERO; 3]); // (the image made)
         }
         let g = &mut self.store.grid;
         f(&mut g.st);
@@ -1176,7 +1177,7 @@ impl Host {
 
 impl Host {
     /// A lit material's grid part: the grid as it is now, this material's flags.
-    fn lg_ext(&mut self, flags: [Vec4; 2]) -> Lg {
+    fn lg_ext(&mut self, flags: [Vec4; 3]) -> Lg {
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
         let g = &mut self.store.grid;
@@ -1198,11 +1199,11 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        Lg { p: LgParams { flags: flags[0], fx: flags[1] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap() }
+        Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap() }
     }
     /// Every lit material given the grid as it is now (a texture made again at another size or format).
     fn lg_refresh(&mut self) {
-        let lits: Vec<(Handle<LgMat>, [Vec4; 2])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
+        let lits: Vec<(Handle<LgMat>, [Vec4; 3])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
         if lits.is_empty() {
             return;
         }

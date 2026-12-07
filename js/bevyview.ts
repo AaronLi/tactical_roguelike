@@ -48,7 +48,6 @@ export const BevyView = {
   ready: false,
   failed: '' as string,
   canvas: null as HTMLCanvasElement | null,
-  three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
   frameNo: 0,
   post: [0, 1, 0, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down, the blur on the level's frame alone (a focused layer over it); js/render.ts drawBevy)
   scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number }, // (the scope's camera: js/render.ts _renderPip)
@@ -234,6 +233,9 @@ export const BevyView = {
   _mat: new WeakMap<THREE.Material, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>(),
   // three's material as Bevy's standard one's numbers (wasm/bevyrender/src/lib.rs Host::material), or null: not drawable here
   // (tint: a BatchedMesh's piece's own colour, setColorAt: the material's colour times it, a material of its own for each colour)
+  _camInv: null as THREE.Matrix4 | null, _pl: null as THREE.Plane | null,
+  // (what the objects' onBeforeRender hooks are given for three's renderer (js/framesteps.ts perView): the drawing's size and viewport)
+  _viewR: { w: 1, h: 1, getDrawingBufferSize(v: THREE.Vector2) { return v.set(this.w, this.h); }, getCurrentViewport(v: THREE.Vector4) { return v.set(0, 0, this.w, this.h); }, getPixelRatio() { return 1; } },
   _tints: new WeakMap<THREE.Material, Map<number, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>>(),
   // (alpha, slot: an instance's own fade, a smoke puff's (js/smokefx.ts: aAlpha), the opacity times it, in a material of the
   // instance's (slot: its index) rather than the colour's, its numbers changed as the instance's do)
@@ -252,9 +254,9 @@ export const BevyView = {
       if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
       const k = slot !== undefined ? -1 - slot : tint!.getHex();
       mi = tm.get(k);
-      if (!mi) { mi = { id: this._next++, p: new Float32Array(32), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
-    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(32), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
-    const p = new Float32Array(32), maps = new Int32Array(5);
+      if (!mi) { mi = { id: this._next++, p: new Float32Array(36), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
+    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(36), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    const p = new Float32Array(36), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
     p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = (m.transparent ? m.opacity : 1) * (alpha === undefined ? 1 : alpha);
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
@@ -283,11 +285,15 @@ export const BevyView = {
       // grid's light (LG_NDIFF), the roughness in the normal map's alpha (LG_RGH_NA): js/lightgrid.ts)
       if ('LG_BUMP' in d) { p[28] = +d.LG_BUMP; p[29] = +(d.LG_BUMP_D ?? 0); }
       if ('LG_NDIFF' in d) p[30] = +d.LG_NDIFF;
-      if ('LG_RGH_NA' in d && m.normalMap) p[31] = 1; }
+      if ('LG_RGH_NA' in d && m.normalMap) p[31] = 1;
+      // (a clipping plane (the stock's by the eye, js/render.ts clearStockNearEye), in the view's frame as the pass's camera has it
+      // (p[32..35]: its normal, its constant; kept where it's positive), rounded: the same plane each frame is the same material)
+      const cp = m.clippingPlanes && m.clippingPlanes[0];
+      if (cp && this._camInv) { const pl = (this._pl || (this._pl = new THREE.Plane())).copy(cp).applyMatrix4(this._camInv), q = (v: number) => Math.round(v * 1e4) / 1e4; p[32] = q(pl.normal.x); p[33] = q(pl.normal.y); p[34] = q(pl.normal.z); p[35] = q(pl.constant); } }
     maps[0] = this.tex(m.map); maps[1] = this.tex(m.emissiveMap); maps[2] = this.tex(m.roughnessMap || m.metalnessMap);
     maps[3] = this.tex(m.normalMap); maps[4] = this.tex(m.aoMap);
     let same = mi.sent;
-    if (same) for (let i = 0; i < 32; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (same) for (let i = 0; i < 36; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
     if (m.map && this._views.has(m.map)) this._viewMats.add(mi.id); else this._viewMats.delete(mi.id);
@@ -420,7 +426,7 @@ export const BevyView = {
     if (this.canvas && (this.canvas.width !== size.x || this.canvas.height !== size.y)) { this.canvas.width = size.x; this.canvas.height = size.y; }
     this.host.resize(size.x, size.y);
     const m = this._m || (this._m = new THREE.Matrix4()), m2 = this._m2 || (this._m2 = new THREE.Matrix4());
-    const r = this.three;
+    const r = this._viewR; r.w = size.x; r.h = size.y;
     this.put(10, this.post[0], this.post[1], this.post[2], this.post[3], this.post[4] || 0);
     // night vision: its numbers (OP_NV, wasm/bevyrender/src/nv.rs), its IR illuminator a spotlight on the level (three's lgNv: diffuse ×
     // w × the cone / (1 + r²), a three light of w·π; its cone's soft half to about 0.35 rad of 0.5)
@@ -433,6 +439,8 @@ export const BevyView = {
     }
     passes.forEach((ps, pi) => {
       const { scene, cam } = ps, layer = ps.into ?? pi, lays = ps.mask || cam.layers, extra = ps.into !== undefined;
+      if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
+      this._camInv = cam.matrixWorldInverse;
       if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
       if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
       const amb = [0, 0, 0];
@@ -507,7 +515,7 @@ export const BevyView = {
     return fg;
   },
   drawMesh(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4, r: any) {
-    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { try { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); } catch (e) { /* (a hook that needs three's renderer) */ } }
+    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); }
     if (!o.visible) return;
     let g: THREE.BufferGeometry = o.geometry;
     if (!g || !g.attributes || !g.attributes.position) return;
@@ -551,7 +559,7 @@ export const BevyView = {
   _fxDrop: new WeakSet<object>(),
   _quad: null as MeshSlot | null,
   drawFx(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, r: any) {
-    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { try { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); } catch (e) { /* (a hook that needs three's renderer) */ } }
+    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); }
     if (!o.visible) return;
     const m = Array.isArray(o.material) ? o.material[0] : o.material;
     if (!m || m.visible === false || m.colorWrite === false) return;
