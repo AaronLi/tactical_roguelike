@@ -39,6 +39,7 @@ ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
 ap.add_argument('--face', type=int, default=0, help='1: with --arms, each panel is told to turn (its turn command, up to 1.5 rad/s) until it faces its aim; the aim it is given is kept within 70 degrees of its facing, the line drawn is the target')
+ap.add_argument('--face-rate', type=float, default=1.5, help='--face: the most turn told, rad/s (training tells up to 1.5)')
 ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears on the chest (WalkGpuEnv stock, a trial)")
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--w', type=int, default=480)
@@ -73,7 +74,7 @@ CM = torch.tensor(cmds if cmds else [[v, 0.0, 0.0] for v in speeds], device='cud
 def hold():
     env.cmd[:] = CM; env.still[:] = (CM.abs().sum(-1) == 0).float()
     env.freq[:] = 0.75 + 0.2 * torch.hypot(CM[:, 0], CM[:, 1]) + 0.1 * CM[:, 2].abs(); env.tcmd[:] = 10 ** 6
-TGT = torch.zeros(K, 3, device='cuda')
+TGT = torch.zeros(K, 3, device='cuda'); FACED = torch.full((K,), -1.0, device='cuda'); T_NOW = [0]
 def face():
     """The turn command that brings the heading round to the aim (as the game would turn a suspect to its target)."""
     _, yq = env._heading()
@@ -82,7 +83,8 @@ def face():
     # for more than 80, and the env draws a new aim past that)
     yc = ya.clamp(-1.22, 1.22); pc = torch.asin(v[:, 1].clamp(-1, 1))
     env.aimw[:] = qrot(yq, torch.stack([yc.sin() * pc.cos(), pc.sin(), -yc.cos() * pc.cos()], -1)); env.taim[:] = 10 ** 6
-    tr = torch.where(err.abs() < 0.05, torch.zeros_like(err), (2.0 * err).clamp(-1.5, 1.5)) * env.armed.float()
+    tr = torch.where(err.abs() < 0.05, torch.zeros_like(err), (2.0 * a.face_rate / 1.5 * err).clamp(-a.face_rate, a.face_rate)) * env.armed.float()
+    FACED[:] = torch.where((FACED < 0) & (err.abs() < 0.17), torch.full_like(FACED, float(T_NOW[0]) * DT), FACED)
     env.cmd[:, 2] = CM[:, 2] + tr; env.still[:] = (env.cmd.abs().sum(-1) == 0).float()
     env.freq[:] = 0.75 + 0.2 * torch.hypot(CM[:, 0], CM[:, 1]) + 0.1 * env.cmd[:, 2].abs()
 def arm(idx):
@@ -105,6 +107,7 @@ fired = torch.zeros(K, dtype=torch.bool, device='cuda')
 with torch.no_grad():
     for t in range(T):
         if depths: env.depth[:] = torch.tensor(depths, device='cuda')
+        T_NOW[0] = t
         if cmds and not tiles: hold()
         if a.face and arms: face()
         if pushes and t >= 120 and (t - 120) % 180 == 0:
@@ -174,3 +177,4 @@ for f, q in enumerate(qs):
     ff.stdin.write(np.concatenate(row, 1).tobytes())
 ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
+if a.face and arms: print(f'told to turn up to {a.face_rate} rad/s; seconds until within 10 degrees of facing the target:', [round(float(x), 2) for x in FACED])
