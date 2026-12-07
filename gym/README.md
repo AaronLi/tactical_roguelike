@@ -439,7 +439,7 @@ of and around it, and 3 under each foot) computed from the same boxes, so the ga
 ray casts. Heights and falls are measured from the ground under the body. Each walker's level rises when it crosses
 its tile and drops when it falls; a steering command keeps it heading across. Snapshots: `runs/walk2_m2a/`
 (`walker-m2a`) `runs/walk3_m3a/` (`walker-m3a`, flat, randomized, energy) `runs/walk4_m4a/` (`walker-m4a`, terrain: stairs up
-to 20 cm risers) `runs/walk5_m5a/` (`walker-m5a`, crouching) `runs/walk6_m6a/` (`walker-m6a`, pushed) and `runs/walk7_m7a/` (`walker-m7a`, any direction) and `runs/walk8_m8a/` (`walker-m8a`, legs that collide, armed, aiming). Stage 4 adds a crouch
+to 20 cm risers) `runs/walk5_m5a/` (`walker-m5a`, crouching) `runs/walk6_m6a/` (`walker-m6a`, pushed) and `runs/walk7_m7a/` (`walker-m7a`, any direction) and `runs/walk8_m8a/` (`walker-m8a`, legs that collide, armed, aiming) and `runs/walk12_m9a/` (`walker-m9a`, the rifle at the shoulder, the pistol in both hands, shooting when asked). Stage 4 adds a crouch
 depth, 0 (walking height) to 1 (pelvis 0.52 m), to the commands: a slider the policy follows at any value. Stage 5
 pushes walkers every 2-6 s (pelvis or chest, any side, over 0.05-0.2 s), each walker's push strength rising as it copes. Stage 7 arms half
 the walkers with a rifle (both hands) or a pistol (right hand) and an aim direction to point it along, gives the legs
@@ -465,6 +465,10 @@ python -m bodygym.walkppo --name walk8a --init runs/walk7_m7a/model.pt --stage 7
 python -m bodygym.walkppo --name walk8b --init runs/walk8a/latest.pt --stage 7 --leg-contacts 1 --minutes 90   # then leg contacts on
 python -m bodygym.walkomni runs/walk8b/latest.pt --armed rifle --aim=30,10   # aim error (deg) and leg overlap per command
 python -m bodygym.walkvideo runs/walk8b/latest.pt --stage 2 --arms none,rifle:30:10,pistol:-40:0 --cmds 0.8:0:0   # weapon:yaw:pitch panels
+python -m bodygym.walkppo --name walk9 --envs 12288 --init runs/walk8_m8a/model.pt --stage 8 --minutes 30    # the rifle at the shoulder
+python -m bodygym.walkppo --name walk10 --envs 12288 --init runs/walk9/latest.pt --stage 9 --minutes 180     # shooting when asked (then walk11 90 min, walk12 60 min, each --init the last)
+python -m bodygym.walkshoot runs/walk12/latest.pt [--recoil 7]   # shots, hits, time to the first hit, shots nobody asked for, by weapon, speed and target size
+# (--envs 12288: stage 9 at 16,384 needs more than a 16 GB card, spills into shared memory and runs at a third of the speed)
 ```
 
 ## Tests

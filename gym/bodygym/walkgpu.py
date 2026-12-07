@@ -41,13 +41,38 @@ GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
 # the reward's weights (§4.2). energy: its full weight, reached as env.energy_k goes 0 to 1 (the trainer's ramp)
 W = dict(height=1.0, vel=1.0, vel_fine=1.0, turn=0.5, alive=0.2, upright=0.2, slip=0.3, clear=0.2, clock=0.5, smooth=0.05, limits=0.1, energy=0.6, head=0.1, angmom=0.1, support=0.2, level=0.5,
-         legs=0.3, pose=0.5, aim_wide=0.5, aim=0.5, aim_fine=1.0, fall=10.0, stuck=10.0)
+         legs=0.3, pose=0.5, aim_wide=0.5, aim=0.5, aim_fine=1.0, shoulder_wide=1.0, shoulder=2.0, forend=1.0, hit=3.0, miss=1.5, unasked=1.5, on_target=0.5, trig=0.3, fall=10.0, stuck=10.0)
 # the posture (stage 7): a ball joint turned further from the neutral pose than this (rad) costs the excess squared.
 # The upper arms (not while holding the gun up), the spine and the chest (more room while aiming: the trunk turns to aim)
 POSE_FREE = dict(uarm=0.5, trunk=0.25, trunk_armed=0.7)
 # stuck (stage 7, the terrain tiles but the flat): every STUCK_T decisions (6 s), under a tenth of the way told since then (1 m or more)
 # covered ends the episode as a fall does (standing at the foot of a flight was safer than trying it)
 STUCK_T = 360
+# the rifle shouldered (stage 8): two points of the rifle (gun frame: the stock 15 cm behind the grip, the forend 30 cm
+# ahead of it) where the game's rifle animations hold them in the chest's frame (gym/runs/clips/rifle.json, aiming
+# frames: the same there in every frame), the stock in the shoulder's pocket, the bore along the chest's forward
+STOCK = ((0.0, 0.0, 0.15), (0.1175, 0.2186, -0.0007))
+FOREND = ((0.0, 0.0, -0.30), (0.1239, 0.2145, -0.4506))
+# the arms of that hold (the clip's joint values; the same in every aiming frame): stage 8 starts most rifle carriers in
+# it, as walk9 at first, from the hip carry, closed only 6 of 59 cm in 30 min (the hold is the arms raised ~145 degrees)
+SHOULDERED = dict(uarmL=(0.3249, -0.0336, 0.6657, 0.6709), farmL_x=(-0.0895,), uarmR=(-0.2574, -0.1411, 0.9513, 0.0944), farmR_x=(-2.2944,))
+# the pistol in both hands (stage 9), as the game's pistol animations hold it (gym/runs/clips/pistol.json, aiming frames):
+# its grip and muzzle in the chest's frame (out in front at shoulder height), the arms of that hold, the left palm on
+# the pistol's support point (a second connect equality)
+PGRIP = ((0.0, 0.0, 0.0), (0.0188, 0.2355, -0.4627))
+PMUZZLE = ((0.0, 0.0, -0.17), (0.0242, 0.2279, -0.6324))
+PISTOL_HOLD = dict(uarmL=(0.2925, 0.0843, 0.779, 0.5482), farmL_x=(-0.683,), uarmR=(0.2749, 0.0799, -0.8087, -0.5139), farmR_x=(-0.8725,))
+# shooting (stage 9): the last action number is the trigger (above 0: fire, when the gun has cycled). A shot is a hit
+# when the bore is within the tolerance told (the angle the target covers: 0.02-0.2 rad, a 25 cm target at 12 to 1.2 m)
+# of the aim; it kicks the gun back along the bore and its muzzle up (as js/mjsuspect.js recoil: the gun's recoil x 3
+# "degrees", x 0.9 / 40 N s back and x 0.12 / 40 N m s up), over one decision.
+GAP = dict(rifle=6, pistol=8)             # decisions between shots (600 and 450 a minute)
+RECOIL = dict(rifle=(0.7, 7.0), pistol=(0.9, 6.0))   # (as mjgpu.py RECOIL: the game's guns of each class)
+TOL = (0.02, 0.2)
+# (each walker's own tolerance level, 0 to 1: at 0 the tolerance told is 5 x the one drawn (to 0.6 rad at most), at 1 the
+# one drawn; up 0.05 an aim it hit, down 0.02 one it didn't. With the drawn tolerances from the start walk10 hit 2% of
+# its shots, the aim 28 degrees off, and learned to stop firing)
+TOL_EASY, TOL_MAX = 5.0, 0.6
 # the leg parts for the legs' overlap cost: (body, segment ends in its frame, radius); the foot's three geoms as one capsule
 LEGSEG = [('thigh', (0, 0, 0), (0, -0.44, 0), 0.07), ('shin', (0, 0, 0), (0, -0.36, 0), 0.052), ('foot', (0, -0.01, 0.04), (0, -0.01, -0.14), 0.04)]
 # the stance (crouching): the pelvis's height above the ground under it, told as a depth 0 (walking height) to 1 (deep)
@@ -74,7 +99,15 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
           # that jumps every 0.5-3 s (fixed in the world: turning moves it in the walker's view); the posture cost, the
           # stuck rule, half-strength pushes on the stairs)
           dict(name='armed', vmin=0.15, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
-               armed=0.5, pose=True, stuck=True)]
+               armed=0.5, pose=True, stuck=True),
+          # 8: the rifle shouldered (as stage 7, the rifle's stock and forend rewarded for sitting where the game's rifle
+          # animations hold them, against the chest)
+          dict(name='shouldered', vmin=0.15, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
+               armed=0.5, pose=True, stuck=True, shoulder=True),
+          # 9: shooting (as stage 8; the pistol in both hands, held as the game's animations hold it; a shot asked for
+          # most of the time, with how close it must be; the trigger; recoil; aims held 1-5 s)
+          dict(name='shooting', vmin=0.15, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.1, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
+               armed=0.5, pose=True, stuck=True, shoulder=True, shoot=True)]
 
 
 def node(js):
@@ -171,7 +204,8 @@ class WalkGpuEnv:
             slots[i] = list(range(o, o + k)); o += k
         self.NA = o
         self.a_h = L([slots[i][0] for i in self.H]); self.a_b = L([slots[i] for i in self.B])
-        self.ACT = self.NA + len(GROUPS)
+        self.AJ = self.NA + len(GROUPS)   # (the joints' and stiffness numbers)
+        self.ACT = self.AJ + 1            # (and the trigger)
         grp = lambda j: 'trunk' if not j['side'] else ('leg' if j['bone'][:-1] in ('thigh', 'shin', 'foot', 'toe') else 'arm') + j['side']
         self.g_h = L([GROUPS.index(grp(J[i])) for i in self.H]); self.g_b = L([GROUPS.index(grp(J[i])) for i in self.B])
         # hinges' observation and limits: all of them (the toes too)
@@ -181,18 +215,30 @@ class WalkGpuEnv:
         self.Bo = [i for i, j in enumerate(J) if j['type'] == 'ball']
         # ---- the mirror maps (bodygym/mirror.py): the observation, the action, the critic's extras
         jm = JointMap(J); self.jm = jm
-        ma = Layout().piece(*jm.act()).piece([1, 0, 2, 4, 3], [1] * 5)
+        maj = Layout().piece(*jm.act()).piece([1, 0, 2, 4, 3], [1] * 5)
+        ma = Layout().piece(maj.perm, maj.sign).scalar(1)   # (the trigger)
         jq = jm._block(lambda j: 6 if j['type'] == 'ball' else 1, lambda j: ROT6 if j['type'] == 'ball' else jm._hinge(j), lambda j: True)
         mo = Layout().scalar(1).vec(1).vec(1).axial(1).piece(*jq).piece(*jm.v())
-        mo.piece(ma.perm, ma.sign).piece(ma.perm, ma.sign)  # (the last action, the filtered command)
+        mo.piece(maj.perm, maj.sign).piece(maj.perm, maj.sign)  # (the last action, the filtered command: the joints' and stiffness numbers)
         mo.scalar(1).neg(2).swap(2).scalar(1)                # (the command: forward, side, turn; the clock; standing still)
         mo.grid(len(SCAN_F), len(SCAN_X)).swap(3)            # (the height scan; the ground under each foot's heel, sole and forefoot)
         mo.scalar(1)                                         # (the stance: crouch depth)
         mo.vec(1).scalar(2)                                  # (the aim: the target's direction in the heading frame, 0 unarmed; a pistol; armed)
+        self.ARMED = mo.size - 1  # (the armed flag)
+        # (shooting: the aim in the gun's frame (x its right, y its up, -z along the bore; 0 unarmed), a shot asked for,
+        # how close it must be (rad x 5), the gun's cycle left (of its gap), the last trigger)
+        mo.vec(1).scalar(4)
         self.OBS = mo.size
-        self.ARMED = self.OBS - 1  # (the armed flag: the observation's last number)
+        # (the shouldered hold's arms, for the rifle carriers' action (stage 8): which hinges and balls, and their values)
+        jn = [j['name'] for j in self.J]
+        self.sh_h = [self.H.index(jn.index(nm)) for nm in ('farmL_x', 'farmR_x')]
+        self.sh_hv = torch.tensor([SHOULDERED['farmL_x'][0], SHOULDERED['farmR_x'][0]], device=self.dev)
+        self.sh_b = [self.B.index(jn.index(nm)) for nm in ('uarmL', 'uarmR')]
+        self.sh_bq = torch.tensor([SHOULDERED['uarmL'], SHOULDERED['uarmR']], device=self.dev)
+        self.ph_hv = torch.tensor([PISTOL_HOLD['farmL_x'][0], PISTOL_HOLD['farmR_x'][0]], device=self.dev)
+        self.ph_bq = torch.tensor([PISTOL_HOLD['uarmL'], PISTOL_HOLD['uarmR']], device=self.dev)
         self.mo, self.ma = mo, ma
-        self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3).vec(1).scalar(2).scalar(1)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale; the push (heading frame, in body weights), on the pelvis, on the chest; the gun's mass / 5 kg)
+        self.mp = Layout().scalar(3).swap(1).swap(1).scalar(1).scalar(3).vec(1).scalar(2).scalar(1).scalar(1)  # (assist, kp and torque scales; feet down; feet heights; the pull; friction, delay, mass scale; the push (heading frame, in body weights), on the pelvis, on the chest; the gun's mass / 5 kg; its recoil / 5)
         self.PRIV = self.mp.size
         self.ey = torch.tensor([0.0, 1.0, 0.0], device=dv); self.enz = torch.tensor([0.0, 0.0, -1.0], device=dv)
         self.alpha = 1 - math.exp(-DT / FILT)
@@ -222,7 +268,7 @@ class WalkGpuEnv:
         self.fric = torch.ones(n, device=dv); self.mscale = torch.ones(n, device=dv)
         nb = self.mjm.nbody
         self.head_p, self.head_v, self.head_q, self.xi_prev = z(3), z(3), z(4), z(nb, 3)
-        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support', 'herr', 'depth', 'aim', 'legs', 'pose')
+        self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support', 'herr', 'depth', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted')
         # the terrain: each walker's tile kind (fixed; a fifth on the flat), its difficulty (moves with success), where it started
         L_ = torch.long
         if self.terrain:
@@ -243,13 +289,16 @@ class WalkGpuEnv:
         # armed: the rifle in both hands, its mass; the aim (a direction in the world, unit) and decisions to the next
         self.armed = torch.zeros(n, dtype=torch.bool, device=dv); self.gunkg = z()
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
-        self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv)
+        self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
+        # shooting: a shot asked for, how close it must be (rad), the gun's cycle left (decisions), its recoil
+        self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
+        self.want = torch.zeros(n, dtype=torch.bool, device=dv); self.tol = z() + TOL[1]; self.cool = torch.zeros(n, dtype=L_, device=dv); self.recoil = z()
         # stuck: where it was, and how far it had been told, at the last check
         self.pmark = z(); self.dmark = z()
         self.ms = {k: z() for k in self.MS}
         # what the captured physics reads (tensors only: a number read inside the graph is frozen at capture)
         self.S = dict(th=z(len(self.H)), tb=z(len(self.B), 4), kh=z(len(self.H)), kb=z(len(self.B)), fh=z(len(self.H)), fb=z(len(self.B)),
-                      assist=z(), pull=z(), fp=z(3), fc=z(3), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
+                      assist=z(), pull=z(), fp=z(3), fc=z(3), rg=z(6), rp=z(6), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
 
     def set_stage(self, stage, assist=None):
         self.stage = stage; self.st = STAGES[stage]
@@ -295,6 +344,32 @@ class WalkGpuEnv:
         v = torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1)   # (+ya to the right)
         self.aimw[idx] = qrot(yq[idx], v)
         self.taim[idx] = (30 + 150 * self._rand(k)).long()
+        if self.st.get('shoot'):  # (held 1-5 s; a shot asked for 7 times in 10, with how close it must be; the request
+            # also comes and goes inside the hold: step)
+            self.taim[idx] = (60 + 240 * self._rand(k)).long()
+            if not self.hold_tol:
+                self.tlevel[idx] = (self.tlevel[idx] + torch.where(self.asked[idx] > 40, torch.where(self.hit_aim[idx], 0.05, -0.02), 0.0)).clamp(0, 1)
+            self.hit_aim[idx] = False; self.asked[idx] = 0
+            self.want[idx] = self.armed[idx] & (self._rand(k) < 0.7); self.twant[idx] = (50 + 150 * self._rand(k)).long()
+            drawn = torch.exp(math.log(TOL[0]) + (math.log(TOL[1]) - math.log(TOL[0])) * self._rand(k))
+            self.tol[idx] = drawn if self.hold_tol else (drawn * (1 + (TOL_EASY - 1) * (1 - self.tlevel[idx]))).clamp(max=TOL_MAX)
+
+    def _shoulder_err(self):
+        """How far (m) two points of the gun are from where the game's animations hold them, in the chest's frame: the
+        rifle's stock and forend; for a pistol carrier the pistol's grip and muzzle."""
+        n, c = self.n, self.bid['chest']
+        iq = qconj(self.xquat[:, c])
+        out = []
+        for (rg, rc), (pg, pc) in ((STOCK, PGRIP), (FOREND, PMUZZLE)):
+            f3 = lambda v: torch.tensor(v, device=self.dev)
+            pr = self.xpos[:, self.gun] + qrot(self.xquat[:, self.gun], f3(rg).expand(n, 3))
+            pp = self.xpos[:, self.pist] + qrot(self.xquat[:, self.pist], f3(pg).expand(n, 3))
+            er = (qrot(iq, pr - self.xpos[:, c]) - f3(rc)).norm(dim=-1); ep = (qrot(iq, pp - self.xpos[:, c]) - f3(pc)).norm(dim=-1)
+            out.append(torch.where(self.pistol, ep, er))
+        return out
+
+    def _gunq(self):
+        return torch.where(self.pistol[:, None], self.xquat[:, self.pist], self.xquat[:, self.gun])
 
     def _aim_h(self):
         """The aim in the heading frame (unit; zero for the unarmed)."""
@@ -344,7 +419,20 @@ class WalkGpuEnv:
         self.armed[idx] = arm; self.pistol[idx] = pis; self.gunkg[idx] = kr + kpi
         bm = self.bmass[idx]; bm[:, self.gun] = kr; bm[:, self.pist] = kpi; self.bmass[idx] = bm
         bi = self.binert[idx]; bi[:, self.gun] = self.binert0[self.gun] * (kr / self.gun_kg0)[:, None]; bi[:, self.pist] = self.binert0[self.pist] * (kpi / self.pist_kg0)[:, None]; self.binert[idx] = bi
-        e = self.eq[idx]; e[:, 0] = rif.to(e.dtype); self.eq[idx] = e
+        two = bool(self.st.get('shoot'))  # (the pistol in both hands)
+        e = self.eq[idx]; e[:, 0] = rif.to(e.dtype); e[:, 1] = (pis & two).to(e.dtype); self.eq[idx] = e
+        lo = torch.where(pis, math.log(RECOIL['pistol'][0]), math.log(RECOIL['rifle'][0])); hi = torch.where(pis, math.log(RECOIL['pistol'][1]), math.log(RECOIL['rifle'][1]))
+        self.recoil[idx] = torch.where(arm, torch.exp(lo + (hi - lo) * self._rand(k)), torch.zeros(k, device=dv)) * float(two)
+        self.cool[idx] = 0; self.want[idx] = False; self.hit_aim[idx] = False; self.asked[idx] = 0
+        if self.st.get('shoulder'):  # (most rifle carriers start with it shouldered)
+            qn = self.qpos[idx]
+            for sel, hold in ((rif, SHOULDERED), (pis & two, PISTOL_HOLD)):
+                up = sel & (self._rand(k) < 0.7)
+                if up.any():
+                    for nm, v in hold.items():
+                        qa = self.J[next(i for i, j in enumerate(self.J) if j['name'] == nm)]['qa']
+                        qn[up, qa:qa + len(v)] = torch.tensor(v, device=dv)
+            self.qpos[idx] = qn
         self.pmark[idx] = 0; self.dmark[idx] = 0
         fr = self.gfric0.expand(k, -1, -1).clone(); fr[:, self.fric_g, 0] = self.fric[idx][:, None]; self.gfric[idx] = fr
         self.lag[idx] = 0
@@ -352,6 +440,27 @@ class WalkGpuEnv:
         self.fresh[idx] = True
         for kk in self.MS: self.ms[kk][idx] = 0
         self._aims(idx)
+
+    def like(self, stage):
+        """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot') if k in STAGES[stage]})
+
+    def arm(self, idx, weapon, kg=None, recoil=None):
+        """For tools: these walkers carry 'rifle', 'pistol' or 'none' (its mass; its recoil, the class's own by default)."""
+        rif, pis = weapon == 'rifle', weapon == 'pistol'
+        self.armed[idx] = rif or pis; self.pistol[idx] = pis
+        m_ = self.bmass.clone(); m_[idx, self.gun] = (kg or 3.5) if rif else 0.0; m_[idx, self.pist] = (kg or 1.0) if pis else 0.0; self.bmass[:] = m_
+        e = self.eq.clone(); e[idx, 0] = rif; e[idx, 1] = pis and bool(self.st.get('shoot')); self.eq[:] = e
+        self.gunkg[idx] = float(m_[idx, self.gun].max() + m_[idx, self.pist].max()) if (rif or pis) else 0.0
+        self.recoil[idx] = (recoil if recoil is not None else dict(rifle=1.8, pistol=1.5).get(weapon, 0.0)) * float(bool(self.st.get('shoot')))
+        if rif or pis:  # (in the hold, where the stage has one)
+            hold = SHOULDERED if rif and self.st.get('shoulder') else PISTOL_HOLD if pis and self.st.get('shoot') else None
+            if hold:
+                qn = self.qpos.clone()
+                for nm, v in hold.items():
+                    qa = self.J[next(i for i, j in enumerate(self.J) if j['name'] == nm)]['qa']
+                    qn[idx, qa:qa + len(v)] = torch.tensor(v, device=self.dev)
+                self.qpos[:] = qn
 
     def _next_push(self, idx):
         k = idx.numel()
@@ -423,6 +532,7 @@ class WalkGpuEnv:
             kf = torch.where(fl > capf, capf / fl.clamp_min(1e-9), torch.ones_like(fl)) * up
             xf[:, P, 0] = fx * kf; xf[:, P, 1] = fy; xf[:, P, 2] = fz * kf
             xf[:, P, 0:3] += S['fp']; xf[:, self.bid['chest'], 0:3] += S['fc']  # (pushes)
+            xf[:, self.gun] = S['rg']; xf[:, self.pist] = S['rp']                 # (a shot's kick)
             mjw.step(self.m, self.d)
         mjw.kinematics(self.m, self.d)  # (the bodies where the state now has them)
 
@@ -450,12 +560,22 @@ class WalkGpuEnv:
         """The filtered action [n, ACT] as the motors' targets, gains and limits (into self.S)."""
         S = self.S
         ah = f[:, self.a_h]
-        S['th'].copy_(torch.where(ah > 0, ah * self.h_hi, -ah * self.h_lo))  # (0: the neutral pose; +1 and -1: the ends of the range)
+        th = torch.where(ah > 0, ah * self.h_hi, -ah * self.h_lo)  # (0: the neutral pose; +1 and -1: the ends of the range)
         rv = f[:, self.a_b] * self.b_rng[:, None]
         nrm = rv.norm(dim=-1, keepdim=True)
         rv = rv * torch.where(nrm > self.b_rng[:, None], self.b_rng[:, None] / nrm.clamp_min(1e-9), torch.ones_like(nrm))
-        S['tb'].copy_(from_rotvec(rv))
-        s = 0.6 + 0.4 * f[:, self.NA:]  # (stiffness 0.2 to 1 a group)
+        tb = from_rotvec(rv)
+        if self.st.get('shoulder'):
+            # (a rifle carrier's arms: 0 the shouldered hold, not hanging; the hinges' +1 and -1 still the ends of the
+            # range, the balls' turn taken from the hold)
+            rif = (self.armed & ~self.pistol)[:, None]
+            two = (self.armed & self.pistol)[:, None] & bool(self.st.get('shoot'))  # (and a pistol carrier's: the two-handed hold)
+            c = torch.where(two, self.ph_hv, self.sh_hv); bq = torch.where(two[..., None], self.ph_bq, self.sh_bq); held = rif | two
+            ahs = ah[:, self.sh_h]
+            th[:, self.sh_h] = torch.where(held, c + torch.where(ahs > 0, ahs * (self.h_hi[self.sh_h] - c), -ahs * (self.h_lo[self.sh_h] - c)), th[:, self.sh_h])
+            tb[:, self.sh_b] = torch.where(held[..., None], qmul(bq, tb[:, self.sh_b]), tb[:, self.sh_b])
+        S['th'].copy_(th); S['tb'].copy_(tb)
+        s = 0.6 + 0.4 * f[:, self.NA:self.AJ]  # (stiffness 0.2 to 1 a group)
         S['kh'].copy_(self.kp_h * s[:, self.g_h] * self.kps[:, None]); S['kb'].copy_(self.kp_b * s[:, self.g_b] * self.kps[:, None])
         S['fh'].copy_(self.f_h * self.fs[:, None]); S['fb'].copy_(self.f_b * self.fs[:, None])
 
@@ -514,8 +634,12 @@ class WalkGpuEnv:
         scan = torch.cat([grid, fg], -1) - qp[:, 1:2]
         if noise and self.st['dr']:  # (§4.4: each point ±2 cm, the whole scan ±3 cm)
             scan = scan + (self._rand(n, scan.shape[1]) * 2 - 1) * 0.02 + (self._rand(n, 1) * 2 - 1) * 0.03
-        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last, self.filt, self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None],
-                          self._aim_h(), self.pistol.float()[:, None], self.armed.float()[:, None]], -1)
+        armed = self.armed.float()[:, None]
+        aim_g = qrot(qconj(self._gunq()), self.aimw) * armed  # (the aim as the gun sees it: the game has the gun's pose)
+        gap = torch.where(self.pistol, GAP['pistol'], GAP['rifle']).float()
+        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None],
+                          self._aim_h(), self.pistol.float()[:, None], armed,
+                          aim_g, self.want.float()[:, None], (self.tol * 5)[:, None] * armed, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:]], -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
@@ -547,7 +671,7 @@ class WalkGpuEnv:
         low = self._feet()[0]
         down = (low < 0.02).float()
         return torch.cat([torch.full((self.n, 1), self.assist, device=self.dev), self.kps[:, None], self.fs[:, None], down[:, 0:1], down[:, 1:2], low[:, 0:1], low[:, 1:2],
-                          torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev), self.fric[:, None], self.lat.float()[:, None], self.mscale[:, None], self._push_priv(), self.gunkg[:, None] / 5], -1)
+                          torch.full((self.n, 1), self.assist * self.st['pull'], device=self.dev), self.fric[:, None], self.lat.float()[:, None], self.mscale[:, None], self._push_priv(), self.gunkg[:, None] / 5, self.recoil[:, None] / 5], -1)
 
     def _push_priv(self):
         """The push now on each walker, for the critic: its force in the heading frame in body weights, whether it's on the pelvis, on the chest."""
@@ -564,8 +688,21 @@ class WalkGpuEnv:
     def step(self, act):
         n, dv = self.n, self.dev
         a = act.clamp(-1, 1)
+        if a.shape[1] < self.ACT: a = torch.cat([a, -torch.ones(n, self.ACT - a.shape[1], device=dv)], -1)  # (a policy from before the trigger: never fires)
         self.prev_act.copy_(self.last); self.last.copy_(a)
         used = torch.where(self.lat[:, None], self.lag, a); self.lag.copy_(a)  # (a delayed walker acts on its last decision)
+        # the trigger: a shot when asked by the policy and the gun has cycled; a hit within the tolerance of the aim (the
+        # bore as it is now, before the kick)
+        shoot = bool(self.st.get('shoot'))
+        gq0 = self._gunq()
+        e_shot = torch.acos((qrot(gq0, self.enz.expand(n, 3)) * self.aimw).sum(-1).clamp(-1, 1))
+        fire = self.armed & (used[:, self.AJ] > 0) & (self.cool <= 0) & shoot
+        hit = fire & self.want & (e_shot < self.tol)
+        self.hit_aim |= hit
+        self.cool = torch.where(fire, torch.where(self.pistol, GAP['pistol'], GAP['rifle']), self.cool - 1).clamp_min(0)
+        imp = (self.recoil * 3 / 40 / DT * fire.float())[:, None]
+        kick = torch.cat([qrot(gq0, -self.enz.expand(n, 3)) * imp * 0.9, qrot(gq0, torch.tensor([1.0, 0.0, 0.0], device=dv).expand(n, 3)) * imp * 0.12], -1)
+        self.S['rg'].copy_(kick * (~self.pistol)[:, None]); self.S['rp'].copy_(kick * self.pistol[:, None])
         self.filt.add_(self.alpha * (used - self.filt))
         self._targets(self.filt)
         yaw, yq = self._heading()
@@ -611,7 +748,7 @@ class WalkGpuEnv:
         _, stance = self._clock()
         r_clock = ((1 - stance) * (1 - down) + stance * torch.exp(-vxz / 0.05)).mean(-1)
         p_clear = ((1 - stance) * ((0.04 - fore).clamp_min(0) / 0.04)).sum(-1)
-        p_smooth = ((self.last - self.prev_act) ** 2).mean(-1)
+        p_smooth = ((self.last - self.prev_act)[:, :self.AJ] ** 2).mean(-1)
         hq = qp[:, self.Ho_qa]; mid = (self.ho_lo + self.ho_hi) / 2; half = (self.ho_hi - self.ho_lo) / 2
         p_lim = ((((hq - mid).abs() / half) - 0.9).clamp_min(0) / 0.1).sum(-1)
         # (the ball joints too: a joint's stop holds a body part for free, and the head lay on the neck's)
@@ -648,15 +785,28 @@ class WalkGpuEnv:
         # the posture: the upper arms (not one holding a gun up: the rifle both, a pistol the right) and the trunk, turned past their free room
         ang = rotvec(qp[:, self.B_qa]).norm(dim=-1)
         armed = self.armed.float(); rifle = (self.armed & ~self.pistol).float()
-        free_arm = torch.stack([1 - rifle, 1 - armed], -1)  # (left, right)
+        two = armed if self.st.get('shoot') else rifle  # (holding with both hands: the rifle; from stage 9 the pistol too)
+        free_arm = torch.stack([1 - two, 1 - armed], -1)  # (left, right)
         p_pose = ((free_arm * (ang[:, self.pose_arm] - POSE_FREE['uarm']).clamp_min(0) ** 2).sum(-1)
                   + ((ang[:, self.pose_trunk] - torch.where(self.armed, POSE_FREE['trunk_armed'], POSE_FREE['trunk'])[:, None]).clamp_min(0) ** 2).sum(-1))
         p_pose = p_pose * float(bool(self.st.get('pose')))
         # the aim: the gun's bore (its -z: the rifle's or the pistol's) against the target's direction
-        bore = qrot(torch.where(self.pistol[:, None], self.xquat[:, self.pist], self.xquat[:, self.gun]), self.enz.expand(n, 3))
+        bore = qrot(self._gunq(), self.enz.expand(n, 3))
         e_aim = torch.acos((bore * self.aimw).sum(-1).clamp(-1, 1))
         # (three widths: about 1 rad, 18 and 6 degrees; the wide one so a gun pointing well off still has a way to climb)
         r_aim = armed * (W['aim_wide'] * torch.exp(-e_aim ** 2 / 1.0) + W['aim'] * torch.exp(-e_aim ** 2 / 0.1) + W['aim_fine'] * torch.exp(-e_aim ** 2 / 0.01))
+        # the rifle shouldered: the stock in the shoulder's pocket (widths 50, 15 and 5 cm: walker-m8a carried it 50-65 cm
+        # off, at the hip), the forend on the chest's line (20 cm: the arms may swing the muzzle some way off it to aim)
+        e_stock, e_fore = self._shoulder_err()
+        r_shoulder = two * float(bool(self.st.get('shoulder'))) * (W['shoulder_wide'] * (torch.exp(-e_stock ** 2 / 0.25) + torch.exp(-e_stock ** 2 / 0.0225))
+                                                                    + W['shoulder'] * torch.exp(-e_stock ** 2 / 0.0025) + W['forend'] * torch.exp(-e_fore ** 2 / 0.04))
+        # the shots: a hit asked for, a miss, a shot nobody asked for
+        r_shot = W['hit'] * hit.float() - W['miss'] * (fire & self.want & ~hit).float() - W['unasked'] * (fire & ~self.want).float()
+        # (and the bore held inside the tolerance while a shot is asked for)
+        r_shot = r_shot + W['on_target'] * (self.want & (e_aim < self.tol)).float() * float(shoot)
+        # (and the trigger itself, every decision: for it with a shot asked for and the bore inside the tolerance, against
+        # it otherwise. A shot's own reward teaches little about holding fire: one decision's pause only puts the shot off)
+        r_shot = r_shot + W['trig'] * used[:, self.AJ] * torch.where(self.want & (e_shot < self.tol), 1.0, -1.0) * armed * float(shoot)
         _, gpel = self._scan_ground() if self.terrain else (None, torch.zeros(n, device=dv))
         head = self.xpos[:, self.bid['neck'], 1] + 0.19 - gpel  # (above the ground under the pelvis)
         fell = (head < 0.75) | (chest_up < 0.3)
@@ -666,7 +816,7 @@ class WalkGpuEnv:
         rew = (W['height'] * r_height + W['vel'] * r_vel + W['vel_fine'] * r_fine + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - 0.6 * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
-               - W['legs'] * p_legs - W['pose'] * p_pose + r_aim)
+               - W['legs'] * p_legs - W['pose'] * p_pose + r_aim + r_shoulder + r_shot)
         self.fresh.zero_()
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
         prog = self.zstart - qp[:, 2]  # (across the tile: forward is -z)
@@ -689,10 +839,11 @@ class WalkGpuEnv:
         ms['heel'] += (heel_down & (down > 0.5)).float().sum(-1); ms['stance'] += down.sum(-1)  # (of the time a foot's down, the share its heel is)
         ms['dcmd'] += torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) * DT; ms['support'] += p_support
         ms['herr'] += herr; ms['depth'] += self.depth
-        ms['aim'] += e_aim * armed; ms['legs'] += p_legs; ms['pose'] += p_pose
+        ms['aim'] += e_aim * armed; ms['legs'] += p_legs; ms['pose'] += p_pose; ms['stock'] += e_stock * rifle
+        ms['shots'] += (fire & self.want).float(); ms['hits'] += hit.float(); ms['unasked'] += (fire & ~self.want).float(); ms['wanted'] += self.want.float()
         info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean(), 'energy': p_energy.mean(),
                 'head': p_head.mean(), 'angmom': p_angmom.mean(), 'support': p_support.mean(), 'level': p_level.mean(), 'lim': p_lim.mean(),
-                'legs': p_legs.mean(), 'pose': p_pose.mean(), 'stuck': stuck}
+                'legs': p_legs.mean(), 'pose': p_pose.mean(), 'stuck': stuck, 'fire': fire, 'hit': hit, 'e_shot': e_shot, 'tlevel': self.tlevel[self.armed].mean() if self.armed.any() else torch.zeros((), device=dv)}
         if done.any():
             idx = done.nonzero().squeeze(-1)
             info['final_obs'] = self._observe(noise=False)
@@ -701,7 +852,8 @@ class WalkGpuEnv:
                               cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
                               effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L,
                               crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L, herr=ms['herr'][idx] / L, depth=ms['depth'][idx] / L,
-                              stuck=stuck[idx].float(), armed=self.armed[idx].float(), pistol=self.pistol[idx].float(), aim=ms['aim'][idx] / L * 180 / math.pi, legs=ms['legs'][idx] / L, pose=ms['pose'][idx] / L)
+                              stuck=stuck[idx].float(), armed=self.armed[idx].float(), pistol=self.pistol[idx].float(), aim=ms['aim'][idx] / L * 180 / math.pi, legs=ms['legs'][idx] / L, pose=ms['pose'][idx] / L, stock=ms['stock'][idx] / L * 100,
+                              shots=ms['shots'][idx], hits=ms['hits'][idx], unasked=ms['unasked'][idx] / (L * DT), wanted=ms['wanted'][idx] * DT)
             if self.terrain and not self.hold:  # (the curriculum: across (or far enough), a level up (from the top, anywhere); fallen or well short, a level down)
                 pushed = fell[idx] & (self.since_push[idx] < 60)  # (fallen within 1 s of a push: the push's doing, not the terrain's)
                 # (or, at the timeout, 70% of its commanded way covered: slow commands, back and sideways, can't cross in 20 s)
@@ -720,6 +872,11 @@ class WalkGpuEnv:
         if self.st.get('push'): self._random_pushes()
         # new aims when due, or when the target has gone more than 80 degrees round from where the walker faces
         self.taim -= 1
+        if self.st.get('shoot'):  # (the request dropped or made again every 1-4 s, the aim as it was: a target down, another up)
+            self.asked += self.want.long(); self.twant -= 1
+            flip = self.twant <= 0
+            self.want = torch.where(flip, self.armed & (self._rand(n) < 0.7), self.want)
+            self.twant = torch.where(flip, (50 + 150 * self._rand(n)).long(), self.twant)
         ah = self._aim_h()
         self._aims(((self.taim <= 0) | (self.armed & (torch.atan2(ah[:, 0], -ah[:, 2]).abs() > 1.4))).nonzero().squeeze(-1))
         if self.terrain: self._steer()

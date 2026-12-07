@@ -52,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -76,6 +76,9 @@ class Episodes:
                     fall_crouch=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['depth']) > 0.3),
                     stuck=float(np.mean(self.d['stuck'])), legs=float(np.mean(self.d['legs'])), pose=float(np.mean(self.d['pose'])),
                     aim=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
+                    stock=(lambda m: float(np.mean(np.array(self.d['stock'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
+                    shots_s=float(np.sum(self.d['shots']) / max(np.sum(self.d['wanted']), 1e-6)), hit_rate=float(np.sum(self.d['hits']) / max(np.sum(self.d['shots']), 1.0)),
+                    hits_s=float(np.sum(self.d['hits']) / max(np.sum(self.d['wanted']), 1e-6)), unasked=float(np.mean(self.d['unasked'])),
                     aim_p=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))(np.array(self.d['pistol']) > 0.5),
                     fall_armed=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['armed']) > 0.5),
                     crossed={int(k): float(np.mean(np.array(self.d['crossed'])[np.array(self.d['kind']) == k])) for k in set(self.d['kind'])})
@@ -109,6 +112,7 @@ def main():
     ap.add_argument('--init-std', type=float, default=0, help='with --init: reset the action noise to this (0: as the checkpoint had it)')
     ap.add_argument('--init', default='', help="start from another run's checkpoint (weights and norms; the critic padded if the extras grew)")
     ap.add_argument('--energy-ramp', type=float, default=300e6, help='steps over which the energy term comes in, from its stage-2 start (0: at once)')
+    ap.add_argument('--trig', type=float, default=0.5, help="the cost of the trigger output's mean past 0.5 either side")
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker.xml pairs); 0: they pass through (only the overlap cost)')
     a = ap.parse_args()
@@ -138,8 +142,15 @@ def main():
         wa = torch.zeros(sd['actor.0.weight'].shape[0], env.OBS, device=dev); wa[:, :o0] = sd['actor.0.weight']; sd['actor.0.weight'] = wa
         wc0 = sd['critic.0.weight']; wc = torch.zeros(wc0.shape[0], env.OBS + env.PRIV, device=dev)
         wc[:, :o0] = wc0[:, :o0]; wc[:, env.OBS:env.OBS + p0] = wc0[:, o0:]; sd['critic.0.weight'] = wc
+        # (outputs added since, at the end of the action (the trigger): no weight, a bias a little under its threshold, and
+        # their own, wider, noise: about a decision in four tries a shot)
+        last = max(int(k.split('.')[1]) for k in sd if k.startswith('actor.') and k.endswith('.weight')); a0 = sd[f'actor.{last}.weight'].shape[0]
+        if a0 < env.ACT:
+            wl = torch.zeros(env.ACT, sd[f'actor.{last}.weight'].shape[1], device=dev); wl[:a0] = sd[f'actor.{last}.weight']; sd[f'actor.{last}.weight'] = wl
+            bl = torch.full((env.ACT,), -0.2, device=dev); bl[:a0] = sd[f'actor.{last}.bias']; sd[f'actor.{last}.bias'] = bl
+            ls = torch.full((env.ACT,), math.log(0.3), device=dev); ls[:a0] = sd['log_std']; sd['log_std'] = ls
         agent.load_state_dict(sd); ret_var.load(s['ret'])
-        if a.init_std > 0: agent.log_std.data.fill_(math.log(a.init_std))  # (more exploring for a new skill)
+        if a.init_std > 0: agent.log_std.data[:a0].fill_(math.log(a.init_std))  # (more exploring for a new skill)
         for nm_, tn, k0, guess in ((norm, s['norm'], o0, (-0.95, 0.09)), (pnorm, s['pnorm'], p0, (0.0, 1.0))):
             nm_.mean[:] = guess[0]; nm_.var[:] = guess[1]
             nm_.mean[:k0] = torch.as_tensor(tn['mean'], device=dev); nm_.var[:k0] = torch.as_tensor(tn['var'], device=dev)
@@ -171,7 +182,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg', 'stock_cm', 'shots_s', 'hit_rate', 'hits_s', 'unasked_s', 'tol_level']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -244,13 +255,17 @@ def main():
                     mu = dist.mean[sym_ok]
                     mu_m = agent.actor(norm(env.obs_mirror(om)))
                     sl = ((mu - env.act_mirror(mu_m)) ** 2).mean() if om.shape[0] else torch.zeros((), device=dev)
-                loss = pg + a.vf * vl + a.sym * sl
+                # the trigger's mean held within 0.5 of its threshold, so its noise still tries both sides (a mean far
+                # past it never tries the other, and never learns when not to fire)
+                tl = (dist.mean[:, env.AJ:].abs() - 0.5).clamp_min(0).pow(2).mean() if env.ACT > env.AJ else torch.zeros((), device=dev)
+                loss = pg + a.vf * vl + a.sym * sl + a.trig * tl
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(agent.parameters(), 1.0)
                 opt.step()
                 with torch.no_grad():
                     agent.log_std.clamp_(min=math.log(a.std_min))
+                    agent.log_std[env.AJ:].clamp_(min=math.log(0.25))
                     kl = ((ratio - 1) - (lp - flp[ix])).mean()
                 kls.append(float(kl)); vls.append(float(vl.detach())); sls.append(float(sl.detach()))
             # the learning rate, to the KL (rsl_rl's rule)
@@ -291,7 +306,8 @@ def main():
         row += [round(float(env.level[tr].float().mean()), 2) if env.terrain else '', round(float(np.mean(eps.d['crossed'])), 3) if eps.d['crossed'] else '']
         row += [round(sm[k], 4) for k in ('herr', 'herr_deep', 'fall_crouch')] if sm else [''] * 3
         row += [round(float(env.plevel.mean()) * STAGES[stage].get('push', 0), 3), round(rl / S, 4), round(rm / S, 4)]
-        row += [round(sm[k], 4) for k in ('stuck', 'aim', 'fall_armed', 'legs', 'pose', 'aim_p')] if sm else [''] * 6
+        row += [round(sm[k], 4) for k in ('stuck', 'aim', 'fall_armed', 'legs', 'pose', 'aim_p', 'stock', 'shots_s', 'hit_rate', 'hits_s', 'unasked')] if sm else [''] * 11
+        row += [round(float(env.tlevel[env.armed].mean()), 3) if env.armed.any() else '']
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
@@ -301,7 +317,7 @@ def main():
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
                   (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') +
-                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f}' if sm and STAGES[stage].get('armed') else '') + note, flush=True)
+                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)

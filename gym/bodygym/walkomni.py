@@ -9,6 +9,7 @@ import argparse
 import math
 
 import torch
+import mujoco_warp as mjw
 
 from .walkgpu import WalkGpuEnv, segdist
 from .walkppo import Agent
@@ -33,6 +34,7 @@ agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 K, n = len(CMDS), a.n
 env = WalkGpuEnv(n=K * n, stage=2, terrain=False, leg_contacts=bool(a.leg_contacts)); env.set_stage(2, 0.0); env.energy_k = 1.0
+env.like(s['stage'])
 if a.armed: env.st = dict(env.st, armed=1.0)
 c = torch.tensor([x[1:] for x in CMDS], device='cuda', dtype=torch.float32).repeat_interleave(n, 0)
 
@@ -47,8 +49,7 @@ if a.armed:  # (the aim: yaw, pitch off the way each walker faces at the start)
     ya, pa = (float(x) * math.pi / 180 for x in a.aim.split(','))
     _, yq = env._heading()
     env.aimw[:] = qrot(yq, torch.tensor([math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)], device='cuda').expand(env.n, 3))
-    if a.armed == 'rifle': m_ = env.bmass.clone(); m_[:, env.gun] = 3.5; m_[:, env.pist] = 0; env.bmass[:] = m_; env.pistol[:] = False; env.eq[:, 0] = True
-    else: m_ = env.bmass.clone(); m_[:, env.gun] = 0; m_[:, env.pist] = 1.0; env.bmass[:] = m_; env.pistol[:] = True; env.eq[:, 0] = False
+    env.arm(slice(None), a.armed); env.want[:] = False; mjw.kinematics(env.m, env.d)
 obs = env._observe(noise=False)
 
 
@@ -62,7 +63,7 @@ def legs_overlap():
 ey = torch.tensor([0.0, 1.0, 0.0], device='cuda')
 names = [env.J[i]['name'] for i in env.B]
 ineck, itrunk = names.index('neck'), [names.index('spine'), names.index('chest')]
-acc = {k: torch.zeros(K * n, device='cuda') for k in ('vf', 'vs', 'w', 'tilt', 'arm', 'neck', 'trunk', 'legs', 'aim')}
+acc = {k: torch.zeros(K * n, device='cuda') for k in ('vf', 'vs', 'w', 'tilt', 'arm', 'neck', 'trunk', 'legs', 'aim', 'stock')}
 falls = torch.zeros(K * n, device='cuda'); m = 0
 with torch.no_grad():
     for t in range(480):
@@ -84,11 +85,12 @@ with torch.no_grad():
         acc['legs'] += legs_overlap() * 100
         bore = qrot(torch.where(env.pistol[:, None], env.xquat[:, env.pist], env.xquat[:, env.gun]), env.enz.expand(env.n, 3))
         acc['aim'] += torch.acos((bore * env.aimw).sum(-1).clamp(-1, 1)) * 180 / math.pi
+        acc['stock'] += env._shoulder_err()[0] * 100
         m += 1
 print(f'{a.ckpt}: held commands on the flat (crouch depth {a.depth}), {n} walkers each, 8 s; the last 5 s averaged'
       + (f'; armed, aiming {a.aim} deg (yaw, pitch)' if a.armed else '') + ('' if a.leg_contacts else '; the legs passing through each other'))
-print(f'{"told":18s} {"got fwd":>7s} {"side":>6s} {"turn":>6s} {"falls":>6s} | {"head tilt":>9s} {"arms fwd":>8s} {"neck stop":>9s} {"trunk bend":>10s} {"legs in":>7s}' + (f' {"aim err":>7s}' if a.armed else ''))
+print(f'{"told":18s} {"got fwd":>7s} {"side":>6s} {"turn":>6s} {"falls":>6s} | {"head tilt":>9s} {"arms fwd":>8s} {"neck stop":>9s} {"trunk bend":>10s} {"legs in":>7s}' + (f' {"aim err":>7s}' if a.armed else '') + (f' {"stock off":>9s}' if a.armed == 'rifle' else ''))
 for k, (lab, *_rest) in enumerate(CMDS):
     sl = slice(k * n, (k + 1) * n)
     g = {kk: float(x[sl].mean()) / m for kk, x in acc.items()}
-    print(f'{lab:18s} {g["vf"]:+7.2f} {g["vs"]:+6.2f} {g["w"]:+6.2f} {float(falls[sl].mean()):6.2f} | {g["tilt"]:8.0f}d {g["arm"]:7.0f}d {g["neck"]:9.0%} {g["trunk"]:10.0%} {g["legs"]:5.1f}cm' + (f' {g["aim"]:6.1f}d' if a.armed else ''))
+    print(f'{lab:18s} {g["vf"]:+7.2f} {g["vs"]:+6.2f} {g["w"]:+6.2f} {float(falls[sl].mean()):6.2f} | {g["tilt"]:8.0f}d {g["arm"]:7.0f}d {g["neck"]:9.0%} {g["trunk"]:10.0%} {g["legs"]:5.1f}cm' + (f' {g["aim"]:6.1f}d' if a.armed else '') + (f' {g["stock"]:7.1f}cm' if a.armed == 'rifle' else ''))

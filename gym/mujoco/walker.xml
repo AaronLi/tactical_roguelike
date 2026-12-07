@@ -38,6 +38,8 @@
                 <site name="muzzle" pos="0 0 -0.65"/>
               </body><body name="pistol" pos="-0.02051 -0.01172 0.05645" quat="0.286 0.05397 0.49277 0.82004">
                 <geom type="box" size="0.015 0.03 0.09" pos="0 0.01 -0.07" mass="1" contype="0" conaffinity="0"/>
+
+                <site name="psupport" pos="-0.032 -0.065 -0.03"/>
                 <site name="pmuzzle" pos="0 0.009 -0.17"/>
               </body>
             </body>
@@ -73,6 +75,6 @@
         </body>
     </body>
   </worldbody>
-  <equality><connect name="twohand" site1="palmL" site2="support" active="false" solref="0.02 1"/></equality>
+  <equality><connect name="twohand" site1="palmL" site2="support" active="false" solref="0.02 1"/><connect name="twohandp" site1="palmL" site2="psupport" active="false" solref="0.02 1"/></equality>
   <contact><pair geom1="gthighL" geom2="gthighR"/><pair geom1="gthighL" geom2="gshinR"/><pair geom1="gshinL" geom2="gthighR"/><pair geom1="gshinL" geom2="gshinR"/><pair geom1="gshinL" geom2="heelR"/><pair geom1="gshinL" geom2="soleR"/><pair geom1="gshinL" geom2="foreR"/><pair geom1="heelL" geom2="gshinR"/><pair geom1="heelL" geom2="heelR"/><pair geom1="heelL" geom2="soleR"/><pair geom1="heelL" geom2="foreR"/><pair geom1="soleL" geom2="gshinR"/><pair geom1="soleL" geom2="heelR"/><pair geom1="soleL" geom2="soleR"/><pair geom1="soleL" geom2="foreR"/><pair geom1="foreL" geom2="gshinR"/><pair geom1="foreL" geom2="heelR"/><pair geom1="foreL" geom2="soleR"/><pair geom1="foreL" geom2="foreR"/></contact>
 </mujoco>

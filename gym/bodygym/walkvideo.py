@@ -6,7 +6,9 @@ On terrain (stage 3): --tiles stairs:0,stairs:9,gaps:9 (a panel a kind:level, ea
 steered across its tile as in training).
 --pushes chest:left:1,pelvis:back:1.5 (a panel each): that shove (whole-body m/s, over 0.1 s) at 2 s, then every 3 s.
 --arms rifle:30:10,pistol:-40:0,none (a panel each): the weapon held and the aim (yaw, pitch degrees off the way it faces at
-the start, + right, up; fixed in the world), drawn as a red line from the muzzle; the gun not held is hidden."""
+the start, + right, up; fixed in the world), drawn as a red line from the muzzle; the gun not held is hidden.
+A shooting checkpoint is asked for a shot from 1 s to 4 s of every 5 (within 3 degrees): the line red while asked, grey
+while not, and a flash at the muzzle for each shot."""
 import argparse
 import math
 import os
@@ -55,6 +57,7 @@ K = max(len(speeds), len(depths), len(pushes), len(arms))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
+env.like(s['stage'])
 if tiles:
     env.hold = True
     env.kind[:] = torch.tensor([k for k, _ in tiles], device='cuda'); env.level[:] = torch.tensor([l for _, l in tiles], device='cuda')
@@ -73,15 +76,16 @@ def arm(idx):
     if not arms: return
     for i in idx:
         w, ya, pa = arms[i][0], float(arms[i][1]) * math.pi / 180, float(arms[i][2]) * math.pi / 180
-        env.armed[i] = w != 'none'; env.pistol[i] = w == 'pistol'; env.eq[i, 0] = w == 'rifle'
-        m_ = env.bmass.clone(); m_[i, env.gun] = 3.5 if w == 'rifle' else 0; m_[i, env.pist] = 1.0 if w == 'pistol' else 0; env.bmass[:] = m_
+        env.arm([i], w)
         _, yq = env._heading()
         env.aimw[i] = qrot(yq[i:i + 1], torch.tensor([[math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)]], device='cuda'))[0]
     env.taim[:] = 10 ** 6
 hold(); arm(range(K))
 obs = env._observe(noise=False)
 T = int(a.seconds / DT)
-qs, aws, falls = [], [], [0] * K
+qs, aws, falls, wants, fires = [], [], [0] * K, [], []
+shoot = bool(arms) and bool(env.st.get('shoot'))
+fired = torch.zeros(K, dtype=torch.bool, device='cuda')
 with torch.no_grad():
     for t in range(T):
         if depths: env.depth[:] = torch.tensor(depths, device='cuda')
@@ -89,13 +93,17 @@ with torch.no_grad():
         if pushes and t >= 120 and (t - 120) % 180 == 0:
             dv = torch.tensor([[float(m) * x for x in DIRS[dr]] for _, dr, m in pushes], device='cuda')
             env.shove(torch.arange(K, device='cuda'), dv, torch.tensor([BODIES.index(b) for b, _, _ in pushes], device='cuda'), torch.full((K,), 6, device='cuda'))
+        if shoot:  # (a shot asked for from 1 s to 4 s of every 5, within 3 degrees)
+            env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
+        if shoot: fired |= info['fire']
         if done.any():
             for i in done.nonzero().squeeze(-1).tolist():
                 if bool(info['fell'][i]): falls[i] += 1
             env.qpos[done, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda'); hold(); arm(done.nonzero().squeeze(-1).tolist())
             obs = env._observe(noise=False)
         env.taim[:] = 10 ** 6
+        if t % 2 == 1 or not shoot: wants.append(env.want.cpu().numpy().copy()); fires.append(fired.cpu().numpy().copy()); fired.zero_()
         if t % 2 == 0: qs.append(env.qpos.cpu().numpy().copy()); aws.append(env.aimw.cpu().numpy().copy())
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
@@ -139,8 +147,11 @@ for f, q in enumerate(qs):
         if arms and arms[i][0] != 'none':
             mz = d.site_xpos[m.site('pmuzzle' if arms[i][0] == 'pistol' else 'muzzle').id]
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
-            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), np.array([1, 0.2, 0.2, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.5
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), np.array([1, 0.2, 0.2, 1] if not shoot or wants[min(f, len(wants) - 1)][i] else [0.5, 0.5, 0.5, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.5
             mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.006, mz, mz + 1.5 * aws[f][i])
+            if shoot and fires[min(f, len(fires) - 1)][i]:  # (a shot: a flash at the muzzle)
+                g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+                mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([0.045, 0, 0]), mz, np.eye(3).flatten(), np.array([1, 0.85, 0.3, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 1.0
         row.append(r.render().copy())
     ff.stdin.write(np.concatenate(row, 1).tobytes())
 ff.stdin.close(); ff.wait()

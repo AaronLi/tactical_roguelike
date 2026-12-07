@@ -474,6 +474,40 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    place at the shoulder); the arms still reach forward when walking; pushes the walker survives are 0.25-0.5 m/s lower
    (a leg can no longer cross through the other to catch a sideways shove); 21% of training episodes fall (from 17%).
    Kept as `runs/walk8_m8a/` and the tag `walker-m8a`.
+6f. **The rifle at the shoulder** (stage 8 "shouldered", run `walk9`). A reward for the stock's and the fore-end's place
+   in the chest frame (the game's clip pose: `STOCK`, `FOREND`) did not move the rifle from the hip, at three widths or
+   with 70% of the carriers started in the hold: arms pinned up cost more walking reward than the hold paid. What worked:
+   **the hold as the arm actions' zero**. For a rifle carrier arm action 0 is the clip's hold pose (`SHOULDERED`: ball
+   joints target hold x action, hinges 0 at the hold value and +-1 still the range ends), so holding costs nothing and
+   the policy learns only the corrections; with it and the start in the hold the stock came from 55 cm to 3.5 cm of the
+   shoulder in 250 updates. **The game must apply the same offsets** for an armed suspect.
+6g. **Shooting when asked** (stage 9 "shooting", runs `walk10` 180 min, `walk11` 90, `walk12` 60, from walk9; 12,288
+   envs: 16,384 no longer fits a 16 GB card). The pistol in both hands (a second connect, `twohandp`; its own hold
+   offsets `PISTOL_HOLD` and grip / muzzle places). Seven inputs (295): the aim in the gun's frame, a shot asked for, how
+   close it must be (0.02-0.2 rad, log-uniform: a 25 cm target from 12 m to 1.2 m), the gun's cycle left, the last
+   trigger. One output, the trigger (39 actions; over 0 fires when the gun has cycled: rifle 6 decisions, pistol 8). A
+   shot hits when the bore, before its own kick, is within the tolerance; the kick is an impulse on the gun over one
+   decision, back along the bore and muzzle up, sized as the game's (`RECOIL`). The target stays a direction: the game
+   turns a point into one. Rewards: a hit 3, a miss -1.5, a shot nobody asked for -1.5, the bore inside the tolerance
+   while asked 0.5. What it took:
+   - *A tolerance curriculum.* At the real tolerances from the start the trigger died (shots 5.4 to 1.0 a second, 2%
+     hitting). Each walker's tolerances start five times wider (at most 0.6 rad) and narrow as it hits (`tlevel`,
+     +0.05 an aim hit, -0.02 one missed); at the real ones after about an hour.
+   - *The trigger's mean kept near its threshold* (walk11; `walkppo --trig`: a cost past +-0.5, its noise at least
+     0.25). walk10 held the trigger down standing still whether asked or not: its mean had gone far past the threshold
+     and the noise never tried the other side. With the bound, shooting while walking went from seldom to 4-8 shots a
+     second, 100% of 3-degree targets hit.
+   - *The request coming and going with the aim held* (walk11): every 1-4 s, asked 7 times in 10; before, only with a new aim.
+   - *A reward on the trigger itself, every decision* (walk12; `trig` 0.3: for it with a shot asked for and the bore
+     inside the tolerance, against it otherwise). The per-shot rewards alone left 4-7 unasked shots a second standing
+     still after walk11: one decision's pause only puts a shot off by 1/60 s, so holding fire was never found. With it:
+     0.01-0.1 a second.
+   Results (`runs/walk12_m9a/README.md`, `walkshoot`): aim error 3.3-4.3 degrees (5-15 at the hip); the rifle hits
+   93-95% of its shots at 3 degrees and wider standing, 87-95% walking, every target hit, the first in 0.3-0.6 s; at
+   1.1 degrees 38-64% of shots. The pistol walking the same within a few points. **Not fixed**: the pistol standing still
+   seldom fires under 6 degrees (37% of 3-degree targets hit); stairs L9 46% crossed (from 62%); recoil at the game's
+   strengths (at most 0.47 N s a shot) makes no measurable difference, so nothing here shows the walker handling a real
+   kick. Kept as `runs/walk12_m9a/` and the tag `walker-m9a`.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

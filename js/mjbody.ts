@@ -46,9 +46,9 @@ export const MjBody = (() => {
     // (a rifle in the right hand where the game's rifle animations hold it (gym/runs/clips/rifle.json), its forend for the
     // left hand; the gym sets each walker's gun mass, none for the unarmed, and switches the two-hand hold)
     gun: { pos: [-0.00077, -0.03015, 0.08494], quat: [0.2394, 0.1814, 0.29961, 0.90555], kg: 3, support: [-0.01, -0.028, -0.39], muzzle: [0, 0, -0.65] },
-    // (and a pistol in the same hand where the game's pistol animations hold it (gym/runs/clips/pistol.json), held in that
-    // hand alone; each walker carries one or the other or neither)
-    pistol: { pos: [-0.02051, -0.01172, 0.05645], quat: [0.286, 0.05397, 0.49277, 0.82004], kg: 1, muzzle: [0, 0.009, -0.17] },
+    // (and a pistol in the same hand where the game's pistol animations hold it (gym/runs/clips/pistol.json), its support
+    // point for the left hand (the two-handed hold: the gym switches it); each walker carries one or the other or neither)
+    pistol: { pos: [-0.02051, -0.01172, 0.05645], quat: [0.286, 0.05397, 0.49277, 0.82004], kg: 1, support: [-0.032, -0.065, -0.03], muzzle: [0, 0.009, -0.17] },
     bones: {
       spine: { m: [[330, 25, 100]] }, chest: { m: [[330, 25, 100]] }, neck: { m: [[70, 5, 20]] },
       uarm: { m: [[200, 10, 60]] }, farm: { m: [[130, 6, 40]] }, hand: { m: [[30, 1.5, 12], [30, 1.5, 12]] },
@@ -81,7 +81,7 @@ export const MjBody = (() => {
   // o: { scale, timestep, bones, toes (as joints(), WALKER has both), floorY (the floor plane's height: 0; a level whose own floors are among
   //      its boxes puts it out of the way), boxes (the level's boxes near them: { cx, cz, hx, hz, y0, h }), gun: { pos, quat (in the
   //      right hand's frame, w x y z), kg, support (the forend, in the gun's frame), palm (the point of the left hand that holds
-  //      it, in the hand's frame: none, 3.5 cm down it), muzzle }, pistol (a second gun in the right hand, one-handed: { pos, quat, kg, muzzle }), legs (contacts between the left and right legs) }
+  //      it, in the hand's frame: none, 3.5 cm down it), muzzle }, pistol (a second gun in the right hand: { pos, quat, kg, support (for the left hand: a second two-hand hold, with a gun), muzzle }), legs (contacts between the left and right legs) }
   function xml(o: any = {}) {
     const s = o.scale || 1, n = (v: number) => +(v * s).toFixed(4), v3 = (x: number, y: number, z: number) => `${n(x)} ${n(y)} ${n(z)}`, f4 = (a: number[]) => a.map((v: number) => +v.toFixed(5)).join(' ');
     const J = joints(o), jn = (b: string, sd: string) => J.filter((j) => j.bone === b + sd).map((j) => (j.type === 'ball' ? `<joint name="${j.name}" type="ball" range="0 ${j.range}"/>` : `<joint name="${j.name}" axis="${AX[j.axis]}" range="${j.lo} ${j.hi}"/>`)).join('');
@@ -94,6 +94,8 @@ export const MjBody = (() => {
     const pi = o.pistol;
     const pistol = pi ? `<body name="pistol" pos="${f4(pi.pos)}" quat="${f4(pi.quat)}">
                 <geom type="box" size="0.015 0.03 0.09" pos="0 0.01 -0.07" mass="${pi.kg || 1}" contype="0" conaffinity="0"/>
+${pi.support ? `
+                <site name="psupport" pos="${f4(pi.support)}"/>` : ''}
                 <site name="pmuzzle" pos="${f4(pi.muzzle || [0, 0, -0.17])}"/>
               </body>` : '';
     const arm = (sd: string) => {
@@ -165,7 +167,7 @@ export const MjBody = (() => {
       ${leg('R')}
     </body>
   </worldbody>
-  ${g ? '<equality><connect name="twohand" site1="palmL" site2="support" active="false" solref="0.02 1"/></equality>' : ''}
+  ${g ? `<equality><connect name="twohand" site1="palmL" site2="support" active="false" solref="0.02 1"/>${pi && pi.support ? '<connect name="twohandp" site1="palmL" site2="psupport" active="false" solref="0.02 1"/>' : ''}</equality>` : ''}
   ${pairs.length ? `<contact>${pairs.join('')}</contact>` : ''}
 </mujoco>`;
   }
