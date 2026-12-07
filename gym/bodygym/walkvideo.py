@@ -5,7 +5,7 @@ policy's mean action, replayed through MuJoCo's own renderer from the side, side
 On terrain (stage 3): --tiles stairs:0,stairs:9,gaps:9 (a panel a kind:level, each told the first of --speeds and
 steered across its tile as in training).
 --pushes chest:left:1,pelvis:back:1.5 (a panel each): that shove (whole-body m/s, over 0.1 s) at 2 s, then every 3 s.
---arms rifle:30:10,pistol:-40:0,none (a panel each): the weapon held and the aim (yaw, pitch degrees off the way it faces at
+--arms rifle:30:10,pistol:-40:0,none (a panel each; rifle:30:10:5.8 a shot's impulse too, N s): the weapon held and the aim (yaw, pitch degrees off the way it faces at
 the start, + right, up; fixed in the world), drawn as a red line from the muzzle; the gun not held is hidden.
 A shooting checkpoint is asked for a shot from 1 s to 4 s of every 5 (within 3 degrees): the line red while asked, grey
 while not, and a flash at the muzzle for each shot."""
@@ -38,6 +38,7 @@ ap.add_argument('--tiles', default='')
 ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held')
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
+ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears on the chest (WalkGpuEnv stock, a trial)")
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
@@ -52,10 +53,10 @@ tiles = [(KINDS.index(t.split(':')[0]), int(t.split(':')[1])) for t in a.tiles.s
 if tiles: stage = 3; speeds = [speeds[0]] * len(tiles)
 depths = [float(x) for x in a.depths.split(',')] if a.depths else []
 pushes = [p.split(':') for p in a.pushes.split(',')] if a.pushes else []
-arms = [(x.split(':') + ['0', '0'])[:3] for x in a.arms.split(',')] if a.arms else []
+arms = [(x.split(':') + ['0', '0', ''])[:4] for x in a.arms.split(',')] if a.arms else []
 K = max(len(speeds), len(depths), len(pushes), len(arms))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
-env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
+env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
 env.like(s['stage'])
 if tiles:
@@ -76,7 +77,7 @@ def arm(idx):
     if not arms: return
     for i in idx:
         w, ya, pa = arms[i][0], float(arms[i][1]) * math.pi / 180, float(arms[i][2]) * math.pi / 180
-        env.arm([i], w)
+        env.arm([i], w, recoil=float(arms[i][3]) / env.kick if arms[i][3] else None)  # (a 4th number: a shot's impulse, N s)
         _, yq = env._heading()
         env.aimw[i] = qrot(yq[i:i + 1], torch.tensor([[math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)]], device='cuda'))[0]
     env.taim[:] = 10 ** 6
@@ -128,7 +129,7 @@ help_ = f'assist {assist:.2f}' if assist > 0 else 'no help'
 sub = [f'{KINDS[k]} level {l}' for k, l in tiles] if tiles else [help_] * K
 if pushes: sub = [f'pushed {dr} {m} m/s at the {b}' for b, dr, m in pushes]
 if depths: sub = [f'{x}, crouch {d:.1f}' for x, d in zip(sub, depths)]
-if arms: sub = [f'{w} aim {y} {p}' if w != 'none' else 'unarmed' for w, y, p in arms]
+if arms: sub = [f'{w} aim {y} {p}' + (f', {k} N s a shot' if k else '') if w != 'none' else 'unarmed' for w, y, p, k in arms]
 told = [f'told fwd {c[0]:g} side {c[1]:g} turn {c[2]:g}' for c in cmds] if cmds else [f'told {v:.1f} m/s' for v in speeds]
 vf = ','.join(f"drawtext=fontfile='{FONT}':text='{told[i]}':x={i * a.w + 10}:y=8:fontsize=20:fontcolor=white,"
               f"drawtext=fontfile='{FONT}':text='{sub[i]}':x={i * a.w + 10}:y=34:fontsize=15:fontcolor=0xd0d0c8" for i, v in enumerate(speeds))

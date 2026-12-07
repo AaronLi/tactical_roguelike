@@ -154,7 +154,7 @@ def rot6(q):
 
 
 class WalkGpuEnv:
-    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True):
+    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
         self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
         self.T = Terrain(device)
@@ -168,6 +168,11 @@ class WalkGpuEnv:
         self.J = J
         xml = open(os.path.join(GYM, 'mujoco', 'walker.xml')).read()
         if not leg_contacts: xml = re.sub(r'<contact>.*?</contact>', '', xml, flags=re.S)  # (the legs passing through each other, as before stage 7)
+        if stock:  # (a trial: the rifle's butt as a ball that bears on the chest, placed to just touch it in the game's hold (the stickman's chest is 3 cm fatter than the hold's stock point))
+            a = '<geom type="capsule" fromto="0 0.06 0 0 0.24 0" size="0.15" mass="14"/>'; b = '<site name="support" pos="-0.01 -0.028 -0.39"/>'
+            assert a in xml and b in xml
+            xml = xml.replace(a, a.replace('<geom ', '<geom name="gchest" ')).replace(b, '<geom name="gstock" type="sphere" pos="0 0 0.02" size="0.025" mass="0" contype="0" conaffinity="0"/>' + b)
+            xml = xml.replace('</contact>', '<pair geom1="gstock" geom2="gchest"/></contact>') if '</contact>' in xml else xml.replace('</mujoco>', '<contact><pair geom1="gstock" geom2="gchest"/></contact></mujoco>')
         if self.terrain: xml = self.T.xml(xml)  # (every tile's boxes in the one world)
         mjm = mujoco.MjModel.from_xml_string(xml)
         for j in J:
@@ -911,7 +916,7 @@ class WalkGpuEnv:
         ms['shots'] += (fire & self.want).float(); ms['hits'] += hit.float(); ms['unasked'] += (fire & ~self.want).float(); ms['wanted'] += self.want.float()
         info = {'trunc': trunc, 'fell': fell, 'r_vel': r_vel.mean(), 'r_clock': r_clock.mean(), 'slip': p_slip.mean(), 'cot': cot.mean(), 'energy': p_energy.mean(),
                 'head': p_head.mean(), 'angmom': p_angmom.mean(), 'support': p_support.mean(), 'level': p_level.mean(), 'lim': p_lim.mean(),
-                'legs': p_legs.mean(), 'pose': p_pose.mean(), 'stuck': stuck, 'fire': fire, 'hit': hit, 'e_shot': e_shot, 'tlevel': self.tlevel[self.armed].mean() if self.armed.any() else torch.zeros((), device=dv)}
+                'legs': p_legs.mean(), 'pose': p_pose.mean(), 'e_stock': e_stock, 'stuck': stuck, 'fire': fire, 'hit': hit, 'e_shot': e_shot, 'tlevel': self.tlevel[self.armed].mean() if self.armed.any() else torch.zeros((), device=dv)}
         if done.any():
             idx = done.nonzero().squeeze(-1)
             info['final_obs'] = self._observe(noise=False)
