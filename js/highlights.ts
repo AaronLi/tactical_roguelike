@@ -152,7 +152,7 @@ export const Highlights = (() => {
     ac: HlAc; au: HlAudio | null; bullets: HlBullet[]; cam: THREE.PerspectiveCamera; cv: HTMLCanvasElement; debris: ReturnType<typeof Scars.debris>; esc: THREE.Vector3; exporting: HlExport | null; fired: RState['fired']; frameT: number; fxRoot: THREE.Group;
     g: CanvasRenderingContext2D; gcam: THREE.PerspectiveCamera; gt: any; gen: { seed: number; level: number; th: number; night?: boolean }; glass: HlGlass[]; gpiv: THREE.Group; gs: THREE.Scene; hide: THREE.Object3D[]; holeMat: THREE.MeshBasicMaterial; kgun: RState['kgun'];
     las: { root: THREE.Group; pool: HlLaser[] }; lastVideo: { name: string; size: number; dur: number; ms: number; audio: boolean; frames: number } | null; levelN: number; losT: number; mat: THREE.ShaderMaterial; outVideo: HlChunk[] | null; ov: THREE.CanvasTexture;
-    packing: boolean; ready: boolean; rnd: ReturnType<typeof G_U.rng>; rt: THREE.WebGLRenderTarget | null; scene: THREE.Scene; theme: string | undefined; thruMat: THREE.MeshBasicMaterial; time: number; tvShots: number; vol: number; xcam: THREE.PerspectiveCamera;
+    packing: boolean; ready: boolean; rnd: ReturnType<typeof G_U.rng>; rt: THREE.WebGLRenderTarget | null; scene: THREE.Scene; theme: string | undefined; time: number; tvShots: number; vol: number; xcam: THREE.PerspectiveCamera;
     xlook: THREE.Vector3; xo: HlXo | null; nx: HlNadeFx | null; xorg: HlOrgan[]; xrig: HlRig | null; xs: THREE.Scene; xtl: HlXtl | null; xtracks: HlXtracks; xview: { mid: THREE.Vector3; r: number } | null;
   }
 
@@ -645,7 +645,7 @@ export const Highlights = (() => {
       fragmentShader: TONE + `uniform sampler2D sc; uniform sampler2D ov; uniform float live; uniform float time; varying vec2 vUv;
         void main(){ vec3 c = bpTone(texture2D(sc, vUv).rgb) * live; vec4 o = texture2D(ov, vUv); c = mix(c, o.rgb, o.a);
           c *= 0.93 + 0.07 * sin(vUv.y * 900.0 + time * 3.0); vec2 d = vUv - 0.5; c *= 1.0 - dot(d, d) * 0.6; gl_FragColor = linearToOutputTexel(vec4(c * 1.08, 1.0)); }` });
-    P.mat = mat; mat.userData.bevy = 'tv'; // (?gfx=bevy: wasm/bevyrender/src/sh.wesl's tv program, js/bevyview.ts)
+    P.mat = mat; mat.userData.bevy = 'tv'; // (wasm/bevyrender/src/sh.wesl's tv program, js/bevyview.ts)
     const dark = new T.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.4, metalness: 0.3 }), steel = new T.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.5, metalness: 0.6 });
     const at = helpers && helpers.at, tvs = at ? TVS.map((_, i) => { const a = at('tv', i); return [a.position.x, a.position.y, a.position.z, (a.userData.ry as number) || 0, a.userData.w as number]; }) : TVS;
     for (const [x, y, z, ry, w, cab] of tvs.concat([cabinTv(ReplayEnv.Hangar!.HELI)])) {
@@ -879,7 +879,7 @@ export const Highlights = (() => {
         else if (m.t === 'err') bad(new Error(m.err));
       };
       w.onerror = (e) => { e.preventDefault(); bad(new Error(e.message || 'worker error')); };
-      w.postMessage({ t: 'go', data, cfg: vc.cfg, stickers, bevy: BevyView.on });
+      w.postMessage({ t: 'go', data, cfg: vc.cfg, stickers });
     });
   }
   // data for the recording: a deep copy without what can't be kept (functions, meshes, materials, DOM nodes, and
@@ -934,15 +934,11 @@ export const Highlights = (() => {
       if (s.kind === 'ad' && s.store && typeof s.store.left === 'number') { const n = s.store.left; s.store.left = () => n; }
       P.prog.push(s);
     }
-    // (m.bevy: the page's ?gfx=bevy, the module on this canvas, js/bevyview.ts; else three's renderer)
-    const cv = new OffscreenCanvas(W, H), bevy = BevyView.on = !!m.bevy;
-    const R2 = bevy ? null : new T.WebGLRenderer({ canvas: cv, antialias: false, stencil: true, preserveDrawingBuffer: false });
-    if (R2) G_R.renderer = R2;
-    else {
-      await BevyView.start(cv as unknown as HTMLCanvasElement);
-      if (BevyView.failed) throw new Error("the renderer didn't start: " + BevyView.failed);
-      while (!BevyView.start1()) await new Promise((r) => setTimeout(r, 16));
-    }
+    // (the module on this canvas, js/bevyview.ts)
+    const cv = new OffscreenCanvas(W, H);
+    await BevyView.start(cv as unknown as HTMLCanvasElement);
+    if (BevyView.failed) throw new Error("the renderer didn't start: " + BevyView.failed);
+    while (!BevyView.start1()) await new Promise((r) => setTimeout(r, 16));
     P.rt = new T.WebGLRenderTarget(W, H, { samples: 2 });
     P.cv = new OffscreenCanvas(W, H) as unknown as HTMLCanvasElement; P.g = P.cv.getContext('2d')!;
     P.ov = Dyn.tex(new T.CanvasTexture(P.cv)); P.ov.minFilter = T.LinearFilter;
@@ -950,11 +946,10 @@ export const Highlights = (() => {
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: TONE + ' uniform sampler2D sc; uniform sampler2D ov; uniform float live; varying vec2 vUv; void main(){ vec3 c = bpTone(texture2D(sc, vUv).rgb) * live; vec4 o = texture2D(ov, vUv); gl_FragColor = linearToOutputTexel(vec4(mix(c, o.rgb, o.a), 1.0)); }' });
     P.mat.userData.bevy = 'tv'; // (the TVs' program, its screen's lines off: wasm/bevyrender/src/sh.wesl)
-    // (the quad fills the frame: three's vertex shader puts it there, the module's camera sees it so, 90° and as wide as the frame)
+    // (the quad fills the frame: the module's camera sees it so, 90° and as wide as the frame)
     const quad = new T.Mesh(new T.PlaneGeometry(2 * W / H, 2), P.mat), qs = new T.Scene(), qc = new T.PerspectiveCamera(90, W / H, 0.1, 10);
     quad.position.z = -1; quad.frustumCulled = false; qs.add(quad);
     const frame = () => {
-      if (R2) { R2.setRenderTarget(null); R2.render(qs, qc); return; }
       BevyView.post = [0, W / H, 0, 0, 0]; BevyView.nv = null; BevyView.scope = null; BevyView.probe = null; BevyView.env = null; BevyView.outline = false;
       BevyView.draw([{ scene: qs, cam: qc, gridOff: true }], { x: W, y: H });
     };
@@ -2731,23 +2726,10 @@ export const Highlights = (() => {
     if (step(dt)) return;
     // the picture, twenty times a second while someone can see it
     P.frameT -= dt;
-    if (!seen || P.frameT > 0 || G_R._warm) return; // (not while the shaders are being built under the veil: js/render.ts warmup)
+    if (!seen || P.frameT > 0) return;
     P.frameT = 0.05;
     draw();
   }
-  // The sets the TVs show, for js/render.ts warmup to build their shaders under the hangar's veil: each drawn into the TVs'
-  // picture (P.rt) by its own camera, and the pass that shows a round's target through the walls (layer 5, in thruMat)
-  function warm(compile: (scene: THREE.Scene, cam: THREE.Camera, target: THREE.WebGLRenderTarget | null, layer?: number, over?: THREE.Material) => void) {
-    if (!P.ready || !P.rt || !P.scene) return;
-    gearScene();
-    if (!P.ac) acStage();
-    compile(P.scene, P.cam, P.rt);
-    compile(P.scene, P.cam, P.rt, 5, thruMat());
-    compile(P.gs, P.gcam, P.rt);
-    compile(P.xs, P.xcam, P.rt);
-    compile(P.ac.scene, P.ac.cam, P.rt);
-  }
-  const thruMat = () => P.thruMat || (P.thruMat = new T.MeshBasicMaterial({ color: 0xff5030, transparent: true, opacity: 0.42, fog: false }));
   // the broadcast moving on by dt: the clip acting, its moments, the next segment when it's done (true when it moved on)
   function step(dt: number) {
     P.time += dt; P.st += dt;
@@ -2762,31 +2744,23 @@ export const Highlights = (() => {
     if (P.st >= s.dur) { sfxFor(s, 'end'); next(); return true; }
     return false;
   }
-  // a scene into the televisions' picture (P.rt): three's renderer, or under ?gfx=bevy a view of its own into the image that stands
-  // for it (js/bevyview.ts studioTex)
+  // a scene into the televisions' picture (P.rt): a view of its own into the image that stands for it (js/bevyview.ts studioTex)
   let tvSlot = -1;
   function pic(sc: THREE.Scene, cam: THREE.Camera) {
-    if (BevyView.on) { if (tvSlot < 0) tvSlot = BevyView.studioSlot(); BevyView.studioTex(tvSlot, sc, cam, P.rt!); return; }
-    const R2 = G_R.renderer; R2.setRenderTarget(P.rt); R2.clear(); R2.render(sc, cam); R2.setRenderTarget(null);
+    if (tvSlot < 0) tvSlot = BevyView.studioSlot();
+    BevyView.studioTex(tvSlot, sc, cam, P.rt!);
   }
   // a frame of it: the picture into the render target, the graphics over it (true when there's a picture under them)
   function draw() {
-    const s = P.prog[P.seg], R2 = G_R.renderer, U = LightGrid && LightGrid.U, gridW = U ? U.lgGrid.value.w : 0;
+    const s = P.prog[P.seg], U = LightGrid && LightGrid.U, gridW = U ? U.lgGrid.value.w : 0;
     let live = 0;
     if (s.kind === 'clip') {
       camFor(s);
       if (U) U.lgGrid.value.w = 0;
       const hid = P.hide.filter((o: any) => o.visible); for (const o of hid) o.visible = false; // (what the lens is inside: js/highlights.ts clearance)
       pic(P.scene, P.cam);
-      // (a round on its way to someone behind a wall: them, a solid glow over everything, until it gets there; not under ?gfx=bevy yet)
-      if (s.thru && s.tau < momentT(s.clip)! && !BevyView.on) {
-        R2.setRenderTarget(P.rt);
-        const bg = P.scene.background, ac = R2.autoClear;
-        P.scene.background = null; P.scene.overrideMaterial = thruMat();
-        P.cam.layers.set(5); R2.autoClear = false; R2.clearDepth(); R2.render(P.scene, P.cam);
-        P.cam.layers.set(0); R2.autoClear = ac; P.scene.overrideMaterial = null; P.scene.background = bg;
-      }
-      if (!BevyView.on) R2.setRenderTarget(null);
+      // (a round on its way to someone behind a wall (s.thru): three drew them, a solid glow over everything, until it got there; not
+      // drawn yet, docs/bevy-render.md)
       for (const o of hid) o.visible = true;
       if (U) U.lgGrid.value.w = gridW;
       live = 1;
@@ -3459,5 +3433,5 @@ export const Highlights = (() => {
   }
 
   // (step and draw: the broadcast moved on and drawn by hand, for checking a replay without standing at a TV)
-  return { TVS, tourMoves: GT_MOVES, tourPath: gearPath, tick, shot, roundPath, glass, crack, door, laser, hitBy, kill, suspectDown, saved, incap, arrest, nade, stick, boom, fragPaths, flash, take, drop, mount, unmount, update, step, draw, warm, gearFor, reset, exportPack, renderPack, cancelRender, exportHere, muxHere, toJSON, fromJSON, R, P };
+  return { TVS, tourMoves: GT_MOVES, tourPath: gearPath, tick, shot, roundPath, glass, crack, door, laser, hitBy, kill, suspectDown, saved, incap, arrest, nade, stick, boom, fragPaths, flash, take, drop, mount, unmount, update, step, draw, gearFor, reset, exportPack, renderPack, cancelRender, exportHere, muxHere, toJSON, fromJSON, R, P };
 })();

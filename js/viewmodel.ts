@@ -96,7 +96,7 @@ export const Viewmodel = (() => {
       uniforms: u, vertexShader: RETICLE_VERT, fragmentShader: RETICLE_FRAG, transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false, toneMapped: false,
       stencilWrite: true, stencilRef: 1, stencilFunc: T.EqualStencilFunc, stencilFail: T.KeepStencilOp, stencilZFail: T.KeepStencilOp, stencilZPass: T.KeepStencilOp,
     });
-    mat.userData.bevy = 'reticle'; mat.userData.bevyMask = { mesh: mask, round: !!o.round, w: o.w, h: o.h }; // (?gfx=bevy: js/bevyview.ts SH_PROGS, the stencil as a shape)
+    mat.userData.bevy = 'reticle'; mat.userData.bevyMask = { mesh: mask, round: !!o.round, w: o.w, h: o.h }; // (js/bevyview.ts SH_PROGS, the stencil as a shape)
     const ret = new T.Mesh(new T.PlaneGeometry(1, 1), mat);
     ret.position.set(0, o.y, -(o.f + RETICLE_D));
     ret.renderOrder = 21;
@@ -357,7 +357,7 @@ export const Viewmodel = (() => {
       uniforms: { map: { value: R.pipTexture() }, live: { value: 0 }, eye: { value: new T.Vector2() }, ret: { value: PIP_RETICLE[reticle] || 0 }, illum: { value: new T.Color(PIP_ILLUM[reticle] || 0) }, rmap: { value: reticle === 'bdc' ? bdcTex(def) : reticle === 'range' ? rangeTex(rangeHolds(def, { def, clicks: 0, ammo: ballFor(calOf(def)) }).holds) : null }, pmil: { value: 1 }, calc: { value: def.calc || 0 }, dmap: { value: null }, poi: { value: new T.Vector3() } },
       vertexShader: PIP_VS, fragmentShader: PIP_FS, toneMapped: false, // (it rolls off the picture itself: bpTone)
     });
-    mat.userData.bevy = 'pip'; // (?gfx=bevy draws it as its own port: js/bevyview.ts pipMat, wasm/bevyrender/src/sh.wesl's pip program)
+    mat.userData.bevy = 'pip'; // (drawn as its own port: js/bevyview.ts pipMat, wasm/bevyrender/src/sh.wesl's pip program)
     const disk = new T.Mesh(new T.CircleGeometry(o.r, 48), mat);
     const parent = typeof o.parent === 'string' ? g.getObjectByName(o.parent) : o.parent;
     if (parent) { // (a magnifier's lens swings with it: put on its part, where it is in the gun at rest)

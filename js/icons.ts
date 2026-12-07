@@ -1,5 +1,4 @@
 'use strict';
-import { Gfx } from './gfx.js';
 import { BevyView } from './bevyview.js';
 import { ReplayEnv } from './replayenv.js';
 import { AMMO, baseAm, beltFed, CALIBERS, calOf, WEAPONS } from './data.js';
@@ -424,42 +423,12 @@ export const Icons = (() => {
   }
 
   // ---------------------------------------------------------------- guns: the model, side-on
-  let gR: THREE.WebGLRenderer | null = null, gScene: THREE.Scene | null = null, gCam: THREE.OrthographicCamera | null = null;
-  // (a gun whose packs are not in yet has no picture: the cell is left empty, not remembered, and 'gunicons' goes out to the screens that show icons when it has one)
-  // One wait per gun (by build code) and ONE 'gunicons' for any number that come in together: each 'gunicons' redraws a whole screen of icons, and a redraw
-  // while guns are still loading would otherwise add another wait per gun per redraw (the sidearm picker froze for tens of seconds on that cascade).
+  let gScene: THREE.Scene | null = null, gCam: THREE.OrthographicCamera | null = null;
+  // (a gun whose picture isn't in yet: the cell is left empty, not remembered, and ONE 'gunicons' goes out to the screens that show
+  // icons for any number that come in together (each redraws a whole screen of icons))
   let gunWaits = false, iconsQueued = false;
-  const waiting = new Set<string>();
   const iconsReady = () => { if (iconsQueued) return; iconsQueued = true; setTimeout(() => { iconsQueued = false; window.dispatchEvent(new Event('gunicons')); }, 30); };
-  function gunImage(def: WeaponDef, W: number, H: number, noMag = false): HTMLCanvasElement | null {
-    if (BevyView.on) return gunShot(def, W, H, noMag);
-    const T = THREE;
-    const m = GunModels.display(def);
-    if (noMag && m.info.anim && m.info.anim.mag) m.info.anim.mag.visible = false; // (a gun with its magazine out: none on it)
-    if (m.group.userData.pending) {
-      gunWaits = true;
-      const k = def.code || def.id;
-      if (!waiting.has(k)) { waiting.add(k); GunModels.whenReady(m.group, () => { waiting.delete(k); m.group.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); }); iconsReady(); }); }
-      return null;
-    }
-    if (!gR) {
-      gR = Gfx.view('icons', { alpha: true, keep: true }).r; // (js/gfx.ts)
-      gScene = new T.Scene();
-      gScene.environment = G_R._envMap(gR);
-      gScene.add(new T.HemisphereLight(0xe8eef5, 0x2a2622, Math.PI * 0.7));
-      const key = new T.DirectionalLight(0xffffff, Math.PI * 0.9); key.position.set(1.5, 2, 0.5); gScene.add(key);
-      const fill = new T.DirectionalLight(0xffffff, Math.PI * 0.35); fill.position.set(1, -0.5, -1); gScene.add(fill);
-      gCam = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 20);
-    }
-    gR.setSize(W, H, false);
-    const { group } = m;
-    gScene!.add(group);
-    frame(group, W, H);
-    gR.render(gScene!, gCam!);
-    gScene!.remove(group);
-    group.traverse((o: any) => { if (o.isMesh) { o.geometry.dispose(); } });
-    return gR.domElement;
-  }
+  const gunImage = (def: WeaponDef, W: number, H: number, noMag = false): HTMLCanvasElement | null => gunShot(def, W, H, noMag);
 
   // looking at its right side, muzzle to the right, fitted to the cell box
   function frame(group: THREE.Object3D, W: number, H: number) {
@@ -469,7 +438,7 @@ export const Icons = (() => {
     gCam!.left = -len / 2; gCam!.right = len / 2; gCam!.top = len / aspect / 2; gCam!.bottom = -len / aspect / 2;
     gCam!.position.set(c.x + 5, c.y, c.z); gCam!.lookAt(c); gCam!.updateProjectionMatrix();
   }
-  // Under ?gfx=bevy the picture comes back a frame or so after it's drawn (js/bevyview.ts studio): a gun's asked for, left empty
+  // The picture comes back a frame or so after it's drawn (js/bevyview.ts studio): a gun's asked for, left empty
   // like one whose packs aren't in, drawn in its turn (one at a time, its model kept till its picture's back), and 'gunicons' sent
   // when it's in; then it's kept, by gun, cell size and magazine
   const shots = new Map<string, HTMLCanvasElement>(), shotQ: { k: string; def: WeaponDef; W: number; H: number; noMag: boolean }[] = [];
@@ -491,7 +460,7 @@ export const Icons = (() => {
     if (group.userData.pending) { GunModels.whenReady(group, () => { drop(); nextShot(); }); return; } // (its packs first)
     if (!gScene) {
       gScene = new T.Scene();
-      gScene.environment = G_R._envMap(null as unknown as THREE.WebGLRenderer); // (the module's studio: js/render.ts)
+      gScene.environment = G_R._envMap(); // (the module's studio: js/render.ts)
       gScene.add(new T.HemisphereLight(0xe8eef5, 0x2a2622, Math.PI * 0.7));
       const key = new T.DirectionalLight(0xffffff, Math.PI * 0.9); key.position.set(1.5, 2, 0.5); gScene.add(key);
       const fill = new T.DirectionalLight(0xffffff, Math.PI * 0.35); fill.position.set(1, -0.5, -1); gScene.add(fill);

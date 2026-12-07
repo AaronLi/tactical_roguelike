@@ -88,7 +88,7 @@ export const Wind = (() => {
     uni.uW.value = Furniture.R.flagpole.flag.w;
     mat = new T.MeshLambertMaterial({ map: tex, side: T.DoubleSide });
     MatKind.set(mat, 'flag');
-    mat.userData.windUni = uni; // (?gfx=bevy moves the cloth itself: js/bevyview.ts flagGeo)
+    mat.userData.windUni = uni; // (the module moves the cloth itself: js/bevyview.ts flagGeo)
     return mat;
   }
   function flagTexture() {

@@ -1,4 +1,4 @@
-// The game's frame drawn by Bevy (?gfx=bevy, docs/bevy-render.md): three.js stays the game's picture of the world (its scene
+// The game's frames drawn by Bevy (docs/bevy-render.md): three.js stays the game's picture of the world (its scene
 // graph, geometry, materials as data), and Bevy's renderer, in WebAssembly (wasm/bevyrender), draws it. Each frame this walks
 // the scenes the way three's renderer would (what's visible, in the camera's layers) and sends the module what changed:
 //   meshes    a geometry (or a group of it, or a batched mesh's piece) unpacked to floats, sent again when an attribute's
@@ -48,8 +48,7 @@ const SH_PROGS: Record<string, { prog: number; fill: (m: any, p: Float32Array, t
 const SCOPE_TEX = { isScope: true } as unknown as THREE.Texture;
 
 export const BevyView = {
-  on: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search),
-  webgpu: typeof location !== 'undefined' && /[?&]gfx=bevy(&|$)/.test(location.search) && /[?&]webgpu(&|$)/.test(location.search),
+  webgpu: typeof location !== 'undefined' && /[?&]webgpu(&|$)/.test(location.search),
   host: null as any,
   ready: false,
   failed: '' as string,
@@ -67,7 +66,7 @@ export const BevyView = {
   env: null as null | number[],
   levelRoot: null as THREE.Object3D | null,
   _inLv: false,
-  outline: false, // (the evidence outlines this frame: js/render.ts drawBevy, as drawWorld's hasGlow)
+  outline: false, // (the evidence outlines this frame: js/render.ts drawFrame, its hasGlow)
   skipped: {} as Record<string, number>,
   ms: { walk: 0, frame: 0, uploads: 0 },
   // ---- ids ----
@@ -454,7 +453,7 @@ export const BevyView = {
   IR_ID: 16000000, // (the goggles' IR illuminator's light: an id the counter won't reach)
   // passes: the scenes to draw, each from its camera, in order (0: the level, 1: the hands over it, their depth their own)
   // (a pass with `into` adds what its camera sees in `mask`'s layers to that pass's drawing, no camera of its own nor lights: the focused
-  // layer drawn with the hands, js/render.ts drawBevy; env, gridOff: the drawing it is (setCtx): by default the level's for the first,
+  // layer drawn with the hands, js/render.ts drawFrame; env, gridOff: the drawing it is (setCtx): by default the level's for the first,
   // the studio's (or none) by the scene's environment for the rest)
   draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera; into?: number; mask?: THREE.Layers; env?: number; gridOff?: boolean }[], size: { x: number; y: number }) {
     if (!this.start1()) return;
@@ -790,7 +789,7 @@ export const BevyView = {
     return s;
   },
 
-  // ---- the evidence outlines (js/views.ts outlineMats, js/render.ts drawWorld; wasm/bevyrender/src/outline.rs): on the outline
+  // ---- the evidence outlines (js/views.ts outlineMats, js/render.ts drawFrame; wasm/bevyrender/src/outline.rs): on the outline
   // layer (6), seen only by the outline camera, the walls, floors and doors (three's layer 1) as depth (OUT_MAT) and the shells (layer
   // 2) in their materials (OUT_MAT + userData.bevyOutline), the bands' pulse from their opacity (OP_OUTLINE) ----
   OUT_MAT: 15000100,

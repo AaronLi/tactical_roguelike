@@ -51,7 +51,7 @@ interface VwSboxView extends VwLid { name: string | null; card: THREE.Mesh<THREE
 // (whether a body at p is in the camera's view: the view's frustum worked out once a frame)
 const _pf = { f: new THREE.Frustum(), m: new THREE.Matrix4(), at: -1, s: new THREE.Sphere(new THREE.Vector3(), 1.4) };
 function inView(p: { x: number; y: number; z: number }) {
-  const cam = R.camera, fr = R.renderer ? R.renderer.info.render.frame : 0;
+  const cam = R.camera, fr = R.frameNo;
   if (_pf.at !== fr) { _pf.at = fr; cam.updateMatrixWorld(); _pf.f.setFromProjectionMatrix(_pf.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); }
   _pf.s.center.set(p.x, p.y + 0.9, p.z); return _pf.f.intersectsSphere(_pf.s);
 }

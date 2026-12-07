@@ -27,7 +27,7 @@ ship goes dormant again (its interior saved) once nobody is aboard and the squad
 - `Server` (js/server.ts) holds the level as about 30 flat fields (`map`, `enemies`, `flow`, `loot`, `bodies`, `holes`, ...),
   and `SpaceSv` holds the mission (`st.M`) and the zone's active ship (`Z.active`).
 - No message carries a level id. Ids (doors, windows, rooms, loot) are indices into one map.
-- The client has one level: `Game.map`, `G_R.levelRoot`, the light grid, GpuAo.
+- The client has one level: `Game.map`, `G_R.levelRoot`, the light grid.
 - The squad's ship's own interior is placed in the level's world at its berth (`shipSolids`). Whoever is aboard it is in
   that level.
 

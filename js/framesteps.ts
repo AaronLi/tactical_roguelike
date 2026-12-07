@@ -12,7 +12,7 @@ export const FrameSteps = {
   last: 0,
   each(obj: THREE.Object3D, fn: (dt: number) => void) { this.steps.set(obj, { fn, seen: false }); },
   // (mat: the material it's drawn with, which in a light's shadow pass is a depth material: not a view of it)
-  // (r: three's renderer, or under ?gfx=bevy js/bevyview.ts's stand-in: only its drawing's size and viewport are asked of it)
+  // (r: js/bevyview.ts's stand-in for a renderer: only its drawing's size and viewport are asked of it)
   perView(obj: THREE.Object3D, fn: (cam: THREE.Camera, r: ViewR, mat: THREE.Material) => void) {
     obj.onBeforeRender = (r: any, _s: THREE.Scene, cam: THREE.Camera, _g: any, mat: THREE.Material) => fn(cam, r, mat);
   },

@@ -1,20 +1,15 @@
 'use strict';
-import { Gfx } from './gfx.js';
+import { Gfx, GfxR } from './gfx.js';
 import { BevyView } from './bevyview.js';
 import { NV } from './nightvision.js';
-import { PostFx } from './postfx.js';
 import { Dyn } from './dynamic.js';
 import { AudioEnv } from './audioenv.js';
 import { Ballistics } from './ballistics.js';
-import { Callsigns } from './callsigns.js';
-import { AMMO, ENEMIES } from './data.js';
-import { Gear } from './gear.js';
+import { AMMO } from './data.js';
 import { Level } from './level.js';
 import { LevelView } from './levelview.js';
 import { GunModels } from './gunmodels.js';
-import { Highlights } from './highlights.js';
 import { LightGrid } from './lightgrid.js';
-import { GpuAo } from './gpuao.js';
 import { Probes } from './probes.js';
 import { FrameSteps } from './framesteps.js';
 import { EntShadows } from './entshadows.js';
@@ -24,8 +19,6 @@ import { Rig } from './rig.js';
 import { TONE } from './tone.js';
 import { Viewmodel } from './viewmodel.js';
 import { Hooks, U } from './util.js';
-import { Damage } from './damage.js';
-import { GunMaterials } from './gunmaterials.js';
 import { Scars } from './scars.js';
 import { Stickers } from './stickers.js';
 import { Wind } from './wind.js';
@@ -41,11 +34,10 @@ type BloodKind = 'drop' | 'spatter' | 'pool';
 interface RBloodMats { [kind: string]: THREE.MeshStandardMaterial; drop: THREE.MeshStandardMaterial; spatter: THREE.MeshStandardMaterial; pool: THREE.MeshStandardMaterial; }
 type RMark = THREE.Mesh<THREE.BufferGeometry, THREE.Material>; // a pooled decal or blood mark
 type RWound = (THREE.Mesh<THREE.BufferGeometry, THREE.Material> | THREE.Line<THREE.BufferGeometry, THREE.Material>) & { onRig?: any }; // a track kept on a body
-interface RWarm { t0: number; tWait: number; waitMs?: number; done: (() => void) | null; tasks: (() => void)[]; stage: number; frames: number; undo: (() => void)[]; had: Set<any>; ask?: any[] } // (js/render.ts warmup)
 interface RArc { dots: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; N: number; f?: number; }
 export const R = {
   // (set in init / _initFx before anything uses them: they hold undefined till then, as before)
-  renderer: undefined as unknown as THREE.WebGLRenderer,
+  renderer: undefined as unknown as GfxR,
   scene: undefined as unknown as THREE.Scene,
   camera: undefined as unknown as THREE.PerspectiveCamera,
   hemi: undefined as unknown as THREE.HemisphereLight,
@@ -107,7 +99,7 @@ export const R = {
   nv: null as { spec: NvSpec; k: number; fov: number; ir: boolean } | null, // (night vision in front of your eyes: what it is, how far down (1: down), the view's own width unzoomed, its IR illuminator on: js/player.ts nvStep)
   hasGlow: undefined as unknown as boolean,
   pipLive: undefined as unknown as number,
-  feeds: [] as ((r: THREE.WebGLRenderer) => void)[], // (cameras about the level whose pictures are shown on screens in it: each draws into its own target when it wants, before the scope's picture: js/space.ts the breach door's)
+  feeds: [] as (() => void)[], // (cameras about the level whose pictures are shown on screens in it: each draws into its own target when it wants, before the scope's picture: js/space.ts the breach door's)
   // (made when first needed)
   vm: undefined as THREE.Object3D | null | undefined,
   trails: undefined as Trail[] | undefined,
@@ -126,13 +118,12 @@ export const R = {
   _pipScale: undefined as THREE.Vector3 | undefined,
   pipRT: undefined as THREE.WebGLRenderTarget | undefined,
   _fsz: undefined as THREE.Vector2 | undefined,
-  _studioMark: undefined as THREE.Texture | undefined, // (the studio's environment under ?gfx=bevy: _envMap)
+  _studioMark: undefined as THREE.Texture | undefined, // (the studio's environment: _envMap)
   depthOnly: undefined as THREE.MeshBasicMaterial | undefined,
-  canvas: undefined as unknown as HTMLCanvasElement, // (the canvas on the page: three's, or Bevy's under ?gfx=bevy, js/bevyview.ts)
+  canvas: undefined as unknown as HTMLCanvasElement, // (the canvas on the page: the module's, js/bevyview.ts)
   init() {
-    const view = Gfx.view('main', { stencil: true, main: true }), r = (this.renderer = view.r); // (js/gfx.ts)
+    const view = Gfx.view('main', { main: true }), r = (this.renderer = view.r); // (js/gfx.ts: the module's canvas)
     this.canvas = view.canvas;
-    this.reverseDepth(r);
     // (a phone's screen is 2 to 3 device pixels to the point, and its GPU isn't a desktop's: the ReplayEnv.HUD is the page's own, sharp at any ratio, so only the 3D is softer)
     const coarse = matchMedia('(hover: none) and (pointer: coarse)').matches;
     this.basePR = Math.min(window.devicePixelRatio, coarse ? (Math.min(screen.width, screen.height) < 600 ? 1 : 1.25) : 1.5);
@@ -144,10 +135,7 @@ export const R = {
     // white, and its texture washes out. So the colour is rolled off instead (this.TONE), in linear light, before it's
     // turned sRGB (js/util.ts): untouched below about 80% of full brightness, above that eased toward full, the whole
     // colour scaled together so it keeps its hue, and the brighter it's pushed the more it goes toward white, as film
-    // does (not a fluorescent version of itself).
-    THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', this.TONE + ' vec3 CustomToneMapping( vec3 color ) { return bpTone( toneMappingExposure * color ); }');
-    r.toneMapping = THREE.CustomToneMapping;
-    r.shadowMap.enabled = true; // (only the weapon lights cast any: this.spots)
+    // does (not a fluorescent version of itself). The module's tone pass (wasm/bevyrender) is this curve.
     document.body.prepend(this.canvas);
     this.scene = new THREE.Scene();
     // (what's done around every drawing of the level's scene: drawLevel)
@@ -173,7 +161,6 @@ export const R = {
     this.muzzleIdx = 0;
 
     // the viewmodel is drawn in its own pass after clearing depth, so guns never clip into walls
-    r.autoClear = false;
     this.vmScene = new THREE.Scene(); this.vmScene.userData.prof = 'gun in hand';
     this.vmHolder = new THREE.Group();
     this.vmHolder.matrixAutoUpdate = false;
@@ -183,7 +170,7 @@ export const R = {
     const vhl = new THREE.HemisphereLight(0xdde6f0, 0x2a2622, Math.PI * 0.55); this.vmScene.add(vhl);
     const vdl = new THREE.DirectionalLight(0xffffff, Math.PI * 0.3); vdl.position.set(1, 2, 1); this.vmScene.add(vdl);
     this.vmLights = [[vhl, Math.PI * 0.55], [vdl, Math.PI * 0.3]];
-    this.vmScene.environment = this._envMap(r);
+    this.vmScene.environment = this._envMap();
     this.vmMuzzle = new THREE.PointLight(0xffb060, 0, 3, 2);
     this.vmMuzzle.position.set(0.2, -0.1, -0.8);
     this.vmHolder.add(this.vmMuzzle);
@@ -217,67 +204,23 @@ export const R = {
     this._initFx();
     window.addEventListener('resize', () => this.resize());
   },
-  // A reversed depth buffer (EXT_clip_control: the near plane at depth 1, the far plane at 0, cleared to 0 and tested
-  // greater-than; three does that, the shadow maps' comparisons included, when it's asked for and the browser has it, and
-  // falls back to the usual one when it hasn't). Its point is a floating-point depth buffer: there the float's own
-  // precision, finest near 0, sits at the far end, where the projection leaves least, so distant surfaces close together
-  // (a roof's edge on a wall 300 m off through a scope) no longer fight. The screen's own depth buffer is 24-bit fixed
-  // point (a canvas can't have another), where it changes little either way; the scope's picture, magnified, is where
-  // distant surfaces come close enough to see fight, and it gets a 32-bit float one (viewRT). (Night vision's and the
-  // fisheye's frames, the screen's size, keep 24 bits: a float one with its stencil there cost the GPU more and showed nothing.)
-  //   - three turns a polygon offset's factor round for a reversed buffer but not its units (r186), so a decal held
-  //     off its wall by units (the stickers, the range's lane numbers) went behind it: both are turned here.
-  //   - a point projected through a camera that's been drawn with it is behind the eye with z < 0 (it was z > 1): behind().
-  // The level's scene drawn from a camera, into whatever target's set: what has to be done around every drawing of it, whatever
-  // the camera (the batched furniture's matrices, js/proxydraw.ts; the room's reflection on, js/probes.ts; the people's shadows,
-  // js/entshadows.ts), done here rather than in three's scene.onBeforeRender, so that it's a step of the frame a renderer other
-  // than three's can take too (docs/threers-migration.md). Every drawing of R.scene goes through it.
-  levelBefore() { ProxyDraw.sync(this.scene); Probes.before(); EntShadows.before(); },
-  levelAfter() { Probes.after(); EntShadows.after(); },
-  drawLevel(cam: THREE.Camera, r?: THREE.WebGLRenderer) { this.levelBefore(); (r || this.renderer).render(this.scene, cam); this.levelAfter(); },
-  // the level from another camera into a target, for a screen that shows it (a feed: js/space.ts the door camera's); under ?gfx=bevy
+  // What has to be done around the frame's drawing of the level (the batched furniture's matrices, js/proxydraw.ts; the people's
+  // shadows, js/entshadows.ts).
+  levelBefore() { ProxyDraw.sync(this.scene); EntShadows.before(); },
+  levelAfter() { EntShadows.after(); },
+  // the level from another camera into a target, for a screen that shows it (a feed: js/space.ts the door camera's, js/course.ts):
   // a camera of the module's into an image that stands for the target's texture (js/bevyview.ts view)
-  drawView(cam: THREE.PerspectiveCamera, rt: THREE.WebGLRenderTarget) {
-    if (BevyView.on) { BevyView.view(cam, rt); return; }
-    const r = this.renderer; r.setRenderTarget(rt); r.clear(); this.drawLevel(cam); r.setRenderTarget(null);
-  },
-  reverseDepth(r: THREE.WebGLRenderer) {
-    if (!r.capabilities.reversedDepthBuffer) return;
-    const st = r.state as any, po = st.setPolygonOffset;
-    st.setPolygonOffset = function (on: boolean, factor: number, units: number) { return po.call(this, on, factor, st.buffers.depth.getReversed() ? -units : units); };
-  },
+  drawView(cam: THREE.PerspectiveCamera, rt: THREE.WebGLRenderTarget) { BevyView.view(cam, rt); },
   behind(v: THREE.Vector3, cam: THREE.Camera) { return (cam as any).reversedDepth ? v.z < 0 : v.z > 1; },
-  // the scope picture's target (opts: the WebGLRenderTarget's): with a reversed depth buffer, its
-  // depth 32-bit float (see above); the depth isn't read after, so it's not resolved out of the multisampled buffer
-  viewRT(w: number, h: number, opts: THREE.RenderTargetOptions) {
-    const rev = this.renderer && this.renderer.capabilities.reversedDepthBuffer;
-    return new THREE.WebGLRenderTarget(w, h, rev ? Object.assign({}, opts, { depthTexture: new THREE.DepthTexture(w, h, THREE.FloatType), resolveDepthBuffer: false, resolveStencilBuffer: false }) : opts);
-  },
   // the roll-off (the shoulder of Khronos' PBR Neutral, on linear light): a channel's peak over the knee (0.76) eased
   // toward 1, the colour scaled with it, and toward white by how much was taken off (desaturation 0.15). (Not its toe:
   // taking the same off every channel near black saturates the dark, and most of a level is dark: a dim brown wall went
   // orange.)
   TONE,
-  // A soft studio-style environment (gradient dome + a few softboxes) baked with PMREM.
-  _envMap(r: THREE.WebGLRenderer) {
-    // (under ?gfx=bevy the module works it out itself, the studio's tile of its reflections (wasm/bevyrender/src/probe.rs STUDIO): a
-    // scene with an environment reflects it; this is only the mark of one)
-    if (BevyView.on) return this._studioMark || (this._studioMark = new THREE.Texture());
-    const env = new THREE.Scene();
-    const geo = new THREE.SphereGeometry(10, 24, 12);
-    const col = [], pos = geo.attributes.position as THREE.BufferAttribute, top = new THREE.Color(0x8b939c), bot = new THREE.Color(0x1c1a17), c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) { c.copy(bot).lerp(top, THREE.MathUtils.clamp(pos.getY(i) / 10 * 0.5 + 0.5, 0, 1)); col.push(c.r, c.g, c.b); }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    env.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })));
-    for (const [x, y, z, w, h] of [[0, 8, 0, 8, 0.2], [6, 3, -4, 0.2, 4], [-7, 2, 3, 0.2, 3]]) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w > 1 ? 4 : 3), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      b.position.set(x, y, z); env.add(b);
-    }
-    const pm = new THREE.PMREMGenerator(r);
-    const tex = pm.fromScene(env, 0.04).texture;
-    pm.dispose();
-    return tex;
-  },
+  // A soft studio-style environment (a gradient dome, a few softboxes): the module works it out itself, the studio's tile of its
+  // reflections (wasm/bevyrender/src/probe.rs STUDIO, probe.wesl studio); a scene with this environment reflects it: it's only the
+  // mark of one
+  _envMap() { return this._studioMark || (this._studioMark = new THREE.Texture()); },
   // the blood's materials (made once: the highlights' export worker, which never runs init, asks for them too)
   bloodMaterials(): RBloodMats {
     if (this._bloodMats) return this._bloodMats;
@@ -316,8 +259,7 @@ export const R = {
     // what stops a weapon light: the level, bar what you can see through (glass, a grating)
     const solid = (mt: THREE.Material) => !mt.transparent && !mt.alphaTest;
     this.levelRoot.traverse((o: any) => { if (o.isMesh) o.castShadow = Array.isArray(o.material) ? o.material.every(solid) : solid(o.material); });
-    Probes.level(map, this.scene, this.renderer); // (reflections: js/probes.ts)
-    { const gpu = GpuAo.bake(this.renderer, this.scene, this.levelRoot, map, (c) => this.drawLevel(c)); if (gpu) { LightGrid.useGpuAo(gpu.ab); (map as any).gpuAoMs = gpu.ms; } } // (the occlusion from the meshes on the GPU: ?gpuao=1, js/gpuao.ts)
+    Probes.level(map); // (reflections: js/probes.ts)
     if (!map.sp && !map.theme.hub) this.batchLevel(map); // (a ship's: once she's all put together, js/space.ts enter)
     const th = map.theme;
     (this.scene.fog as THREE.Fog).color.setHex(th.fog);
@@ -440,7 +382,6 @@ export const R = {
         if (c.material && !c.userData.keepMat) (Array.isArray(c.material) ? c.material : [c.material]).forEach((m: THREE.Material & { map?: THREE.Texture | null; normalMap?: THREE.Texture | null; roughnessMap?: THREE.Texture | null }) => { if (m.map) m.map.dispose(); if (m.normalMap) m.normalMap.dispose(); if (m.roughnessMap) m.roughnessMap.dispose(); }); // (keepMat: shared, js/scars.ts's)
       });
     };
-    GpuAo.dispose();
     Probes.clear(); ProxyDraw.clear();
     while (this.levelRoot.children.length) { const c = this.levelRoot.children[0]; dispose(c); this.levelRoot.remove(c); }
     this.decals.forEach((d: THREE.Object3D) => (d.visible = false));
@@ -502,7 +443,6 @@ export const R = {
   // (a clipping plane on the camera, on a copy of each material: the shared ones stay whole), the rest of it showing as it always does.
   STOCK_CLEAR: 0.1,
   clearStockNearEye(vm: THREE.Object3D) {
-    this.renderer.localClippingEnabled = true;
     const plane = new THREE.Plane(), fwd = new THREE.Vector3(), eye = new THREE.Vector3(), clear = this.STOCK_CLEAR;
     vm.traverse((o: any) => {
       if (!o.isMesh || o.userData.slot !== 'stock') return;
@@ -729,7 +669,7 @@ export const R = {
         vertexShader: 'uniform mat4 shMat; varying vec3 vC, vN, vV; varying vec4 vS; void main() { vC = color; vN = normalMatrix * normal; vec4 q = modelViewMatrix * vec4(position, 1.0); vV = -q.xyz; vS = shMat * modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * q; }',
         fragmentShader: 'uniform sampler2DShadow shMap; varying vec3 vC, vN, vV; varying vec4 vS; void main() { vec3 s = vS.xyz / vS.w; if (texture(shMap, s) < 0.5) discard; float a = abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(vC * a * a * a * 0.11, 1.0); }' }));
       const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserDotTex, color: 0xfff4e0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-      cone.material.userData.bevy = 'cone'; cone.material.userData.bevyApex = cone.position; // (?gfx=bevy: js/bevyview.ts SH_PROGS, its light found by where it is)
+      cone.material.userData.bevy = 'cone'; cone.material.userData.bevyApex = cone.position; // (js/bevyview.ts SH_PROGS, its light found by where it is)
       cone.visible = lamp.visible = false; cone.frustumCulled = false; this.scene.add(cone, lamp); this.cones.push({ cone, lamp });
     }
     this.pLasers = [];
@@ -753,8 +693,7 @@ export const R = {
     if (!C) return;
     const len = 9 * k, r = len * Math.tan(0.3), at = _tv.subVectors(this.camera.position, pos).normalize().dot(dir); // (at: how nearly it's pointing at you)
     C.cone.position.copy(pos); C.cone.quaternion.setFromUnitVectors(_tv2.set(0, -1, 0), _tv.copy(dir)); C.cone.scale.set(r, len, r);
-    // (the beam is cut by its own light's shadow: bound here, as the light's picked; its map is made the first time it's drawn, so the beam waits for it)
-    const cu = C.cone.material.uniforms; cu.shMat.value = s.shadow.matrix; cu.shMap.value = s.shadow.map ? s.shadow.map.depthTexture : null; C.cone.visible = !!cu.shMap.value || BevyView.on; // (Bevy's: its own light's shadow, in the shader)
+    C.cone.visible = true; // (cut by its own light's shadow in the module's shader: wasm/bevyrender/src/sh.wesl cone)
     C.lamp.position.copy(pos).addScaledVector(dir, 0.02); C.lamp.scale.setScalar(0.1 + 0.5 * k * Math.max(0, at) ** 3); C.lamp.visible = seen;
   },
   // a laser from a to b (where it lands), red or green: a faint beam and a bright dot
@@ -1334,7 +1273,7 @@ export const R = {
   },
   // ------------------------------------------------------------ picture-in-picture scopes
   pipTexture() {
-    if (!this.pipRT) this.pipRT = this.viewRT(512, 512, { samples: 4 });
+    if (!this.pipRT) this.pipRT = new THREE.WebGLRenderTarget(512, 512); // (its texture: what the lens shows, the module's scope camera's picture, js/bevyview.ts)
     return this.pipRT.texture;
   },
   // Render the world from the scope's ocular lens along its axis. The view is the lens's angular size (seen
@@ -1346,16 +1285,12 @@ export const R = {
     pip.disk.matrixWorld.decompose(sc.position, sc.quaternion, this._pipScale || (this._pipScale = new THREE.Vector3()));
     const d = Math.max(0.03, cam.position.distanceTo(sc.position));
     if (pip.thermal) { // a thermal sight: its sensor's picture of heat, at its widest (the zoom's the screen's: thermalMaterial), 30 times a second (a frame behind: the lag of its processing)
-      if (!pip.heatRT && !BevyView.on) { pip.heatRT = new THREE.WebGLRenderTarget(288, 288, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); pip.mat.uniforms.map.value = pip.heatRT.texture; }
       pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(this.pipLive || 0, 0.35, 0.8);
       pip.mat.uniforms.dim.value = this.nv && this.nv.k > 0.5 ? NV.NV_DIM * 0.25 : 1; // (its night-vision mode: the screen turned right down, so it doesn't bloom the tubes)
-      if (this.frameNo & 1 && !BevyView.on) return;
       sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(pip.r / d)) / pip.mag0; sc.far = this.scopeReach(pip.mag0).far; sc.updateProjectionMatrix();
       pip.mat.uniforms.pmil.value = 0.001 / Math.tan(THREE.MathUtils.degToRad(sc.fov) / 2); // (a mil's share of the screen's radius at the sensor's widest: the windage ticks, times the zoom)
-      // (under ?gfx=bevy: the module's scope camera, its picture heat (wasm/bevyrender/src/thermal.rs), what's warm drawn for it; each frame)
-      if (BevyView.on) { sc.updateMatrixWorld(); BevyView.scope = { m: sc.matrixWorld.elements, fov: sc.fov, near: sc.near, far: sc.far, k: 1, thermal: NV.heatItems() }; return; }
-      NV._heatPass(sc, pip.heatRT, false);
-      this.renderer.setRenderTarget(null);
+      // (the module's scope camera, its picture heat (wasm/bevyrender/src/thermal.rs), what's warm drawn for it; each frame)
+      sc.updateMatrixWorld(); BevyView.scope = { m: sc.matrixWorld.elements, fov: sc.fov, near: sc.near, far: sc.far, k: 1, thermal: NV.heatItems() };
       return;
     }
     sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(pip.r / d)) / pip.mag;
@@ -1365,15 +1300,7 @@ export const R = {
     pip.mat.uniforms.pmil.value = (0.001 / Math.tan(THREE.MathUtils.degToRad(sc.fov) / 2)) * (pip.fp === 'sfp' ? pip.fpMag / pip.mag : 1); // (a mil's share of the lens's radius, at this power; a second focal plane's marks are true at one power only, and a mil is that much wider at any other)
     const eye = pip.disk.worldToLocal(cam.position.clone());
     pip.mat.uniforms.eye.value.set((eye.x / pip.r) * 0.8, (eye.y / pip.r) * 0.8);
-    if (BevyView.on) { sc.updateMatrixWorld(); BevyView.scope = { m: sc.matrixWorld.elements, fov: sc.fov, near: sc.near, far: sc.far, k: reach.k }; return; } // (drawn by the module: js/bevyview.ts)
-    const r = this.renderer;
-    r.setRenderTarget(this.pipRT!);
-    r.clear();
-    const fog = this.scene.fog as THREE.Fog | null, n0 = fog ? fog.near : 0, f0 = fog ? fog.far : 0;
-    if (fog && reach.k > 1) { fog.near = n0 * reach.k; fog.far = f0 * reach.k; } // (the haze in the scope picture thins out: the same air, but it takes the power's worth of distance to see as little)
-    this.drawLevel(sc);
-    if (fog) { fog.near = n0; fog.far = f0; }
-    r.setRenderTarget(null);
+    sc.updateMatrixWorld(); BevyView.scope = { m: sc.matrixWorld.elements, fov: sc.fov, near: sc.near, far: sc.far, k: reach.k }; // (drawn by the module, its fog stretched by k: js/bevyview.ts)
   },
   // How far a scope of this power sees: a magnified one reaches out to 600 m (the main view's far plane is 280 m, or
   // the level's own), and its picture's fog is stretched by the power (k) so it still thickens with distance, without
@@ -1384,391 +1311,65 @@ export const R = {
     const far = Math.max(cam.far, SCOPE_FAR), f = fog && fog.far < 1e4 ? fog.far : 0;
     return { k: f ? Math.min(mag, Math.max(1, far / f)) : 1, far };
   },
-  // ------------------------------------------------------------ shaders, built ahead (under the loading screen)
-  // three.js builds a shader program the first time it draws a kind of surface in a kind of place: a material's type with
-  // its maps, its sides, instanced or not, and the place's lights, fog and what it's drawn into (the screen, the scope's
-  // picture, a shadow map, the hangar's TVs). Building one stalls the page 0.1 to 0.2 s here (longer on some machines): the
-  // first chip off a wall, the first gun picked up, the first look through a scope, the first suspect down... But nothing in
-  // a level is truly random: whatever can turn up is one of a known set (the catalogue's gun materials, the bodies and their
-  // kit, the effects' pools). So once a level's built and populated, all of it is built up front, under the veil:
-  //   - the scene as it stands, every hidden thing (the pooled effects, the viewmodel's flash) shown for a moment, with
-  //     samples of what's made later (warmKit: every catalogue material and a sticker, every kind of body in every piece of
-  //     kit with a gun, a scope's lens, a reflex sight's reticle, the outlines; and, made for the level and not kept, cases,
-  //     a dropped magazine and box, a loot box, a wall spatter, a hole's lining)
-  //   - in every place it's drawn: the screen, the gun in your hands' own scene, the scope's picture, the fisheye's pass,
-  //     and in the hangar the TVs' sets (js/highlights.ts warm)
-  //   - then a few real frames with nothing culled, for what only drawing builds: the weapon lights' shadow maps (their
-  //     depth shaders, one for each kind of thing that casts) and the evidence outlines' passes.
-  // The programs go to the graphics driver all at once and it builds them side by side (three's compile asks for them and
-  // looks at none till it's first used; each program's isReady() asks KHR_parallel_shader_compile without waiting, as
-  // compileAsync does: waited on frame by frame, so the veil keeps moving: warmStep), and they're kept for good (pinned), so
-  // the next level, or the hangar, finds most of them built. The light counts every program is built for never change:
-  // every dynamic light is one of a fixed pool, always in the scene, dark when it's not in use (muzzleLights, blastLights,
-  // spots; vmMuzzle, vmPts, vmSpots in the gun's scene).
-  _kit: null as null | { world: THREE.Group; vm: THREE.Group; vmClip: THREE.Group },
-  _warm: null as null | RWarm,
-  _pinned: new Set<any>(),
-  warmStats: null as null | { programs: number; ms: number; waitMs: number; frames: number },
-  warmKit() {
-    if (this._kit) return this._kit;
-    const T = THREE, geo = new T.BoxGeometry(0.02, 0.02, 0.02), world = new T.Group(), vm = new T.Group(), vmClip = new T.Group();
-    const M = GunMaterials.M as Record<string, () => THREE.Material>, tex = this.flashTexture();
-    // every gun's surfaces: the catalogue's materials (a baked gun only names them: js/gunmaterials.ts), and a sticker on one
-    // (js/stickers.ts), in the world and in your hands
-    const sticker = new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.03, depthWrite: false, roughness: 0.45, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-    for (const g of [world, vm]) { for (const k of Object.keys(M)) g.add(new T.Mesh(geo, M[k]())); g.add(new T.Mesh(geo, sticker)); }
-    // (and a stock in your hands, cut off where it would be in your eye: its materials' own copies, with a clipping plane: clearStockNearEye)
-    const plane = new T.Plane(new T.Vector3(0, 0, -1), 0);
-    for (const k of Object.keys(M)) { const c = M[k]().clone(); c.clippingPlanes = [plane]; vmClip.add(new T.Mesh(geo, c)); }
-    // the gun in your hands' own pieces (js/viewmodel.ts): a reflex sight's window and reticle, a scope's lens, a muzzle
-    // flash, a display surface, a fire-mode dial's marker
-    try {
-      const V = Viewmodel, g = new T.Group();
-      V.reflex(g, { f: 0.1, y: 0, w: 0.02, h: 0.02, kind: 'dot' });
-      V.pipLens(g, { f: 0.1, y: 0, r: 0.02 }, { reticle: 'cross' });
-      g.add(V.flash(0xffc070));
-      const d = new T.Mesh(new T.PlaneGeometry(0.02, 0.01), M.black()); d.name = 'display_warm'; d.userData.display = { width: 8, height: 4 }; g.add(d); V.surfaces(g);
-      g.add(new T.Mesh(geo, new T.MeshBasicMaterial({ color: 0xffd36a })));
-      vm.add(g);
-    } catch (e) { console.warn('warm kit', e); }
-    // every kind of body: officers in every piece of kit and every look (their patches, their callsigns on their backs),
-    // with a gun; every kind of suspect, a few of each (what they wear is picked by their seed), in the armour they come
-    // in; civilians
-    try {
-      const RG = Rig, byKind: Record<string, string[]> = {};
-      for (const d of Object.values(Gear.DEFS) as any[]) (byKind[d.kind] || (byKind[d.kind] = [])).push(d.id);
-      const looks = RG.LOOKS as Record<string, string[]>, of = (k: string, i: number) => { const a = byKind[k] || []; return a.length ? a[i % a.length] : 0; };
-      const n = Math.max(...['helmet', 'face', 'carrier', 'plate', 'shoulder', 'groin', 'belt', 'legs', 'pack'].map((k) => (byKind[k] || []).length), ...Object.values(looks).map((v) => v.length));
-      const animals = Callsigns.LIST as { id: string }[];
-      for (let i = 0; i < n; i++) {
-        const look: Record<string, string> = {};
-        for (const [k, v] of Object.entries(looks)) look[k] = v[i % v.length];
-        const rig = ReplayEnv.Views!.newPlayerRig({ color: [0x4080ff, 0xff5040, 0x40d060, 0xffc030][i % 4], animal: animals[i % animals.length].id, name: 'Warm', look }, 'warm' + i);
-        rig.setKit({ helmet: of('helmet', i), face: of('face', i), carrier: of('carrier', i), plate: of('plate', i) ? 1 : 0, sh: of('shoulder', i), gr: of('groin', i), cp: 4, belt: of('belt', i), lg: of('legs', i), bp: 2, pack: of('pack', i), ifak: of('ifak', i) });
-        rig.setGun('m4');
-        rig.root.removeFromParent(); rig.root.visible = true; world.add(rig.root);
-      }
-      const vests = ['soft2', 'soft', 'steel', 'ceramic', 'assault', ''], helms = ['ach', 'riflehelm', 'visor', ''];
-      Object.values(ENEMIES as Record<string, any>).forEach((def, j) => {
-        for (let s = 0; s < 3; s++) {
-          const rig = RG.create({ style: def.style, scale: def.scale, boss: !!def.boss, leader: !!def.leader, seed: j * 7919 + s * 131 + 13, dressed: true });
-          if (!def.civ) rig.setKit(RG.armourKit(vests[(j + s) % vests.length], helms[(j + s) % helms.length], def.style === 'armored', s % 2, []));
-          if (def.wpn) rig.setGun(def.wpn);
-          world.add(rig.root);
-        }
-      });
-    } catch (e) { console.warn('warm kit', e); }
-    // what's drawn over the evidence and what F would take (js/views.ts outlineMats: layer 2), and a few plain kinds the
-    // replays' and the reports' sets use (ghosts, rings, guides, sprites, particles)
-    try {
-      for (const blue of [false, true]) { const o = ReplayEnv.Views!.outlineMats(blue); for (const m of [o.silhouette, ...o.bands]) { const x = new T.Mesh(geo, m); x.layers.set(2); world.add(x); } }
-    } catch (e) { console.warn('warm kit', e); }
-    const pts = new T.BufferGeometry(); pts.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0], 3)); pts.setAttribute('color', new T.Float32BufferAttribute([1, 1, 1, 1, 1, 1], 3));
-    // (and the marks a round leaves, as the replays put them back: js/scars.ts, js/damage.ts)
-    for (const m of [new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }), new T.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false }), new T.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false })]) world.add(new T.Mesh(geo, m));
-    for (const m of [new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending, depthWrite: false }), new T.MeshBasicMaterial({ transparent: true, side: T.DoubleSide }), new T.MeshBasicMaterial({ map: tex, transparent: true }), new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.BackSide })]) world.add(new T.Mesh(geo, m));
-    world.add(new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })));
-    world.add(new T.Points(pts, new T.PointsMaterial({ map: tex, transparent: true, depthWrite: false })), new T.Points(pts, new T.PointsMaterial({ vertexColors: true, transparent: true, depthWrite: false })));
-    world.add(new T.Line(pts, new T.LineBasicMaterial({ transparent: true })), new T.LineSegments(pts, new T.LineBasicMaterial({ vertexColors: true })));
-    return (this._kit = { world, vm, vmClip });
-  },
-  // What a level made ahead of when it's wanted (js/levelview.ts begin) would ask of the graphics card in the first frame
-  // it's drawn, asked now instead, a little a frame: its textures sent, each material's program found (for the scene as it's
-  // lit now), each mesh's geometry sent (drawn once, plainly, into a target of a few pixels: nothing of it is in the scene).
-  // preload(root) gives step(ms): as much as fits in ms, true once there's no more. The lights are counted as they'll be when
-  // it's the level (a shader's built for how many there are of each kind): the level now in the scene has its own out of the
-  // count meanwhile, and points stands for the point lights the new one will bring (js/space.ts things).
-  _preRT: null as THREE.WebGLRenderTarget | null, _preMat: null as THREE.Material | null,
-  // Every shader three makes is made for the scene's lights as they are, so much as one point light more (a level's lamp) and
-  // every material drawn is made again, in the frame it changes: a stop of a few hundred milliseconds. Where the scene goes
-  // from one place to the next without a stop (space: the base, the jump, the ship boarded), padTo is how many point lights
-  // it always has: those it hasn't are made up with dark ones (lightPad, before each frame and each shader found ahead).
-  // The same everywhere (PAD_BASE: space's count, a ship's three lamps and an artifact's glow), classic levels too, and a dark
-  // directional light where there's no sun: every place has the same lights for its shaders, so a shader built for one level
-  // is the one every other level draws with (and they're kept between levels: clearLevel), not one made again for each.
-  PAD_BASE: 4,
-  padTo: 4, _pads: [] as THREE.PointLight[], _dirPad: null as THREE.DirectionalLight | null,
-  lightPad() {
-    const want = Math.max(this.padTo, this.PAD_BASE);
-    let n = 0, dirs = 0; this.scene.traverseVisible((o: any) => { if (o.isPointLight && !o.userData.pad && !o.userData.pool) n++; else if (o.isDirectionalLight && !o.userData.pad) dirs++; }); // (the muzzle flashes' and blasts' pools are always there: padTo is on top of them)
-    while (this._pads.length < want) { const l = new THREE.PointLight(0x000000, 0, 0.01); l.position.set(0, -1e5, 0); l.userData.pad = true; l.visible = false; this.scene.add(l); this._pads.push(l); }
-    this._pads.forEach((l, i) => { l.visible = i < want - n; if (!l.parent) this.scene.add(l); });
-    if (!this._dirPad) { const d = this._dirPad = new THREE.DirectionalLight(0x000000, 0); d.userData.pad = true; d.castShadow = false; }
-    if (!this._dirPad.parent) this.scene.add(this._dirPad);
-    this._dirPad.visible = dirs === 0;
-  },
-  /** every shader asked for has been made (on the driver's own threads, KHR_parallel_shader_compile): drawing with any of them won't stop to wait */
-  progsReady() { for (const p of (this.renderer.info.programs || []) as any[]) if (p.isReady && !p.isReady()) return false; return true; },
-  preload(root: THREE.Object3D, points = 0) {
-    const r = this.renderer, texs: THREE.Texture[] = [], objs: any[] = [], seenT = new Set<unknown>(), seenG = new Set<unknown>();
-    const KEYS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap', 'bumpMap'];
-    root.traverse((o: any) => {
-      if (!o.geometry || !o.material) return;
-      for (const m of Array.isArray(o.material) ? o.material : [o.material]) for (const k of KEYS) { const t = m[k]; if (t && t.isTexture && t.image && !seenT.has(t)) { seenT.add(t); texs.push(t); } }
-      objs.push(o);
-    });
-    if (!this._preRT) { this._preRT = new THREE.WebGLRenderTarget(4, 4); this._preMat = new THREE.MeshBasicMaterial({ fog: false }); }
-    PostFx._blurWarm();
-    const stand: THREE.PointLight[] = []; for (let i = 0; i < points; i++) stand.push(new THREE.PointLight(0xffffff, 0));
-    return (ms: number) => {
-      const t0 = performance.now(), late = () => performance.now() - t0 > ms, hid: THREE.Object3D[] = [];
-      this.levelRoot.traverseVisible((o: any) => { if (o.isLight) hid.push(o); }); for (const o of hid) o.visible = false;
-      for (const l of stand) this.scene.add(l);
-      this.lightPad();
-      try {
-        while (texs.length && !late()) r.initTexture(texs.pop()!);
-        while (objs.length && !late()) {
-          const o = objs.pop(), kids = o.children.splice(0), mat = o.material, fc = o.frustumCulled, vis = o.visible;
-          try {
-            r.compile(o, this.camera, this.scene);
-            // (and as it's drawn into a target: the menus' blur behind Tab and the shop, a scope's picture, night vision. Another
-            // shader for each, built here and not on the first Tab: any target will do, they're built for one as for another)
-            r.setRenderTarget(this._preRT); r.compile(o, this.camera, this.scene); r.setRenderTarget(null);
-            if (o.isMesh && (o.isInstancedMesh || !seenG.has(o.geometry))) {
-              seenG.add(o.geometry);
-              o.material = this._preMat; o.frustumCulled = false; o.visible = true;
-              r.setRenderTarget(this._preRT); r.render(o, this.camera);
-            }
-          } finally { r.setRenderTarget(null); o.material = mat; o.frustumCulled = fc; o.visible = vis; o.children.push(...kids); }
-        }
-      } catch (e) { console.warn('preload', e); texs.length = 0; objs.length = 0; }
-      for (const o of hid) o.visible = true; for (const l of stand) this.scene.remove(l);
-      this.lightPad();
-      return !texs.length && !objs.length;
-    };
-  },
-  // Starts building the shaders (above); done() once they're all built and the level can be shown (js/views.ts applySnap).
-  // The work is done a frame at a time by warmStep, from the game's loop.
-  warmup(done?: () => void) {
-    const r = this.renderer;
-    if (!r || !this.scene || !this.camera) { if (done) done(); return; }
-    if (this._warm) this._warmEnd(); // (one still going: put the scene back as it was first)
-    const W: RWarm = (this._warm = { t0: performance.now(), tWait: 0, done: done || null, tasks: [], stage: 0, frames: 0, undo: [], had: new Set(r.info.programs || []) });
-    const extras: THREE.Object3D[] = [];
-    const put = (m: THREE.Object3D | null | undefined) => { if (m) { m.position.set(0, -50, 0); this.dynRoot.add(m); extras.push(m); } };
-    try {
-      { const CA = ReplayEnv.Casings!; if (CA.warm) for (const m of CA.warm()) put(m); }
-      { const LO = ReplayEnv.Loot!; if (LO.meshFor) { put(LO.meshFor(Gear.pack(Gear.medItem('bandage')))); } }
-      put(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.bloodMats.spatter));
-      if (ReplayEnv.Game!.map) for (const m of Damage.warm(ReplayEnv.Game!.map as unknown as Parameters<typeof Damage.warm>[0])) put(m);
-      this.debrisFx(); PostFx.fishSetup(); this.pipTexture();
-      if (!this._arc) this.throwArc([], false); // (a throw's arc: its dots and the ring where it lands)
-      r.localClippingEnabled = true; // (as it is once there's a gun in your hands: clearStockNearEye)
-    } catch (e) { console.warn('warmup', e); }
-    const kit = this.warmKit();
-    kit.world.position.set(0, -50, 0); this.dynRoot.add(kit.world);
-    kit.vm.position.set(0, 0, -0.6); this.vmHolder.add(kit.vm);
-    // everything shown, and nothing culled (the real frames at the end draw all of it, into the shadow maps too)
-    const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
-    // (not a light: the scene's lights are left as they'll be in play, the dark ones lightPad hides among them, or every shader would
-    // be built for more lights than play has, and built again in play: the hangar's warm-up had 12 point lights to play's 9)
-    for (const sc of [this.scene, this.vmScene]) sc.traverse((o: THREE.Object3D) => { if (!o.visible && !(o as THREE.Light).isLight) { o.visible = true; hidden.push(o); } if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
-    W.undo.push(() => {
-      for (const o of hidden) o.visible = false;
-      for (const o of culled) o.frustumCulled = true;
-      kit.world.removeFromParent(); kit.vm.removeFromParent();
-      for (const m of extras) { m.removeFromParent(); m.traverse((o: any) => { if (o.geometry) o.geometry.dispose(); }); }
-    });
-    // each place things are drawn, one compile a task: (scene, camera, what it's drawn into, the layer a pass draws and the
-    // material it draws everything in, if it's such a pass)
-    // (away: another scene the world's samples are drawn in, the TVs' sets: they go there for it)
-    // (a plain place is compiled a piece at a time, each with the whole scene's lights and fog (compile's target scene), so no
-    // frame takes more than a few dozen programs: the scene's children, a big one's children, and theirs. A piece holds no
-    // light: compile counts a piece's lights on top of its target scene's, and would build for the wrong number)
-    const lit = (o: THREE.Object3D) => { let f = false; o.traverse((x) => { if ((x as THREE.Light).isLight) f = true; }); return f; };
-    const compile = (scene: THREE.Scene, cam: THREE.Camera, target: THREE.WebGLRenderTarget | null, layer?: number, over?: THREE.Material, away = false, only?: (o: any) => boolean) => {
-      if (layer == null && !away) {
-        const bare = new Set<THREE.Object3D>(); // (compiled without its children, which are pieces of their own)
-        const split = (o: THREE.Object3D, d: number): THREE.Object3D[] => {
-          if ((o as THREE.Light).isLight) return [];
-          if (!lit(o) && (o.children.length <= 8 || d >= 3)) return [o];
-          bare.add(o); return [o, ...o.children.flatMap((c) => split(c, d + 1))];
-        };
-        const pieces = scene.children.flatMap((c) => split(c, 0));
-        for (const c of pieces) W.tasks.push(() => {
-          const kids = bare.has(c) ? c.children.splice(0) : null;
-          try { r.setRenderTarget(target); r.compile(c, cam, scene); } catch (e) { console.warn('warmup', e); }
-          if (kids) c.children.push(...kids);
-          r.setRenderTarget(null);
-        });
-        return;
-      }
-      W.tasks.push(() => {
-        if (away) scene.add(kit.world);
-        const swapped: [any, THREE.Material][] = [];
-        if (layer != null) {
-          if (layer) kit.world.traverse((o) => o.layers.enable(layer));
-          cam.layers.set(layer);
-          if (over) scene.traverse((o: any) => { if (o.material && o.layers.test(cam.layers) && (!only || only(o))) { swapped.push([o, o.material]); o.material = over; } });
-        }
-        // (into a target: three builds what's drawn into one for it, from the target that's set. compile, not compileAsync: that
-        // asks after the programs straight away, and on ANGLE the question waits for the driver to have translated every shader
-        // just handed over, a 0.2-0.6 s stall a task; the asking's done below, a frame at a time, once they're all handed over)
-        try { r.setRenderTarget(target); r.compile(scene, cam); } catch (e) { console.warn('warmup', e); }
-        r.setRenderTarget(null);
-        for (const [o, m] of swapped) o.material = m;
-        if (layer != null) { cam.layers.set(0); if (layer) kit.world.traverse((o) => o.layers.disable(layer)); }
-        if (away) this.dynRoot.add(kit.world);
-      });
-    };
-    compile(this.scene, this.camera, null);
-    compile(this.vmScene, this.camera, null);
-    // (the stocks: in a scene of their own with the same lights as the gun's, so only they are built cut)
-    const vmClip = new THREE.Scene(); vmClip.environment = this.vmScene.environment; vmClip.add(kit.vmClip);
-    this.vmScene.traverse((l: any) => { if (l.isLight) vmClip.add(l.isSpotLight ? new THREE.SpotLight() : l.isPointLight ? new THREE.PointLight() : l.isDirectionalLight ? new THREE.DirectionalLight() : l.isHemisphereLight ? new THREE.HemisphereLight() : new THREE.AmbientLight()); });
-    compile(vmClip, this.camera, null);
-    // (anything drawn into a texture is a different shader from the same thing on the screen: the scope's picture, for all
-    // of the scene's materials, whatever gun you've got now, since you can pick one up; the fisheye's is the same)
-    compile(this.scene, this.camera, this.pipRT!);
-    compile(PostFx.fishScene!, PostFx.fishCam!, null);
-    // (night vision's: the gun in your hands drawn into its frame; the heat and distance pictures' one material over the
-    // level, the bodies, the gun in your hands (and the reflex window's, two-sided); its own passes, into a target and the
-    // last onto the screen. Into any target: they're built for one as for another)
-    const H = NV._heatMats(), M = NV.nvSetup(), nvT = this.pipRT!, heatOnly = (o: any) => !NV._heatSkips(o);
-    const nvq = new THREE.Scene(), quad = NV.nvQuad!.geometry;
-    for (const m of [M.comp, M.gain, M.halo, M.dist, M.copy, H.cold]) { const q = new THREE.Mesh(quad, m); q.frustumCulled = false; nvq.add(q); }
-    compile(this.vmScene, this.camera, nvT); compile(vmClip, this.camera, nvT);
-    compile(this.scene, this.camera, nvT, 0, H.cold, false, heatOnly);
-    compile(this.scene, this.camera, nvT, NV.HEAT_LAYER, H.warm[10], false, heatOnly);
-    compile(this.vmScene, this.camera, nvT, 0, H.near, false, heatOnly);
-    compile(this.vmScene, this.camera, nvT, 0, H.far, false, heatOnly);
-    compile(nvq, PostFx.fishCam!, nvT); compile(nvq, PostFx.fishCam!, null);
-    // (the menus' blur, behind the Tab screen and the shop: _blurPasses, its pass into a target and its pass onto the screen. The
-    // level under it is drawn into a target as the scope's picture is, built above)
-    W.tasks.push(() => PostFx._blurWarm());
-    if (Highlights.warm) Highlights.warm((scene, cam, target, layer, over) => compile(scene, cam, target, layer, over, true));
-    ReplayEnv.Game!.veilSay('Compiling shaders');
-  },
-  // A frame of the warmup (from the game's loop): true while it's going, and nothing should be drawn. The compiles, as many
-  // as fit in a frame; then waiting for the driver to finish them; then the real frames, and the scene put back.
-  warmStep() {
-    const W = this._warm;
-    if (!W) return false;
-    const r = this.renderer;
-    W.frames++;
-    if (W.stage === 0) {
-      const t = performance.now();
-      while (W.tasks.length && performance.now() - t < 12) W.tasks.shift()!();
-      if (!W.tasks.length) { W.stage = 1; W.tWait = performance.now(); }
-      return true;
-    }
-    if (W.stage === 1) {
-      // (every program built since it began, a material's for the scope's picture or the TVs' as well as its last one, which
-      // is all compileAsync would wait for: so the first frame that draws one doesn't stand and wait)
-      const progs = ((r.info.programs || []) as any[]).filter((p) => !W.had.has(p)), left = progs.filter((p) => !p.isReady()).length;
-      if (left && performance.now() - W.tWait < 20000) { ReplayEnv.Game!.veilSay(`Compiling shaders ${progs.length - left} / ${progs.length}`); return true; }
-      // (built: then what three asks of a program the first time it's used, whether it linked and where its inputs are, a
-      // few dozen calls that each wait on the driver: asked here, 50 ms of them a frame, not in the first frame that
-      // looks through a scope)
-      const t = performance.now();
-      W.ask = W.ask || progs;
-      while (W.ask.length && performance.now() - t < 50) { const p = W.ask.pop(); p.getUniforms(); p.getAttributes(); }
-      if (W.ask.length) return true;
-      W.stage = 2;
-      W.waitMs = performance.now() - W.tWait;
-      return true;
-    }
-    // the real frames: a weapon light's shadow map drawn (nothing culled: every kind of thing that casts), with the
-    // outlines' passes and without (the depth shaders are built for the light counts the scene's last pass left)
-    const glow = this.hasGlow, s0 = this.spots[0];
-    // (and one through the menus' blur: the scene drawn into its target with the lights as they really are, which the compiles above
-    // weren't always: the shaders the first Tab or shop would have built)
-    try { for (const g of [true, false, false, false]) { s0.shadow.needsUpdate = true; this.hasGlow = g; this._forceBlur = g === false && this._forceBlur === null; this.render(); if (this._forceBlur) this._forceBlur = false; } } catch (e) { console.warn('warmup', e); }
-    this._forceBlur = null;
-    this.hasGlow = glow; s0.shadow.needsUpdate = false;
-    this._warmEnd();
-    return true;
-  },
-  _warmEnd() {
-    const W = this._warm, r = this.renderer;
-    if (!W) return;
-    this._warm = null;
-    for (const f of W.undo) f();
-    // (kept for good: three.js lets a program go when the last material using it does, and the next level would build it again)
-    let n = 0;
-    for (const p of (r.info.programs || []) as any[]) if (!this._pinned.has(p)) { this._pinned.add(p); p.usedTimes++; n++; }
-    this.warmStats = { programs: n, ms: performance.now() - W.t0, waitMs: W.waitMs || 0, frames: W.frames };
-    if (W.done) W.done();
-  },
-  // A frame, as named steps: what's done before anything's drawn (frameBegin); night vision's start (js/nightvision.ts NV.begin);
-  // the pictures drawn before the frame (frameFeeds: the people's shadows, the room's reflection, screens, the scope); where the
-  // frame goes (the fisheye's, the blur's or the tubes' target: js/postfx.ts, js/nightvision.ts; else the screen); the level
-  // (drawWorld); the fisheye's pass; the gun in your hands (drawHands); the tubes' and the blur's passes; the focused layer; done.
+  // ------------------------------------------------------------ the loading screen's wait
+  // (three built its shaders ahead here, under the veil, and what a level made ahead would ask of the graphics card; the module
+  // builds its pipelines as they're first drawn and sends what's new as it's walked, js/bevyview.ts. The calls are kept: the
+  // veil's wait (js/views.ts), a level's ahead (js/space.ts).)
+  warmup(done?: () => void) { if (done) setTimeout(done, 0); },
+  /** a frame of the warm-up: true while it's going (never now) */
+  warmStep() { return false; },
+  preload(_root: THREE.Object3D, _points = 0) { return (_ms: number) => true; },
+  progsReady() { return true; },
+  // A frame: what's done before anything's drawn (frameBegin), then the frame itself, drawn by the module (js/bevyview.ts): the
+  // pictures from other cameras (the people's shadows' capsules, the room's reflection, the screens' feeds, the scope), the passes
+  // over the frame, the level and the hands over it
   render() {
-    const r = this.renderer;
     this.frameBegin();
-    const dbs = r.getDrawingBufferSize(this._fsz || (this._fsz = new THREE.Vector2()));
-    if (BevyView.on) { this.drawBevy(dbs); return; }
-    const nv = NV.begin(dbs);
-    this.frameFeeds();
-    // a fisheye (the death camera): the scene goes into a texture, then to the screen through a barrel distortion
-    const fish = PostFx.fishBegin(!!nv);
-    // a full-screen menu up (the Tab screen, the shop): the frame blurred behind it (js/postfx.ts)
-    const blur = PostFx.blurBegin(!!nv, fish, dbs);
-    if (nv) r.setRenderTarget(NV.nvRT!);
-    this.drawWorld(!!nv);
-    if (fish) PostFx.fishEnd();
-    this.drawHands(!!nv);
-    if (nv) NV.end();
-    if (blur) PostFx._blurPasses();
-    // (focused on something (focusBlur: the sensor station's hologram, js/space.ts sensorStep): what's on layer 6 drawn sharp over the
-    // blurred frame, against nothing but itself)
-    if (blur && this.focusBlur) { const sc = this.scene, bg = sc.background, cam = this.camera; sc.background = null; r.setRenderTarget(null); r.clearDepth(); cam.layers.set(6); this.drawLevel(cam); cam.layers.set(0); sc.background = bg; }
-    LightGrid.on(false);
-    r.info.autoReset = true;
-    this._shaderGuard();
+    this.drawFrame(this.renderer.getDrawingBufferSize(this._fsz || (this._fsz = new THREE.Vector2())));
   },
-  // a scene of its own on the main view instead of the frame (the menu's guns: js/menushow.ts), alone: three's renderer's, or Bevy's
-  // (no level, no hands, nothing over it but the tone curve)
+  // a scene of its own on the main view instead of the frame (the menu's guns: js/menushow.ts), alone (no level, no hands, nothing
+  // over it but the tone curve)
   drawScene(scene: THREE.Scene, cam: THREE.PerspectiveCamera) {
-    if (!BevyView.on) { this.renderer.render(scene, cam); return; }
     const dbs = this.renderer.getDrawingBufferSize(this._fsz || (this._fsz = new THREE.Vector2()));
     BevyView.post = [0, dbs.x / Math.max(1, dbs.y), 0, 0, 0];
     BevyView.nv = null; BevyView.scope = null; BevyView.probe = null; BevyView.env = null; BevyView.outline = false;
     BevyView.draw([{ scene, cam, gridOff: true }], dbs);
   },
-  // the frame under ?gfx=bevy (js/bevyview.ts): the pictures from other cameras (the people's shadows' capsules, the room's
-  // reflection, the screens' feeds, the scope), the passes over the frame, the level and the hands over it
-  drawBevy(dbs: THREE.Vector2) {
-    // (the passes over the frame, as PostFx's fishBegin and blurBegin decide them: the fisheye easing in (on the level, not the hands),
+  drawFrame(dbs: THREE.Vector2) {
+    // (the passes over the frame: the fisheye easing in (on the level, not the hands),
     // the menus' blur (13 taps each way, 3 pixels apart: three's 1.5 at half size); the tone curve's always on)
-    const Gm: any = ReplayEnv.Game, P = PostFx;
-    P.fk = (P.fk || 0) + ((this.fisheye && Gm && Gm.phase === 'level' ? 1 : 0) - (P.fk || 0)) * 0.12;
-    const fish = P.fk > 0.01 ? 0.3 * P.fk : 0;
-    const blur = !fish && (!!this._forceBlur || this.focusBlur || (Gm && (Gm.invOpen || Gm.shopOpen))) ? (this.focusBlur ? Math.max(0.05, this.focusAmt) : 1) : 0;
+    const Gm: any = ReplayEnv.Game;
+    this._fk += ((this.fisheye && Gm && Gm.phase === 'level' ? 1 : 0) - this._fk) * 0.12;
+    const fish = this._fk > 0.01 ? 0.3 * this._fk : 0;
+    const blur = !fish && (this.focusBlur || (Gm && (Gm.invOpen || Gm.shopOpen))) ? (this.focusBlur ? Math.max(0.05, this.focusAmt) : 1) : 0;
     // (focused (the sensor station's hologram): its layer (6) drawn with the hands, sharp, the blur on the level's frame under them)
     const focus = !!blur && this.focusBlur;
     BevyView.post = [fish, dbs.x / Math.max(1, dbs.y), blur * 3 / Math.max(1, dbs.x), blur * 3 / Math.max(1, dbs.y), focus ? 1 : 0];
     const ek = this.eyeLight();
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     EntShadows.frame(this.scene, this.camera.position); // (the people's shadows: js/entshadows.ts, the light grid's shader's)
-    if (Gm && Gm.phase === 'level') Probes.frame(this.renderer, this.scene, this.camera.position, this.levelRoot); // (the room's reflection: a face a frame from the module's probe camera, js/probes.ts)
+    if (Gm && Gm.phase === 'level') Probes.frame(this.camera.position, this.levelRoot); // (the room's reflection: a face a frame from the module's probe camera, js/probes.ts)
     if (BevyView.ready) BevyView.grid(LightGrid.U, this.camera);
     BevyView.nv = NV.bevy(dbs);
-    BevyView.outline = this.hasGlow && !BevyView.nv; // (the evidence outlines, as drawWorld: not through night vision)
-    for (const f of this.feeds) f(this.renderer); // (the screens' feeds: R.drawView)
-    // the scope's picture: its camera, while you're bringing the gun up or looking through it (frameFeeds; _renderPip sets BevyView.scope)
+    BevyView.outline = this.hasGlow && !BevyView.nv; // (the evidence outlines: not through night vision, a game marker, not light)
+    for (const f of this.feeds) f(); // (the screens' feeds: R.drawView)
+    // the scope's picture: its camera, while you're bringing the gun up or looking through it (_renderPip sets BevyView.scope)
     BevyView.scope = null;
     const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
     if (pip) { pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8); if (live > 0.35) this._renderPip(pip); }
-    this.levelBefore(); // (as drawLevel: the batches that draw what moves brought up to date, js/proxydraw.ts; the reflection's and the people's shadows' turns)
+    this.levelBefore(); // (the batches that draw what moves brought up to date, js/proxydraw.ts; the people's shadows' turn)
     const passes: any[] = [{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }];
     if (focus) { const fl = this._focusL || (this._focusL = new THREE.Layers()); fl.set(6); passes.push({ scene: this.scene, cam: this.camera, into: 1, mask: fl }); }
     BevyView.draw(passes, dbs);
     this.levelAfter();
     LightGrid.on(false);
-    this.renderer.info.autoReset = true;
   },
   // the start of a frame: the once-a-frame steps, the counters, rounds and arcs that stopped, the camera and the gun's frame
   frameBegin() {
-    const r = this.renderer;
     FrameSteps.run(); // (what moves once a frame before it's drawn: js/framesteps.ts)
     Viewmodel.nextFrame(); // (a frame: the guns' levels of detail settle once a frame, over every camera that draws in it)
     this.trailsUpdate();
     if (this.debris) { const now = performance.now(); this.debris.update(Math.min(0.05, (now - (this.debrisT || now)) / 1000)); this.debrisT = now; }
-    // (the draw calls and triangles counted over the whole frame, every pass: js/profiler.ts reads them after)
-    r.info.autoReset = false; r.info.reset();
-    this.lightPad();
     LightGrid.on(true); // (the lamps' light: only for the level's own frame)
     for (const m of this.streaks) if (m.visible && m.userData.f !== this.frameNo) m.visible = false; // (rounds that stopped)
     for (const m of this.glows) if (m.visible && m.userData.f !== this.frameNo) m.visible = false;
@@ -1780,81 +1381,7 @@ export const R = {
     this.vmHolder.userData.tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2); // (the view's half height at a metre out: what's below it is out of sight, js/vmanim.ts a magazine let fall)
     this.vmHolder.matrixWorldNeedsUpdate = true;
   },
-  // what's drawn before the frame, from other cameras: the people's shadows, the room's reflection, the screens' feeds, the scope's picture
-  frameFeeds() {
-    const r = this.renderer;
-    EntShadows.frame(this.scene, this.camera.position); // (the people's shadows: js/entshadows.ts)
-    if (ReplayEnv.Game && ReplayEnv.Game.phase === 'level') Probes.frame(r, this.scene, this.camera.position, this.levelRoot, (c) => this.drawLevel(c)); // (the room's reflection: its picture taken a face a frame, js/probes.ts)
-    for (const f of this.feeds) f(r);
-    // the scope picture: only rendered while you're bringing the gun up or looking through it
-    const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
-    if (pip) {
-      pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8);
-      if (live > 0.35) this._renderPip(pip);
-    }
-  },
-  // the level, into whatever target's set, and the evidence outlines over it
-  drawWorld(nv: boolean) {
-    const r = this.renderer;
-    r.clear();
-    this.drawLevel(this.camera);
-    if (nv) NV._nvDist(); // (the distance, from the level's depth before anything clears it)
-    // Evidence outlines (layer 2): drawn over everything except walls, floors and doors. Rebuild the depth
-    // buffer from just those (layer 1, depth only), then draw the outlines against it (they use the stencil).
-    if (this.hasGlow && !nv) { // (not through night vision: the outline's a game marker, not light, and under the goggles' gain it glowed)
-      const sc = this.scene, bg = sc.background, cam = this.camera;
-      if (!this.depthOnly) this.depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
-      sc.background = null; // a colour background would clear the frame
-      r.clearDepth(); r.clearStencil();
-      cam.layers.set(1); sc.overrideMaterial = this.depthOnly; this.drawLevel(cam);
-      cam.layers.set(2); sc.overrideMaterial = null; this.drawLevel(cam);
-      cam.layers.set(0); sc.background = bg;
-    }
-  },
-  // the gun in your hands, over the level, by the light where you stand
-  drawHands(nv: boolean) {
-    const r = this.renderer;
-    r.clearDepth();
-    r.clearStencil(); // reflex sight windows mark the stencil for their reticles
-    // the gun's own light, as much as there is where you stand (eyeLight): its lights and what its metal reflects
-    // (what its metal reflects: three takes the scene's figure for a material lit by the scene's environment, not the material's own)
-    const ek = this.eyeLight();
-    for (const [l, k] of this.vmLights) l.intensity = k * ek;
-    this.vmScene.environmentIntensity = ek;
-    if (nv) NV.nvRT!.texture.generateMipmaps = true;
-    r.render(this.vmScene, this.camera);
-  },
-  // A shader built in play. Every one should have been built ahead (warmup and preload; the scene's light counts kept the same,
-  // lightPad), and three builds what's missing in the frame that first draws it, a stop of tens to hundreds of ms a shader on
-  // Windows. So, in a level with nothing being warmed and no veil up: each new one logged with what it was built for (its kind,
-  // the start of three's key for it, the scene's light counts then) and counted (shadersInPlay: js/profiler.ts context).
-  shadersInPlay: 0, shaderLog: [] as string[], _focusL: null as THREE.Layers | null, focusBlur: false, focusAmt: 1, _forceBlur: null as boolean | null, // (the warm-up's one frame through the blur: warmStep)
-  _sg: { n: 0, map: null as unknown },
-  _shaderGuard() {
-    const ps = (this.renderer.info.programs || []) as any[], Gm = ReplayEnv.Game, S = this._sg;
-    const veil = typeof document !== 'undefined' && document.getElementById('veil');
-    const quiet = !Gm || Gm.phase !== 'level' || this._warm || (veil && veil.classList.contains('on')) || Gm.map !== S.map;
-    if (Gm && Gm.map !== S.map) S.map = Gm.map;
-    if (!quiet && ps.length > S.n) {
-      const L = { point: 0, spot: 0, dir: 0, shadows: 0 };
-      this.scene.traverseVisible((o: any) => { if (o.isPointLight) L.point++; else if (o.isSpotLight) L.spot++; else if (o.isDirectionalLight) L.dir++; if (o.isLight && o.castShadow) L.shadows++; });
-      for (const p of ps.slice(S.n)) {
-        this.shadersInPlay++;
-        const line = `${p.name || '?'} | ${String(p.cacheKey).slice(0, 160)} | lights ${L.point} point, ${L.spot} spot, ${L.dir} dir, ${L.shadows} shadowed`;
-        console.warn(`[shaders] built in play (${this.shadersInPlay}): ` + line); if (this.shaderLog.length < 200) this.shaderLog.push(line);
-      }
-    }
-    // Whatever was built this frame for the screen, built now for a target too (the menus' blur, a scope's picture, night vision:
-    // one shader for any target): something added after the warm-up (the hangar's displays, a gun picked up) would otherwise be
-    // built again the first time it's drawn into one, a second stop. Only on a frame that built something, and not while warming
-    // (the warm-up builds both itself); compile passes over what's built already for next to nothing.
-    if (ps.length > S.n && !this._warm && this._preRT) {
-      const r = this.renderer;
-      try { r.setRenderTarget(this._preRT); r.compile(this.scene, this.camera); } catch (e) { console.warn('target compile', e); }
-      r.setRenderTarget(null);
-    }
-    S.n = (this.renderer.info.programs || []).length;
-  },
+  _focusL: null as THREE.Layers | null, focusBlur: false, focusAmt: 1, _fk: 0, // (_fk: how far the fisheye's eased in)
 };
 AudioEnv.R = R; // (what sound asks of it: js/audioenv.ts)
 // (what the simulation's files ask of the renderer: js/damage.ts, js/scars.ts)

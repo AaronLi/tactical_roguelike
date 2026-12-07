@@ -1,5 +1,5 @@
 'use strict';
-import { Gfx } from './gfx.js';
+import { Gfx, GfxR } from './gfx.js';
 import { Audio } from './audio.js';
 import { Ballistics } from './ballistics.js';
 import { aimSway, AMMO, ammoTypes, asCal, CALIBERS, calOf, calsOf, fullReload, MUZZLE_V, roundSpeed } from './data.js';
@@ -29,7 +29,7 @@ interface GsState {
 }
 export const GunsmithUI = (() => {
   const T = THREE, GS = Gunsmith;
-  let renderer = null as unknown as THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, model = null as unknown as THREE.Object3D, modelKey = '', canvas: HTMLCanvasElement, raf = 0, active = false;
+  let renderer = null as unknown as GfxR, scene: THREE.Scene, camera: THREE.PerspectiveCamera, model = null as unknown as THREE.Object3D, modelKey = '', canvas: HTMLCanvasElement, raf = 0, active = false;
   const view: GsView = { yaw: Math.PI / 2 - 0.3, pitch: 0.15, dist: 1.4, center: new T.Vector3(), auto: true }; // right side, muzzle to the right
   const st: GsState = { wslot: 'p', slot: null, hoverPart: null, hoverSlot: null,
     // the sticker tool: on, the one picked, its size (m), turn (rad) and mirroring, where it's been put (not stuck yet:
@@ -40,10 +40,10 @@ export const GunsmithUI = (() => {
   function init() {
     canvas = document.createElement('canvas');
     canvas.className = 'gs-canvas';
-    renderer = Gfx.view('gunsmith', { canvas, alpha: true, keep: true }).r; // (js/gfx.ts)
+    renderer = Gfx.view('gunsmith', { canvas, alpha: true }).r; // (js/gfx.ts)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, matchMedia('(hover: none) and (pointer: coarse)').matches ? 1.5 : 2));
     scene = new T.Scene();
-    scene.environment = G_R._envMap(renderer);
+    scene.environment = G_R._envMap();
     scene.add(new T.HemisphereLight(0xe8eef5, 0x2a2622, Math.PI * 1.0));
     const key = new T.DirectionalLight(0xffffff, Math.PI * 1.3); key.position.set(1, 2, 1.5); scene.add(key);
     const fill = new T.DirectionalLight(0xffffff, Math.PI * 0.6); fill.position.set(-1, 0.6, 1.5); scene.add(fill);

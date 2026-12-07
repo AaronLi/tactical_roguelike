@@ -83,7 +83,7 @@ export const FurnMesh = (() => {
           gl_FragColor = linearToOutputTexel(vec4(pow(col * 0.9 + vec3(0.02, 0.025, 0.035) + fres * 0.06, vec3(2.2)), 1.0));
         }`,
     });
-    m.userData.bevy = 'window'; // (?gfx=bevy draws it as its port: js/bevyview.ts SH_PROGS, wasm/bevyrender/src/sh.wesl)
+    m.userData.bevy = 'window'; // (drawn as its port: js/bevyview.ts SH_PROGS, wasm/bevyrender/src/sh.wesl)
     return m;
   }
 

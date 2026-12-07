@@ -967,7 +967,7 @@ export const ShipModel = (() => {
       vertexShader: 'attribute float head; uniform vec3 f; uniform float k; uniform float tm; varying vec3 vC; float h(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); } void main() { vec3 d = normalize(position); float s = fract(h(position) + tm * (0.5 + 0.8 * h(position.yzx))); vec3 e = d - f * dot(d, f); float le = length(e); e = le > 1e-4 ? e / le : normalize(cross(f, vec3(0.3, 1.0, 0.2))); float th = mix(0.02, 2.5, s * s), a = head > 0.5 ? th : max(0.0, th - k * (0.12 + 0.8 * s)); vec3 p = f * cos(a) + e * sin(a); float fade = smoothstep(0.06, 0.45, th) * (1.0 - smoothstep(0.82, 1.0, s)); vC = color * mix(0.12, 1.25, head) * fade * min(1.0, k * 5.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(p * 900.0, 1.0); }',
       fragmentShader: 'varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }',
     });
-    lm.userData.bevy = 'streaks'; lm.userData.bevySky = true; // (?gfx=bevy: js/bevyview.ts SH_PROGS)
+    lm.userData.bevy = 'streaks'; lm.userData.bevySky = true; // (js/bevyview.ts SH_PROGS)
     const streaks = new T.LineSegments(lg, lm); streaks.frustumCulled = false; streaks.renderOrder = -9; pts.add(streaks); // (always drawn, black at k 0: its shader made with the stars', not the moment a drive starts)
     // and near her, motes going by: in a box 2R across round her (wrapped, so there are always more), each moved back past her by
     // how far she's gone (tr) and drawn as a line back toward where it came from, longer the faster she goes (k); faded in at the

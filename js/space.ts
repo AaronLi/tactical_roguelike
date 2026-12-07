@@ -104,7 +104,7 @@ export const Space = (() => {
   const TRKK = { sel: -1, dn: [-1, -1], held: [false, false] };
   // the optical tracker's picture (3 at the sensor station): what its camera's analysing, drawn from that quarter's camera with its
   // zoom: the scene rendered into a target, read back into a canvas at the side, with the reticle and what it makes of it
-  const OPTV = { on: false, rd: false, slot: -1, cv: null as HTMLCanvasElement | null, rt: null as THREE.WebGLRenderTarget | null, cam: null as THREE.PerspectiveCamera | null, buf: null as Uint8Array | null, img: null as ImageData | null, f: 0,
+  const OPTV = { on: false, slot: -1, cv: null as HTMLCanvasElement | null, cam: null as THREE.PerspectiveCamera | null, img: null as ImageData | null, f: 0,
     // (what the picture shows, eased toward where the tracker points and how far it's zoomed: the view's own way and field, its camera, its clock)
     d: new T.Vector3(0, 0, -1), fov: 0, q: -1, t: -1, key: '', su: null as RSuite | null };
   const DBGV: typeof OPTV = { ...OPTV, d: new T.Vector3(0, 0, -1) }; // (the F8 view's: the same, for whichever ship it shows)
@@ -411,7 +411,7 @@ export const Space = (() => {
   // view (OPTV, her own) and the debug view's (DBGV, whichever ship F8 shows)
   type CamV = typeof OPTV;
   function camDraw(V: CamV, su: RSuite, cv: HTMLCanvasElement, W: number, H: number) {
-    const o = su.opt!; if (!V.rt) { V.rt = new T.WebGLRenderTarget(W, H); V.rt.texture.colorSpace = T.SRGBColorSpace; V.cam = new T.PerspectiveCamera(10, W / H, 1, 80000); V.buf = new Uint8Array(W * H * 4); V.img = new ImageData(W, H); }
+    const o = su.opt!; if (!V.cam) { V.cam = new T.PerspectiveCamera(10, W / H, 1, 80000); V.img = new ImageData(W, H); }
     // (the view eased onto where the tracker's pointing and its zoom, a fraction of a second behind; a cut whenever it's on something
     // new: another target, the next step of a sweep along an arc, another quarter's camera)
     const dtv = V.t < 0 ? 1 : Math.min(0.25, Math.max(0, S.t - V.t)); V.t = S.t;
@@ -425,18 +425,9 @@ export const Space = (() => {
       cam.position.copy(at).applyMatrix4(rm); cam.up.set(0, 1, 0).applyQuaternion(su.Q).transformDirection(rm); cam.lookAt(look.applyMatrix4(rm));
       cam.fov = Math.max(0.02, V.fov * 180 / Math.PI * (H / W)); cam.near = Math.max(1, (su.size || 10) * 0.4); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
       // (the rock field's detail and culling are the view's: made for this camera for its picture, and back for the main one after)
-      const lod = (c: THREE.Camera) => { if (ROCKS.obj && S.zone) { S.zone.updateWorldMatrix(true, false); ROCKS.obj.userData.lod(S.zone.worldToLocal(c.getWorldPosition(new T.Vector3())), c); } };
-      const r = G_R.renderer;
-      if (BevyView.on) { // (?gfx=bevy: the module's camera on the level, read back a frame or so later, js/bevyview.ts studioLevel)
-        if (V.slot < 0) V.slot = BevyView.studioSlot();
-        const img = V.img!; BevyView.studioLevel(V.slot, cam, W, H, (im) => { if (im.width === W && im.height === H) img.data.set(im.data); });
-      } else { const prev = r.getRenderTarget(); lod(cam); r.setRenderTarget(V.rt); r.clear(); G_R.drawLevel(cam); r.setRenderTarget(prev); lod(G_R.camera); }
-      if (!V.rd && !BevyView.on) {
-        const img = V.img!, buf = V.buf!; V.rd = true;
-        (r as any).readRenderTargetPixelsAsync(V.rt!, 0, 0, W, H, buf).then(() => {
-          const d = img.data; for (let y = 0; y < H; y++) d.set(buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // (its rows bottom up: turned the right way)
-        }, () => {}).finally(() => { V.rd = false; });
-      }
+      // (the module's camera on the level, read back a frame or so later, js/bevyview.ts studioLevel)
+      if (V.slot < 0) V.slot = BevyView.studioSlot();
+      const img = V.img!; BevyView.studioLevel(V.slot, cam, W, H, (im) => { if (im.width === W && im.height === H) img.data.set(im.data); });
     }
     const x = cv.getContext('2d')!; x.putImageData(V.img!, 0, 0);
     // (over it: the reticle where the tracker's pointing, in the eased picture, as big as what it's measured (or expected); what it's on, through which camera, how wide, what it makes of it)
@@ -712,7 +703,6 @@ export const Space = (() => {
     G_R.levelRoot.position.set(0, 0, 0); G_R.levelRoot.quaternion.identity(); G_R.levelRoot.visible = true;
     S.model = null; S.root = null; S.stars = null; S.tunnel = null; S.sun = null; S.hull = null; S.planet = null; S.solids = []; S.wps = []; S.anchors = []; S.things = []; S.cardObjs = [];
     if (hid) { for (const o of hid) o.visible = true; hid = null; } tunUp = null;
-    G_R.padTo = G_R.PAD_BASE;
     S.on = false; S.map = null; S.ftl = null; S.thru = null; S.veil = null; S.warp = null; S.spin = 0; S.auto = null; S.net = null; S.boomT = -1; S.tracers = []; S.rounds = []; S.mis = []; myShots.length = 0;
     if (me().seat != null) me().seat = null;
     SpaceUI.show(false);
@@ -748,7 +738,6 @@ export const Space = (() => {
     // (the system's star: the base's an ordinary one; a mission's by its seed, the same for the whole of it (js/spacedata.ts star))
     S.star = SD.star(kind === 'hub' ? null : S.zinfo && S.zinfo.ms ? S.zinfo.ms.seed : map.seed); S.sun.color.setHex(S.star.light);
     S.starObj = ShipModel.starModel(S.star).group; G_R.scene.add(S.starObj);
-    G_R.padTo = PAD_POINTS; // (as many point lights at the base, on the jump and aboard: nothing's shaders made again on the way, js/render.ts lightPad)
     // (what she was steering for, as a zone's ship (its number) or her anchor: kept across a change of which ship's the level, js/space.ts setupBoard)
     { const w = S.wps[S.tgt]; tgtWas = !w ? null : w.id === 'ship' ? S.zact : w.id === 'out' ? 'out' : /^t\d+$/.test(w.id) ? +w.id.slice(1) : null; }
     S.wps = []; S.anchors = []; S.boxes = []; S.floorAt = null; S.hull = null; S.planet = null; S.things = []; S.cardObjs = []; S.term = null;
@@ -1316,7 +1305,6 @@ export const Space = (() => {
   // how near one of the others must be: to be drawn as herself (and made ready to be the level: zonePrep); for that to be let go
   // (the zone's whole width: there are six of them at most, so what's made of each is kept while the squad's in it); to become
   // the level (zoneClose: once she's ready, or nearer than ZONE_NOW whether or not)
-  const PAD_POINTS = 4; // (her own three lamps, and the artifact's glow)
   const ZONE_REAL = 5000, ZONE_DROP = 60000; // (come up with one: js/helm.ts close)
   function zoneReal(all: boolean) {
     if (S.kind !== 'board' || !S.zone) return;
@@ -1362,9 +1350,6 @@ export const Space = (() => {
     if (!pre.done) { LevelView.step(map, 4); return false; }
     if (!pre.up) pre.up = G_R.preload(pre.root, things);
     if (pre.up !== true && (pre.up as (ms: number) => boolean)(3)) pre.up = true;
-    // (and the ship's own things, new in the level's frame: her stars, her screens. A material that isn't lit keeps the shader
-    // it was first given, which may be from wherever the scene was before space, so the new ones' wouldn't be there to be had)
-    if (pre.up === true && !(pre as any).kit) { (pre as any).kit = true; G_R.lightPad(); for (const o of [S.stars, S.model && S.model.group]) if (o) G_R.renderer.compile(o, G_R.camera, G_R.scene); }
     return pre.up === true && G_R.progsReady(); // (and its shaders made, on the driver's threads: or drawing her would wait for them)
   }
   // ---- The jump's way out, made on the way: from the base, the mission at the anchor she's by (or spooling for) is laid out,
@@ -1534,7 +1519,7 @@ export const Space = (() => {
     const D = [V[0] + AR + 0.03, V[1] + AR + 0.03]; // (how far each half's panels go: the one by the middle all the way round the bend)
     const ext = (pts: number[][], d: number, mat: THREE.Material) => { const g = new T.ExtrudeGeometry(new T.Shape(pts.map(([x, y]) => new T.Vector2(x, y))), { depth: d, bevelEnabled: false }); g.translate(0, 0, -d / 2); const o = new T.Mesh(g, mat); o.castShadow = o.receiveShadow = true; return o; };
     const leaves: THREE.Object3D[] = [];
-    if (!feedRT) feedRT = G_R.viewRT(CAM_W, CAM_H, { type: T.HalfFloatType });
+    if (!feedRT) feedRT = new T.WebGLRenderTarget(CAM_W, CAM_H); // (its texture: the module's view camera's picture, js/bevyview.ts view)
     const screen = new T.MeshBasicMaterial({ map: feedRT.texture, color: 0x0b0f12 }); // (dark till it's live: feed)
     const cam = new T.PerspectiveCamera(88, CAM_W / CAM_H, 0.05, 80);
     for (const sg of [1, -1]) { // (1: the upper half; -1: the lower)
@@ -1577,17 +1562,13 @@ export const Space = (() => {
   // into feedRT, without the shadows being drawn again for it (they're the frame's own); dark otherwise
   const CAM_W = 320, CAM_H = 200;
   let feedRT: THREE.WebGLRenderTarget | null = null;
-  function feed(r: THREE.WebGLRenderer) {
+  function feed() {
     const H = S.hatch;
     if (!H || !feedRT) return;
     const live = S.on && S.kind === 'board' && S.docked && !S.auto && hatchShut() && aboard(); // (the door open: you can see for yourself)
     H.screen.color.setHex(live ? 0xd8e8f0 : 0x0b0f12);
     if (!live || H.n++ % 3) return;
-    const au = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
-    H.screen.visible = false; // (the screens showing it, out of its own picture: drawn into the texture they show, the GL refuses the draw, a feedback loop)
-    H.cam.updateMatrixWorld(); G_R.drawView(H.cam, feedRT);
-    H.screen.visible = true;
-    r.shadowMap.autoUpdate = au;
+    H.cam.updateMatrixWorld(); G_R.drawView(H.cam, feedRT); // (the screens showing it on a layer the view's camera doesn't see: js/bevyview.ts view)
   }
   // her inner door's sound, from the middle of it: the heavy sliding door's (js/audio.ts slideDoor), as long as it takes on its rails (1.3 s)
   function hatchSound(open: boolean) {
@@ -2106,7 +2087,7 @@ export const Space = (() => {
     cam.updateMatrixWorld();
     pt = Prof.lap('space: view', pt);
     outside(); pt = Prof.lap('space: outside (sky, star, rocks)', pt);
-    { const pc = cam as THREE.PerspectiveCamera, hgt = G_R.canvas.height || 720; /* (the canvas on the page: under ?gfx=bevy three's own is one never shown) */ InteriorCull.update(cam, hgt / 2 / Math.tan((pc.fov || 70) * Math.PI / 360)); pt = Prof.lap('space: interiors seen', pt); }
+    { const pc = cam as THREE.PerspectiveCamera, hgt = G_R.canvas.height || 720; InteriorCull.update(cam, hgt / 2 / Math.tan((pc.fov || 70) * Math.PI / 360)); pt = Prof.lap('space: interiors seen', pt); }
     sensorStep(); optView(); // (after the view's placed: where the operator's looking is where the camera is now)
     ewCam(); svDbgAsk();
     { const seat = mySeat(); const H = EW.holo, k = H.fT < 0 ? 1 : Math.min(1, (S.t - H.fT) / 0.6), e = 1 - (1 - k) * (1 - k) * (1 - k); if (H.focus) G_R.focusAmt = e;

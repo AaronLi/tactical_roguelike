@@ -1,19 +1,20 @@
-# The frame drawn by Bevy (`?gfx=bevy`)
+# The game drawn by Bevy
 
 The game stays in TypeScript, and three.js stays its picture of the world: the scene graph, geometry and materials as data. Only
 the drawing moves. Bevy's renderer, compiled to WebAssembly (`wasm/bevyrender`), draws the frame into the page's canvas. Every
 frame, `js/bevyview.ts` walks three's scenes the way three's renderer would (what's visible, in the camera's layers) and sends the
-module only what changed. Without the flag nothing changes.
+module only what changed. It's the only renderer: three's WebGLRenderer isn't made anywhere (since 2026-12-07; before, `?gfx=bevy`
+chose it).
 
 ## The pieces
 
 | File | What |
 |---|---|
-| `wasm/bevyrender/` | The crate: Bevy 0.20 as a library, with no window system (winit) and no runner. The page's canvas is the primary window's surface (`CanvasPlugin`, a `WebCanvas` raw handle). `Host::poll` finishes starting the renderer, which is asynchronous in a page. `Host::frame` applies the frame's operations, then runs one `app.update()`, which draws. Bevy's `TransformPlugin` is left out: three's world matrices go straight into `GlobalTransform`, so the scene graph's word is final. |
+| `wasm/bevyrender/` | The crate: Bevy 0.20 as a library, with no window system (winit) and no runner. The page's canvas is the primary window's surface (`CanvasPlugin`, a `WebCanvas` raw handle; a worker's `OffscreenCanvas` a `WebOffscreenCanvas` one). `Host::poll` finishes starting the renderer, which is asynchronous in a page. `Host::frame` applies the frame's operations, then runs one `app.update()`, which draws. Bevy's `TransformPlugin` is left out: three's world matrices go straight into `GlobalTransform`, so the scene graph's word is final. |
 | `js/bevyview.ts` | The bridge (`BevyView`): ids for three's objects, uploads of meshes, textures and materials, and the frame's operation stream. |
-| `js/gfx.ts` | Under the flag, the main view's canvas is Bevy's. three's renderer is still made, on a canvas that's never shown, for the other views and the passes Bevy doesn't do yet. |
-| `js/render.ts` `drawBevy` | The frame under the flag: the level, then the hands over it. |
-| `tools/build_bevyrender.mjs` | `cargo build` for wasm32, then `wasm-bindgen --target web`, into `assets/wasm/bevyrender/` (not in the repo). `--web` makes the small build (lto, opt-level s), which is slow to build. Needs wasm-bindgen-cli 0.2.130. Not a step of `npm run build`. |
+| `js/gfx.ts` | Every canvas's view: the main one the module's own, the others views of their own (below). A view's `r` (`GfxR`) is its size and pixel ratio, as a renderer's were, and its `render`. |
+| `js/render.ts` `drawFrame` | The frame: the level, then the hands over it. |
+| `tools/build_bevyrender.mjs` | `cargo build` for wasm32, then `wasm-bindgen --target web`, into `assets/wasm/bevyrender/` (not in the repo). `--web` makes the small build (lto, opt-level s), which is slow to build. Needs wasm-bindgen-cli 0.2.130. Not a step of `npm run build` (it needs Rust): the game won't draw without its output. |
 
 ## What's sent
 
@@ -136,9 +137,8 @@ picture (the whole gun is near), the room's slow mottle and the faces' tilt in t
 | A scope's (js/render.ts `_renderPip`) | `src/scope.rs`: a camera of the module's (order −2) into a 512² image while the scope's looked through (`OP_SCOPE`: from `_renderPip`'s camera, the level camera's fog stretched by the power, its ambient and background). The lens's ShaderMaterial is ported (`ShMat`'s pip program in `src/sh.wesl`: js/bevyview.ts `pipMat` sends its uniforms; the material is marked `userData.bevy = 'pip'`). A thermal sight's is heat: see above. |
 | A screen's feed (js/render.ts `drawView`: js/space.ts the door camera's) | A camera of the module's (order −3) into an image the size of the target, registered as the target's texture's id (`view_target`, made as soon as the view's first asked for, so the materials showing it find it); `OP_VIEW` places it the frames it's asked for, and it's off the others (its picture kept). The materials that show a view put their items on layer 5, which the level's camera sees and the views' don't (a screen in its own picture would be read and drawn into at once). The image's top row is first, a target's bottom: such a material's v is flipped. |
 
-Two things the frame needs from three's path that aren't drawing: `levelBefore`/`levelAfter` round the draw (js/proxydraw.ts brings
-the batches that draw what moves up to date there: without it a ship's doors weren't drawn), and the page's canvas for sizes
-(`R.canvas`: three's own is one never shown, 150 px high; js/interiorcull.ts judged what's seen by it). A `BatchedMesh`'s pieces'
+`levelBefore`/`levelAfter` go round the draw (js/proxydraw.ts brings the batches that draw what moves up to date there: without it a
+ship's doors weren't drawn). The page's canvas (`R.canvas`) is the module's: js/interiorcull.ts judges what's seen by its size. A `BatchedMesh`'s pieces'
 own colours (`setColorAt`) are materials of their own, one per colour, and so are an `InstancedMesh`'s (`instanceColor`: the
 hangar's rockwork). `flatShading` is a mesh of its own, unindexed, each face's normal its vertices'.
 
@@ -149,7 +149,7 @@ WebGL2 can't share one device across canvases, so each view is a camera of the m
 into an image of the canvas's size (sRGB, 4× MSAA, clear where nothing's drawn), read back to the page (Bevy's `Readback`) and put
 on the canvas, a 2D one, a frame or so later.
 
-- js/gfx.ts makes such a view under `?gfx=bevy`; its `r` stands in for three's renderer (its size, pixel ratio and `render`).
+- js/gfx.ts makes such a view; its `r` stands in for a renderer (its size, pixel ratio and `render`).
 - `render` walks the scene at once into the next frame's operations, with its lights and its camera (`OP_STUDIO`: the slot, the
   size, orthographic or not, the matrix, the lens, the background, the ambient). The next frame is the game's own; when none
   comes within 60 ms (between levels, under a veil) one is drawn for the views alone, which hides nothing else.
@@ -304,12 +304,24 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 ## Not drawn yet (counted in `BevyView.skipped`)
 
 - **ShaderMaterials not tagged for `sh.wesl`.** The skip label lists their uniforms.
-- The highlights' export (js/exportworker.ts): three's own renderer, in a worker.
+- The highlights' video (js/exportworker.ts): the module on the worker's OffscreenCanvas, untested (the export's hidden: it stalls
+  partway, js/highlights.ts VIDEO_EXPORT).
+- The highlights' glow through the walls on a round's target (`s.thru`): three drew it as an override pass.
 - Environment maps other than the rooms' reflections (a material's own `envMap`, `envMapIntensity`).
 - `renderOrder` in general.
 
+## What went with three's renderer (2026-12-07)
+
+- The shaders built ahead under the loading screen (js/render.ts warmup, preload, the light pads, the shader guard): the calls stay
+  (the veil's wait, a level made ahead) and return at once; the module builds its pipelines as they're first drawn.
+- js/postfx.ts (the fisheye and the menus' blur: the module's passes) and js/gpuao.ts (the occlusion baked from the meshes, opt-in
+  with `?gpuao=1`; the box bake is the one there is).
+- js/nightvision.ts's passes and targets; js/probes.ts's PMREM cubes; three's scope picture, course screens and door feed.
+- The profiler's draw-call hooks and GPU timer queries: its renderer columns are the module's (walk, its frame, uploads, items).
+- The ShaderMaterials' GLSL still sits in their files, though nothing compiles it: `sh.wesl` draws them from their uniforms.
+
 ## First run (2026-12-06, headless, software rendering)
 
-`?play=warehouse&level=1&nofoes&mute&gfx=bevy` draws the level and the gun: 12,633 items, 821 meshes, 316 materials, 51 textures.
+`?play=warehouse&level=1&nofoes&mute&gfx=bevy` (then the flag) draws the level and the gun: 12,633 items, 821 meshes, 316 materials, 51 textures.
 Starting the renderer and the first uploads took about 0.6 s of the page's time. Frame times on software rendering mean nothing;
 real measurements wait for the GPU to be free.

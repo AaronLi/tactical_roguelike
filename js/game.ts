@@ -1,6 +1,6 @@
 'use strict';
 import { NV } from './nightvision.js';
-import { Gfx, GfxView } from './gfx.js';
+import { Gfx, GfxR, GfxView } from './gfx.js';
 import { BundlesEnv } from './bundlesenv.js';
 import { ReplayEnv } from './replayenv.js';
 import { AudioEnv } from './audioenv.js';
@@ -94,7 +94,7 @@ type GmMsgKind = 'smoke' | 'wind' | 'stk' | 'eround' | 'eInfo' | 'welcome' | 'ro
 // the map as js/damage.ts takes it (its own cut-down shape of a level's)
 type GmDmgMap = Parameters<typeof Damage.apply>[0];
 // the turning figure of you in the menu (lookPreview)
-interface GmPreview { r: THREE.WebGLRenderer; v: GfxView; sc: THREE.Scene; cam: THREE.PerspectiveCamera; rig: Rig | null; yaw: number }
+interface GmPreview { r: GfxR; v: GfxView; sc: THREE.Scene; cam: THREE.PerspectiveCamera; rig: Rig | null; yaw: number }
 // the attachments box as the host sends it: [open, { player id: [their three part ids, the one they took] }]
 type GmAbox = [number, Record<string, [string[], (string | null)?]>];
 // the sticker box: [the sticker (a file name), who took it (0: no one yet)]

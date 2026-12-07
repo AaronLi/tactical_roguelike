@@ -3,9 +3,7 @@ import { Dyn } from './dynamic.js';
 import { Audio } from './audio.js';
 import { HANGAR_ROWS } from './data.js';
 import { HUD } from './hud.js';
-import { LightGrid } from './lightgrid.js';
 import { R } from './render.js';
-import { BevyView } from './bevyview.js';
 import { U } from './util.js';
 import { Views } from './views.js';
 import { World } from './world.js';
@@ -348,20 +346,13 @@ export const Course = (() => {
     if (!!sh !== S.on) { S.on = !!sh; for (let i = 0; i < 2; i++) { const m = S.screens[i].mesh.material; m.map = S.on ? S.rts[i].texture : null; m.color.setHex(S.on ? 0xffffff : 0x000000); m.needsUpdate = true; } }
     S.frame++;
     if (S.on && (S.frame & 1) === 0) {
-      const p = sh!.p, c0 = S.cams[0], c1 = S.cams[1], r = R.renderer;
+      const p = sh!.p, c0 = S.cams[0], c1 = S.cams[1];
       // behind and above the shooter, looking where they face; and from the far end, back at them
       c0.position.set(p.x + Math.sin(sh!.yaw) * 2.6, (p.y || 0) + 2.2, p.z + Math.cos(sh!.yaw) * 2.6);
       c0.lookAt(p.x - Math.sin(sh!.yaw) * 6, (p.y || 0) + 1.0, p.z - Math.cos(sh!.yaw) * 6);
       c1.position.set(7, 3.2, A.z1 + 1.6 + RZ); c1.lookAt(p.x, (p.y || 0) + 1.0, p.z);
-      const prevT = r.getRenderTarget();
-      LightGrid.on(true);
-      // (the screens out of their own pictures: a screen in view while its target's drawn would read the texture being written:
-      // WebGL's 'feedback loop formed between Framebuffer and active Texture', and the draw dropped)
-      for (const sc of S.screens) sc.mesh.visible = false;
-      for (let i = 0; i < 2; i++) { if (BevyView.on) R.drawView(S.cams[i], S.rts[i]); else { r.setRenderTarget(S.rts[i]); r.clear(); R.drawLevel(S.cams[i], r); } } // (?gfx=bevy: the module's view cameras, js/bevyview.ts view)
-      for (const sc of S.screens) sc.mesh.visible = true;
-      LightGrid.on(false);
-      r.setRenderTarget(prevT);
+      // (the module's view cameras, js/bevyview.ts view: the screens on a layer of their own, out of their own pictures)
+      for (let i = 0; i < 2; i++) R.drawView(S.cams[i], S.rts[i]);
     }
   }
   function leave() {
