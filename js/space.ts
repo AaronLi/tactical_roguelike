@@ -1580,7 +1580,7 @@ export const Space = (() => {
     if (!live || H.n++ % 3) return;
     const au = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
     H.screen.visible = false; // (the screens showing it, out of its own picture: drawn into the texture they show, the GL refuses the draw, a feedback loop)
-    H.cam.updateMatrixWorld(); r.setRenderTarget(feedRT); r.clear(); G_R.drawLevel(H.cam); r.setRenderTarget(null);
+    H.cam.updateMatrixWorld(); G_R.drawView(H.cam, feedRT);
     H.screen.visible = true;
     r.shadowMap.autoUpdate = au;
   }
@@ -2101,7 +2101,7 @@ export const Space = (() => {
     cam.updateMatrixWorld();
     pt = Prof.lap('space: view', pt);
     outside(); pt = Prof.lap('space: outside (sky, star, rocks)', pt);
-    { const pc = cam as THREE.PerspectiveCamera, hgt = G_R.renderer.domElement.height || 720; InteriorCull.update(cam, hgt / 2 / Math.tan((pc.fov || 70) * Math.PI / 360)); pt = Prof.lap('space: interiors seen', pt); }
+    { const pc = cam as THREE.PerspectiveCamera, hgt = G_R.canvas.height || 720; /* (the canvas on the page: under ?gfx=bevy three's own is one never shown) */ InteriorCull.update(cam, hgt / 2 / Math.tan((pc.fov || 70) * Math.PI / 360)); pt = Prof.lap('space: interiors seen', pt); }
     sensorStep(); optView(); // (after the view's placed: where the operator's looking is where the camera is now)
     ewCam(); svDbgAsk();
     { const seat = mySeat(); const H = EW.holo, k = H.fT < 0 ? 1 : Math.min(1, (S.t - H.fT) / 0.6), e = 1 - (1 - k) * (1 - k) * (1 - k); if (H.focus) G_R.focusAmt = e;

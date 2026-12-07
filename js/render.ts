@@ -234,6 +234,12 @@ export const R = {
   levelBefore() { ProxyDraw.sync(this.scene); Probes.before(); EntShadows.before(); },
   levelAfter() { Probes.after(); EntShadows.after(); },
   drawLevel(cam: THREE.Camera, r?: THREE.WebGLRenderer) { this.levelBefore(); (r || this.renderer).render(this.scene, cam); this.levelAfter(); },
+  // the level from another camera into a target, for a screen that shows it (a feed: js/space.ts the door camera's); under ?gfx=bevy
+  // a camera of the module's into an image that stands for the target's texture (js/bevyview.ts view)
+  drawView(cam: THREE.PerspectiveCamera, rt: THREE.WebGLRenderTarget) {
+    if (BevyView.on) { BevyView.view(cam, rt); return; }
+    const r = this.renderer; r.setRenderTarget(rt); r.clear(); this.drawLevel(cam); r.setRenderTarget(null);
+  },
   reverseDepth(r: THREE.WebGLRenderer) {
     if (!r.capabilities.reversedDepthBuffer) return;
     const st = r.state as any, po = st.setPolygonOffset;
@@ -782,7 +788,7 @@ export const R = {
     if (len < 0.02) return;
     const m = this.streaks[this.streakN % this.streaks.length]; this.streakN++;
     const cp = this.camera.position, near = Math.min(cp.distanceTo(from), cp.distanceTo(to)); // (by its nearest end)
-    const pxRad = this.renderer.domElement.height / (this.camera.fov * Math.PI / 180), wd = Math.max(width, near * minPx / pxRad);
+    const pxRad = this.canvas.height / (this.camera.fov * Math.PI / 180), wd = Math.max(width, near * minPx / pxRad);
     m.position.copy(from); m.lookAt(to.x, to.y, to.z);
     m.scale.set(wd, wd, len);
     m.material.color.setHex(color); m.material.opacity = op;
@@ -901,7 +907,7 @@ export const R = {
   // a glowing point at p: size in metres, or minPx on screen if that's bigger
   flare(p: THREE.Vector3, color: number, size: number, op: number, minPx: number) {
     const sp = this.flares[this.flareN % this.flares.length]; this.flareN++;
-    const d = this.camera.position.distanceTo(p), pxRad = this.renderer.domElement.height / (this.camera.fov * Math.PI / 180);
+    const d = this.camera.position.distanceTo(p), pxRad = this.canvas.height / (this.camera.fov * Math.PI / 180);
     const sz = Math.max(size, d * minPx / pxRad);
     sp.position.copy(p); sp.scale.set(sz, sz, 1);
     sp.material.color.setHex(color); sp.material.opacity = op;
@@ -914,7 +920,7 @@ export const R = {
     axis.divideScalar(len);
     const m = this.glows[this.glowN % this.glows.length]; this.glowN++;
     const cp = this.camera.position, near = Math.min(cp.distanceTo(from), cp.distanceTo(to));
-    const pxRad = this.renderer.domElement.height / (this.camera.fov * Math.PI / 180), wd = Math.max(width, near * minPx / pxRad);
+    const pxRad = this.canvas.height / (this.camera.fov * Math.PI / 180), wd = Math.max(width, near * minPx / pxRad);
     const mid = from.clone().lerp(to, 0.5), view = cp.clone().sub(mid).normalize();
     const side = new THREE.Vector3().crossVectors(axis, view);
     if (side.lengthSq() < 1e-8) return; // (end on: it's the core you see)
@@ -1719,11 +1725,14 @@ export const R = {
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     if (BevyView.ready) BevyView.grid(LightGrid.U);
     BevyView.nv = NV.bevy(dbs);
+    for (const f of this.feeds) f(this.renderer); // (the screens' feeds: R.drawView)
     // the scope's picture: its camera, while you're bringing the gun up or looking through it (frameFeeds; _renderPip sets BevyView.scope)
     BevyView.scope = null;
     const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
     if (pip) { pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8); if (live > 0.35 && !pip.thermal) this._renderPip(pip); }
+    this.levelBefore(); // (as drawLevel: the batches that draw what moves brought up to date, js/proxydraw.ts; the reflection's and the people's shadows' turns)
     BevyView.draw([{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }], dbs);
+    this.levelAfter();
     LightGrid.on(false);
     this.renderer.info.autoReset = true;
   },

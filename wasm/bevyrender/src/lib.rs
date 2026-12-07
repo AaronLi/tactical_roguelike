@@ -142,6 +142,7 @@ const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three
 const OP_JOINT_DROP: u32 = 9; // id
 const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off)
 const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
+const OP_VIEW: u32 = 13; // a view (js/render.ts drawView): the target's texture's id, its width, height, world matrix (16), fov, aspect, near, far
 const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (src/scope.rs)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
@@ -210,6 +211,7 @@ struct Store {
     cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
     heat_cam: Option<Entity>,
     heat_img: Handle<Image>,
+    views: HashMap<u32, (Entity, Handle<Image>, bool)>, // (a view's camera, its image, asked for this frame)
     scope_cam: Option<Entity>,
     scope_img: Handle<Image>,
     white: Handle<Image>,
@@ -307,7 +309,7 @@ impl Host {
                     Tonemapping::None,
                     Exposure { ev100: -(1.2f32.log2()) }, // (exposure 1: three's lights' units as they are)
                     AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
-                    RenderLayers::layer(layer),
+                    if layer == 0 { RenderLayers::from_layers(&[0, 5]) } else { RenderLayers::layer(layer) }, // (5: the screens showing a view, OP_VIEW)
                     GlobalTransform::IDENTITY,
                 ))
                 .id();
@@ -394,44 +396,94 @@ impl Host {
         }
     }
 
-    /// The scope's camera (OP_SCOPE): on, its world matrix, fov (deg), near, far, the fog's stretch.
-    fn scope(&mut self, a: &[f32]) {
-        let Some(sc) = self.store.scope_cam else { return };
-        let on = a[0] > 0.0;
+    /// A view's target (js/bevyview.ts view): an image of its size, standing for the target's texture (its id) in the materials that
+    /// show it, and a camera of its own on the level into it (OP_VIEW moves it and turns it on). Made before those materials are sent.
+    pub fn view_target(&mut self, id: u32, w: u32, h: u32) {
+        let (w, h) = (w.max(1), h.max(1));
+        let world = self.app.world_mut();
+        if let Some((_, img, _)) = self.store.views.get(&id) {
+            if let Some(mut im) = world.resource_mut::<Assets<Image>>().get_mut(img) {
+                if im.width() != w || im.height() != h {
+                    im.resize(Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+                }
+            }
+            return;
+        }
+        let img = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(w, h, TextureFormat::Rgba16Float, None));
+        let e = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -3, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection::default()),
+                Msaa::Off,
+                Hdr,
+                Tonemapping::None,
+                Exposure { ev100: -(1.2f32.log2()) },
+                RenderLayers::layer(0),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        self.store.images.insert(id, img.clone());
+        self.store.views.insert(id, (e, img, false));
+    }
+
+    /// A view's camera this frame (OP_VIEW): where it is, its lens; the level camera's fog and ambient.
+    fn view(&mut self, a: &[f32]) {
+        let id = a[0] as u32;
+        let Some(v) = self.store.views.get_mut(&id) else { return };
+        v.2 = true;
+        let e = v.0;
+        self.app.world_mut().entity_mut(e).insert((gt(&a[3..19]), Projection::Perspective(PerspectiveProjection { fov: a[19].to_radians(), aspect_ratio: a[20], near: a[21], far: a[22], ..default() })));
+        self.follow_level(e, 1.0);
+    }
+
+    /// A camera of the module's own takes the level camera's fog (its linear range stretched by k), ambient and background.
+    fn follow_level(&mut self, e: Entity, k: f32) {
         let c0 = self.store.cams[0];
         let world = self.app.world_mut();
         let fog = world.get::<DistanceFog>(c0).cloned();
         let amb = world.get::<AmbientLight>(c0).cloned();
         let clear = world.get::<Camera>(c0).map(|c| c.clear_color.clone());
+        let mut em = world.entity_mut(e);
+        if let (Some(mut cam), Some(c)) = (em.get_mut::<Camera>(), clear) {
+            cam.clear_color = c;
+        }
+        match fog {
+            Some(mut f) => {
+                if let FogFalloff::Linear { start, end } = &mut f.falloff {
+                    *start *= k;
+                    *end *= k;
+                }
+                em.insert(f);
+            }
+            None => {
+                em.remove::<DistanceFog>();
+            }
+        }
+        if let Some(amb) = amb {
+            em.insert(amb);
+        }
+    }
+
+    /// The scope's camera (OP_SCOPE): on, its world matrix, fov (deg), near, far, the fog's stretch.
+    fn scope(&mut self, a: &[f32]) {
+        let Some(sc) = self.store.scope_cam else { return };
+        let on = a[0] > 0.0;
+        let world = self.app.world_mut();
         let mut e = world.entity_mut(sc);
         if let Some(mut cam) = e.get_mut::<Camera>() {
             if cam.is_active != on {
                 cam.is_active = on;
-            }
-            if let (true, Some(c)) = (on, clear) {
-                cam.clear_color = c;
             }
         }
         if !on {
             return;
         }
         e.insert((gt(&a[1..17]), Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: 1.0, near: a[18], far: a[19], ..default() })));
-        match fog {
-            Some(mut f) => {
-                if let FogFalloff::Linear { start, end } = &mut f.falloff {
-                    *start *= a[20];
-                    *end *= a[20];
-                }
-                e.insert(f);
-            }
-            None => {
-                e.remove::<DistanceFog>();
-            }
-        }
-        if let Some(amb) = amb {
-            e.insert(amb);
-        }
+        self.follow_level(sc, a[20]);
     }
+
 
     /// The drawing buffer's size changed.
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -785,6 +837,11 @@ impl Host {
                         e.remove::<Nv>();
                     }
                 }
+                OP_VIEW => {
+                    let a = &ops[i..i + 23];
+                    i += 23;
+                    self.view(a);
+                }
                 OP_SCOPE => {
                     let a = &ops[i..i + 21];
                     i += 21;
@@ -821,6 +878,16 @@ impl Host {
         // (no MSAA while the fisheye's on: with it, the hands' camera takes up the level's frame from before its passes (the
         // multisampled texture as the level drew it, Bevy 0.20 on WebGL2), and the fisheye was lost. Nor through night vision:
         // its distance reads the depth, which WebGL2 can't sample multisampled; three's tubes went without it too)
+        // (the views not asked for this frame: off, their pictures kept)
+        let world = self.app.world_mut();
+        for (_, (e, _, seen)) in self.store.views.iter_mut() {
+            if let Some(mut cam) = world.entity_mut(*e).get_mut::<Camera>() {
+                if cam.is_active != *seen {
+                    cam.is_active = *seen;
+                }
+            }
+            *seen = false;
+        }
         // (and the depth readable only then: a multisampled texture that's sampled is one WebGL2 can't make, glow panics)
         let msaa = if self.store.want_fish || self.store.want_nv { Msaa::Off } else { Msaa::Sample4 };
         let world = self.app.world_mut();

@@ -82,6 +82,18 @@ only as a shadow sampler, and a plain read of it doesn't compile (or, as a float
 Not ported: the heat pass every other frame (it's every frame), a reflex sight's window and a scope's lens in the distance
 picture (the whole gun is near), the room's slow mottle and the faces' tilt in the heat (it's flat).
 
+## Pictures from other cameras
+
+| Picture | How |
+|---|---|
+| A scope's (js/render.ts `_renderPip`) | `src/scope.rs`: a camera of the module's (order −2) into a 512² image while the scope's looked through (`OP_SCOPE`: from `_renderPip`'s camera, the level camera's fog stretched by the power, its ambient and background). The lens's ShaderMaterial is ported (`src/pip.wesl`, `PipMat`: js/bevyview.ts `pipMat` sends its uniforms; the material is marked `userData.bevy = 'pip'`). Not yet: a thermal sight's screen. |
+| A screen's feed (js/render.ts `drawView`: js/space.ts the door camera's) | A camera of the module's (order −3) into an image the size of the target, registered as the target's texture's id (`view_target`, made as soon as the view's first asked for, so the materials showing it find it); `OP_VIEW` places it the frames it's asked for, and it's off the others (its picture kept). The materials that show a view put their items on layer 5, which the level's camera sees and the views' don't (a screen in its own picture would be read and drawn into at once). The image's top row is first, a target's bottom: such a material's v is flipped. |
+
+Two things the frame needs from three's path that aren't drawing: `levelBefore`/`levelAfter` round the draw (js/proxydraw.ts brings
+the batches that draw what moves up to date there: without it a ship's doors weren't drawn), and the page's canvas for sizes
+(`R.canvas`: three's own is one never shown, 150 px high; js/interiorcull.ts judged what's seen by it). A `BatchedMesh`'s pieces'
+own colours (`setColorAt`) are materials of their own, one per colour.
+
 ## The light grid
 
 Materials of the kinds `lit` and `litNoEnv` (js/matkind.ts) become `ExtendedMaterial<StandardMaterial, Lg>`

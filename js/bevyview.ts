@@ -132,6 +132,7 @@ export const BevyView = {
     let ti = this._tex.get(t);
     if (ti && ti.ver === t.version) return ti.ok ? ti.id : -1;
     if (!ti) { ti = { id: this.id(t), ver: -1, ok: false }; this._tex.set(t, ti); t.addEventListener('dispose', () => { this.host && this.host.drop_texture(ti!.id); this._tex.delete(t); }); }
+    if (this._views.has(t)) { ti.ver = t.version; ti.ok = true; return ti.id; } // (a target a camera of the module's draws: view)
     const px = this.pixels(t);
     if (!px) { if ((t as any).isRenderTargetTexture || (t as any).isCompressedTexture || (t as any).isCubeTexture || (t as any).isData3DTexture) { ti.ver = t.version; ti.ok = false; this.skip('texture: ' + (t.constructor as any).name); } return -1; }
     ti.ver = t.version; ti.ok = true;
@@ -181,18 +182,26 @@ export const BevyView = {
   // ---- materials ----
   _mat: new WeakMap<THREE.Material, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>(),
   // three's material as Bevy's standard one's numbers (wasm/bevyrender/src/lib.rs Host::material), or null: not drawable here
-  material(m: any): number {
+  // (tint: a BatchedMesh's piece's own colour, setColorAt: the material's colour times it, a material of its own for each colour)
+  _tints: new WeakMap<THREE.Material, Map<number, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>>(),
+  material(m: any, tint?: THREE.Color): number {
     if (!m || m.visible === false || m.colorWrite === false) return -1;
     if (m.isShaderMaterial && m.userData && m.userData.bevy === 'pip') return this.pipMat(m);
     if (m.isShaderMaterial || m.isRawShaderMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial || m.isShadowMaterial || m.isSpriteMaterial || m.isPointsMaterial || m.isLineBasicMaterial) {
       this.skip('material: ' + (m.type || 'shader') + (m.name ? ' ' + m.name : ''));
       return -1;
     }
-    let mi = this._mat.get(m);
-    if (!mi) { mi = { id: this.id(m), p: new Float32Array(27), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    let mi = tint ? undefined : this._mat.get(m);
+    if (tint) {
+      let tm = this._tints.get(m);
+      if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
+      const k = tint.getHex();
+      mi = tm.get(k);
+      if (!mi) { mi = { id: this._next++, p: new Float32Array(27), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
+    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(27), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
     const p = new Float32Array(27), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
-    p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = m.transparent ? m.opacity : 1;
+    p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = m.transparent ? m.opacity : 1;
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
     if (e) { p[4] = e.r * ei; p[5] = e.g * ei; p[6] = e.b * ei; }
     if (m.isMeshStandardMaterial) { p[7] = m.roughness; p[8] = m.metalness; }
@@ -209,6 +218,7 @@ export const BevyView = {
     const um = m.map;
     if (um) { if (um.matrixAutoUpdate) um.updateMatrix(); const el = um.matrix.elements; p[17] = el[0]; p[18] = el[3]; p[19] = el[6]; p[20] = el[1]; p[21] = el[4]; p[22] = el[7]; }
     else { p[17] = 1; p[18] = 0; p[19] = 0; p[20] = 0; p[21] = 1; p[22] = 0; }
+    if (um && this._views.has(um)) { p[20] = -p[20]; p[21] = -p[21]; p[22] = 1 - p[22]; } // (a view's image has its top row first, a target its bottom: v flipped)
     // (the light grid's kinds, js/matkind.ts: lit with the grid, and its flags (paint, grime: the material's defines; standard or not))
     const kind = MatKind.of(m), d = m.defines || {};
     if ((kind === 'lit' || kind === 'litNoEnv') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; }
@@ -218,6 +228,7 @@ export const BevyView = {
     if (same) for (let i = 0; i < 27; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
+    if (m.map && this._views.has(m.map)) this._viewMats.add(mi.id); else this._viewMats.delete(mi.id);
     return mi.id;
   },
 
@@ -237,6 +248,21 @@ export const BevyView = {
     return pi.id;
   },
 
+  // ---- views: the level from another camera into a target a screen shows (js/render.ts drawView): a camera of the module's into an
+  // image registered as the target's texture (OP_VIEW, sent the frames it's asked for); the materials that show one, and so the
+  // items drawn with them, on layer 5, which the level's camera sees and the views' don't (a screen in its own picture: the image
+  // drawn into and read at once) ----
+  _views: new WeakSet<THREE.Texture>(),
+  _viewMats: new Set<number>(),
+  _viewQ: [] as { cam: THREE.PerspectiveCamera; rt: THREE.WebGLRenderTarget }[],
+  view(cam: THREE.PerspectiveCamera, rt: THREE.WebGLRenderTarget) {
+    if (!this._views.has(rt.texture)) {
+      this._views.add(rt.texture); const ti = this._tex.get(rt.texture); if (ti) ti.ver = -1;
+      if (this.host) this.host.view_target(this.id(rt.texture), rt.width, rt.height); // (its image made now: before the materials that show it are sent)
+    }
+    this._viewQ.push({ cam, rt });
+  },
+
   // ---- items: one per thing drawn ----
   _items: new Map<number, Item>(),
   _subs: new WeakMap<object, Map<string, number>>(),
@@ -246,6 +272,7 @@ export const BevyView = {
   },
   draw1(o: any, sub: string, ms: MeshSlot, mat: number, layer: number, mw: ArrayLike<number>, skin = 0) {
     const id = this.itemId(o, sub);
+    if (layer === 0 && this._viewMats.has(mat)) layer = 5;
     let it = this._items.get(id);
     const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || skin || o.frustumCulled === false ? 4 : 0);
     if (!it) { it = { mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN, skin: 0 }; this._items.set(id, it); }
@@ -340,6 +367,13 @@ export const BevyView = {
       this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
     });
     if (NVU && NVU.heat) this.drawHeat(NVU.heat, NVU.spots || [], m);
+    // the views asked for this frame (OP_VIEW: the target's texture's id, its size, the camera)
+    for (const { cam, rt } of this._viewQ) {
+      const t = rt.texture, ti = this.tex(t);
+      if (ti < 0) continue;
+      this.put(13, ti, rt.width, rt.height); this.putArr(cam.matrixWorld.elements); this.put(cam.fov, cam.aspect, cam.near, cam.far);
+    }
+    this._viewQ.length = 0;
     // the scope's camera (OP_SCOPE): after the level's, whose fog and ambient it takes
     const SC = this.scope;
     this.put(12, SC ? 1 : 0); if (SC) this.putArr(SC.m); else for (let i = 0; i < 16; i++) this.put(0);
@@ -456,6 +490,7 @@ export const BevyView = {
     const mat = this.material(o.material);
     if (mat < 0) return;
     const g: THREE.BufferGeometry = o.geometry, n = o._instanceInfo ? o._instanceInfo.length : 0, range: any = {};
+    const tinted = !!o._colorsTexture, tc = this._tc || (this._tc = new THREE.Color()); // (its pieces' own colours: js/proxydraw.ts setColorAt)
     const col = !!o.material.vertexColors && !!g.attributes.color, tan = !!o.material.normalMap;
     for (let i = 0; i < n; i++) {
       const info = o._instanceInfo[i];
@@ -467,12 +502,15 @@ export const BevyView = {
       if (!ms) continue;
       o.getMatrixAt(i, m2);
       m.multiplyMatrices(o.matrixWorld, m2);
-      this.draw1(o, '#' + i, ms, mat, layer, m.elements);
+      let mt = mat;
+      if (tinted) { o.getColorAt(i, tc); mt = this.material(o.material, tc); if (mt < 0) continue; }
+      this.draw1(o, '#' + i, ms, mt, layer, m.elements);
     }
   },
 
   // a light: point, spot and directional as Bevy's; ambient and hemisphere into the camera's ambient (the hemisphere's sky and
   // ground averaged)
+  _tc: null as THREE.Color | null,
   _p: null as THREE.Vector3 | null,
   _q: null as THREE.Vector3 | null,
   light(l: any, layer: number, amb: number[]) {
