@@ -39,6 +39,12 @@ use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::BoxedSystem;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::RenderApp;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::renderer::RenderQueue;
+use bevy::render::texture::GpuImage;
+use bevy::render::{Render, RenderSystems};
+use bevy::render::render_resource::{Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine3A;
@@ -182,6 +188,39 @@ pub struct Lg {
     #[texture(107)]
     #[sampler(108)]
     ao: Handle<Image>,
+    // the lamps (js/lightgrid.ts lgTop: each cell's four lamps by number, then the lamps), and the people's capsules (LgCaps), read
+    // texel by texel: the lamps' highlight and the people's shadows
+    #[texture(109, sample_type = "float", filterable = false)]
+    top: Handle<Image>,
+    #[texture(110, sample_type = "float", filterable = false)]
+    caps: Handle<Image>,
+}
+
+/// The people's shadows' capsules (js/entshadows.ts, js/bevyview.ts grid): a 49 × 2 float image, the capsules' ends (rows 0 and 1:
+/// a, with its radius in w; b), and in column 48 how many (row 0) and the level's camera's lens (row 1: its projection's [1][1], so
+/// the shader tells the level's drawing from the hands': three's lgLevel). Written in place on the GPU when it changes (write_caps):
+/// the materials' bind groups keep the one texture.
+#[derive(Resource, Clone, ExtractResource)]
+#[extract_app(RenderApp)]
+struct LgCaps {
+    img: Handle<Image>,
+    data: Arc<Vec<u8>>,
+    ver: u32,
+}
+const CAPS_W: u32 = 49;
+fn write_caps(caps: Option<Res<LgCaps>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>, mut last: Local<u32>) {
+    let Some(c) = caps else { return };
+    if c.ver == *last {
+        return;
+    }
+    let Some(gi) = images.get(c.img.id()) else { return }; // (not on the GPU yet: the next frame)
+    queue.write_texture(
+        TexelCopyTextureInfo { texture: &gi.texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+        &c.data,
+        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(CAPS_W * 16), rows_per_image: None },
+        Extent3d { width: CAPS_W, height: 2, depth_or_array_layers: 1 },
+    );
+    *last = c.ver;
 }
 impl MaterialExtension for Lg {
     fn fragment_shader() -> ShaderRef {
@@ -205,7 +244,9 @@ enum MatH {
 /// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
 #[derive(Default)]
 struct Grid {
-    images: [Option<Handle<Image>>; 4],
+    images: [Option<Handle<Image>>; 5],
+    caps: Option<Handle<Image>>,
+    caps_ver: u32,
     p: LgParams,
 }
 
@@ -279,6 +320,10 @@ impl Host {
         // into the multisampled texture the hands draw over; without it they drew over the level as it was before its outlines and fisheye)
         app.add_plugins(bevy::post_process::msaa_writeback::MsaaWritebackPlugin);
         app.add_plugins(MaterialPlugin::<LgMat>::default());
+        app.add_plugins(ExtractResourcePlugin::<LgCaps>::default());
+        if let Some(ra) = app.get_sub_app_mut(RenderApp) {
+            ra.add_systems(Render, write_caps.in_set(RenderSystems::PrepareResources));
+        }
         app.add_plugins((
             FullscreenMaterialPlugin::<Fish>::default(),
             FullscreenMaterialPlugin::<BlurH>::default(),
@@ -826,7 +871,7 @@ impl Host {
             ..default()
         };
         if lit {
-            let flags = Vec4::new(p[24], p[25], p[26], 0.0);
+            let flags = Vec4::new(p[24], p[25], p[26], p.get(27).copied().unwrap_or(0.0)); // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit)
             let ext = self.lg_ext(flags);
             let world = self.app.world_mut();
             let mut mats = world.resource_mut::<Assets<LgMat>>();
@@ -894,6 +939,16 @@ impl Host {
         }
         self.store.grid.p = np;
         self.lg_refresh();
+    }
+    /// The people's capsules (LgCaps: 49 × 2 texels of 4 floats, rows a then b), when they've changed.
+    pub fn grid_caps(&mut self, p: &[f32]) {
+        if self.store.grid.caps.is_none() {
+            let _ = self.lg_ext(Vec4::ZERO); // (the image made)
+        }
+        let img = self.store.grid.caps.clone().unwrap();
+        self.store.grid.caps_ver += 1;
+        let data: Vec<u8> = p.iter().take((CAPS_W * 2 * 4) as usize).flat_map(|f| f.to_le_bytes()).collect();
+        self.app.world_mut().insert_resource(LgCaps { img, data: Arc::new(data), ver: self.store.grid.caps_ver });
     }
     pub fn drop_material(&mut self, id: u32) {
         self.store.mats.remove(&id);
@@ -1084,7 +1139,12 @@ impl Host {
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
         let g = &mut self.store.grid;
-        for i in 0..4 {
+        if g.caps.is_none() {
+            let mut img = Image::new_fill(Extent3d { width: CAPS_W, height: 2, depth_or_array_layers: 1 }, TextureDimension::D2, &[0u8; 16], TextureFormat::Rgba32Float, RenderAssetUsages::RENDER_WORLD);
+            img.sampler = ImageSampler::nearest();
+            g.caps = Some(images.add(img));
+        }
+        for i in 0..5 {
             if g.images[i].is_none() {
                 g.images[i] = Some(images.add(Image::new_fill(
                     Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
@@ -1096,7 +1156,7 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        Lg { p: LgParams { flags, ..g.p }, light: im(0), dir: im(1), paint: im(2), ao: im(3) }
+        Lg { p: LgParams { flags, ..g.p }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), caps: g.caps.clone().unwrap() }
     }
     /// Every lit material given the grid as it is now (its textures replaced, or its numbers changed).
     fn lg_refresh(&mut self) {
@@ -1116,7 +1176,10 @@ impl Host {
         let layer = a[0] as usize;
         let Some(&e) = self.store.cams.get(layer) else { return };
         let world = self.app.world_mut();
-        let proj = Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: a[18], near: a[19], far: a[20], ..default() });
+        // (the hands' near plane a hair nearer: the light grid's shader tells their drawing from the level's by it, three's lgLevel:
+        // src/lightgrid.wesl, the people's shadows only on the level)
+        let near = if layer == 1 { a[19] * 0.999 } else { a[19] };
+        let proj = Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: a[18], near, far: a[20], ..default() });
         if layer == 0 {
             for c in [self.store.heat_cam, self.store.out_cam].into_iter().flatten() {
                 world.entity_mut(c).insert((gt(&a[1..17]), proj.clone()));

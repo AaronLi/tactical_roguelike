@@ -90,24 +90,25 @@ export const BevyView = {
   },
   // the mesh for a geometry's slot (a group, its draw range, a batched piece: start/count over the index, or the vertices when
   // it has none), with colours and tangents as asked; uploaded when new or when the geometry's attributes moved on
-  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean, skin = false): MeshSlot | null {
+  // (occ: a gun's own occlusion (js/gunao.ts aOcc, aOccD by U.lgAoK's layer) in the colours' alpha, as 1 - it: wasm/bevyrender/src/lightgrid.wesl)
+  mesh(g: THREE.BufferGeometry, slot: string, start: number, count: number, col: boolean, tan: boolean, skin = false, occ = false): MeshSlot | null {
     let gi = this._geo.get(g);
     if (!gi) {
       gi = { ver: -1, slots: new Map() };
       this._geo.set(g, gi);
       g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
     }
-    const ver = this.geoVer(g), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '');
+    const ver = this.geoVer(g) + (occ && g.attributes.aOccD ? this._aoKVer * 100003 : 0), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '') + (occ ? 'o' : '');
     let s = gi.slots.get(k);
     if (s && s.ver === ver && s.start === start && s.count === count) return s.ok ? s : null;
     if (!s) { s = { key: this._meshKey++, ver, start, count, ok: false, min: [0, 0, 0], max: [0, 0, 0], dyn: false }; gi.slots.set(k, s); }
     s.ver = ver; s.start = start; s.count = count;
     s.dyn = s.dyn || (gi.ver !== -1 && gi.ver !== ver); // (rewritten after it was first sent: its bounds go stale, so it isn't culled)
     gi.ver = ver;
-    s.ok = this.upload(g, s, col, tan, skin);
+    s.ok = this.upload(g, s, col, tan, skin, occ);
     return s.ok ? s : null;
   },
-  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean, skin = false): boolean {
+  upload(g: THREE.BufferGeometry, s: MeshSlot, col: boolean, tan: boolean, skin = false, occ = false): boolean {
     const t0 = performance.now();
     const P = g.attributes.position as THREE.BufferAttribute | undefined;
     if (!P || P.count === 0) return false;
@@ -147,7 +148,26 @@ export const BevyView = {
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < pos.length; i += 3) for (let c = 0; c < 3; c++) { const x = pos[i + c]; if (x < mn[c]) mn[c] = x; if (x > mx[c]) mx[c] = x; }
     s.min = mn; s.max = mx;
-    const nrm = N ? grab(N, 3) : undefined, uv = U ? grab(U, 2) : undefined, uv1 = U1 ? grab(U1, 2) : undefined, cl = C ? grab(C, 4, 1) : undefined;
+    let nrm = N ? grab(N, 3) : undefined, uv = U ? grab(U, 2) : undefined, uv1 = U1 ? grab(U1, 2) : undefined, cl = C ? grab(C, 4, 1) : undefined;
+    // (a ship's merged mesh (js/shipmodel.ts compact: aPbr roughness, metalness; aEmi glow), which has no uvs: packed into them for
+    // the light grid's shader (wasm/bevyrender/src/lightgrid.wesl): uv1 (metal × 1024 + rough in 1023rds, each a step's middle; the
+    // glow's blue), uv (its red, green))
+    const AO = occ ? (g.attributes.aOcc as THREE.BufferAttribute | undefined) : undefined;
+    if (AO) {
+      const ao = grab(AO, 1), AD = g.attributes.aOccD as THREE.BufferAttribute | undefined, AI = g.attributes.aOccI as THREE.BufferAttribute | undefined;
+      const ad = AD && AI ? grab(AD, 1) : null, ai = AD && AI ? grab(AI, 1) : null, K = this._aoK;
+      if (!cl) cl = new Float32Array(nv * 4).fill(1);
+      for (let i = 0; i < nv; i++) cl[i * 4 + 3] = 1 - Math.min(1, Math.max(0, ao[i] + (ad && ai ? ad[i] * (K ? K[Math.round(ai[i])] : 1) : 0)));
+    }
+    const AP = g.attributes.aPbr as THREE.BufferAttribute | undefined, AE = g.attributes.aEmi as THREE.BufferAttribute | undefined;
+    if (AP && AE && !U && !U1) {
+      const pb = grab(AP, 2), em = grab(AE, 3);
+      uv = new Float32Array(nv * 2); uv1 = new Float32Array(nv * 2);
+      for (let i = 0; i < nv; i++) {
+        uv1[i * 2] = Math.round(Math.min(1, Math.max(0, pb[i * 2 + 1])) * 1023) * 1024 + Math.round(Math.min(1, Math.max(0, pb[i * 2])) * 1023) + 0.5;
+        uv1[i * 2 + 1] = em[i * 3 + 2]; uv[i * 2] = em[i * 3]; uv[i * 2 + 1] = em[i * 3 + 1];
+      }
+    }
     const SI = skin ? (g.attributes.skinIndex as THREE.BufferAttribute | undefined) : undefined, SW = skin ? (g.attributes.skinWeight as THREE.BufferAttribute | undefined) : undefined;
     const ji = SI && SW ? grab(SI, 4) : undefined, jw = SI && SW ? grab(SW, 4) : undefined;
     this.host.mesh(s.key, pos, nrm, uv, uv1, cl, idx || undefined, tan && !!uv && !!nrm, ji, jw);
@@ -232,9 +252,9 @@ export const BevyView = {
       if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
       const k = slot !== undefined ? -1 - slot : tint!.getHex();
       mi = tm.get(k);
-      if (!mi) { mi = { id: this._next++, p: new Float32Array(27), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
-    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(27), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
-    const p = new Float32Array(27), maps = new Int32Array(5);
+      if (!mi) { mi = { id: this._next++, p: new Float32Array(28), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
+    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(28), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    const p = new Float32Array(28), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
     p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = (m.transparent ? m.opacity : 1) * (alpha === undefined ? 1 : alpha);
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
@@ -256,11 +276,13 @@ export const BevyView = {
     if (um && this._views.has(um)) { p[20] = -p[20]; p[21] = -p[21]; p[22] = 1 - p[22]; } // (a view's image has its top row first, a target its bottom: v flipped)
     // (the light grid's kinds, js/matkind.ts: lit with the grid, and its flags (paint, grime: the material's defines; standard or not))
     const kind = MatKind.of(m), d = m.defines || {};
-    if ((kind === 'lit' || kind === 'litNoEnv') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; }
+    // (and the kinds on top of lit, p[27]: a ship's merged meshes' own roughness, metalness and glow per vertex (pbrVertex: upload
+    // packs them), an asteroid's hard light (rockLit))
+    if ((kind === 'lit' || kind === 'litNoEnv' || kind === 'pbrVertex' || kind === 'rockLit') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; p[27] = kind === 'pbrVertex' ? 1 : kind === 'rockLit' ? 2 : 0; }
     maps[0] = this.tex(m.map); maps[1] = this.tex(m.emissiveMap); maps[2] = this.tex(m.roughnessMap || m.metalnessMap);
     maps[3] = this.tex(m.normalMap); maps[4] = this.tex(m.aoMap);
     let same = mi.sent;
-    if (same) for (let i = 0; i < 27; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (same) for (let i = 0; i < 28; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
     if (m.map && this._views.has(m.map)) this._viewMats.add(mi.id); else this._viewMats.delete(mi.id);
@@ -345,9 +367,10 @@ export const BevyView = {
   },
 
   // ---- the light grid (js/lightgrid.ts U): its textures when they're new or rewritten (a door opening), its numbers when they change ----
-  _grid: { tex: [null, null, null, null] as any[], ver: [-1, -1, -1, -1], p: new Float32Array(24) },
-  grid(U: any) {
-    const G = this._grid, slots = [U.lgLight.value, U.lgDir.value, U.lgPaint.value, U.lgAoAB.value];
+  _aoK: null as Float32Array | null, _aoKVer: 0, _aoKs: '',
+  _grid: { tex: [null, null, null, null, null] as any[], ver: [-1, -1, -1, -1, -1], p: new Float32Array(24), caps: new Float32Array(49 * 2 * 4).fill(NaN) },
+  grid(U: any, cam?: THREE.PerspectiveCamera) {
+    const G = this._grid, slots = [U.lgLight.value, U.lgDir.value, U.lgPaint.value, U.lgAoAB.value, U.lgTop.value];
     slots.forEach((t: any, i: number) => {
       if (!t || (G.tex[i] === t && G.ver[i] === t.version)) return;
       G.tex[i] = t; G.ver[i] = t.version;
@@ -357,12 +380,20 @@ export const BevyView = {
       if (fmt < 0) return;
       this.host.grid_texture(i, img.width, img.height, new Uint8Array(d.buffer, d.byteOffset, d.byteLength), fmt);
     });
+    { const K = U.lgAoK.value as Float32Array, ks = K.join(','); this._aoK = K; if (ks !== this._aoKs) { this._aoKs = ks; this._aoKVer++; } } // (the moving parts' share of the occlusion: meshes with it sent again)
     const p = new Float32Array(24), v4 = (o: number, v: any) => { p[o] = v.x; p[o + 1] = v.y; p[o + 2] = v.z; p[o + 3] = v.w; };
     v4(0, U.lgGrid.value); v4(4, U.lgSize.value); v4(8, U.lgBand.value); v4(12, U.lgAo.value);
     p[16] = U.lgFloorH.value; p[17] = U.lgSpec.value; p[18] = U.lgGrime.value; p[19] = U.lgLevel.value;
     p[20] = U.lgLampAt.value.x; p[21] = U.lgLampAt.value.y;
     let same = true; for (let i = 0; i < 24; i++) if (p[i] !== G.p[i]) { same = false; break; }
     if (!same) { G.p = p; this.host.grid_params(p); }
+    // the people's capsules (js/entshadows.ts: rows a (with the radius) and b, 48 across; column 48 how many, and the level's camera's
+    // near plane, so the shader knows the level's drawing from the hands' (a hair nearer: lib.rs camera): three's lgLevel)
+    const cp = new Float32Array(49 * 2 * 4), A = U.lgCapA.value as THREE.Vector4[], B = U.lgCapB.value as THREE.Vector4[], n = U.lgCapN.value | 0;
+    for (let i = 0; i < n && i < 48; i++) { A[i].toArray(cp, i * 4); B[i].toArray(cp, (49 + i) * 4); }
+    cp[48 * 4] = n; cp[(49 + 48) * 4] = cam ? cam.near : 0;
+    let sc = true; for (let i = 0; i < cp.length; i++) if (cp[i] !== G.caps[i]) { sc = false; break; }
+    if (!sc) { G.caps = cp; this.host.grid_caps(cp); }
   },
 
   skip(what: string) { this.skipped[what] = (this.skipped[what] || 0) + 1; },
@@ -449,11 +480,30 @@ export const BevyView = {
     this.ms.walk = t1 - t0; this.ms.frame = t2 - t1;
   },
 
+  // a flag's cloth (js/wind.ts: three moves it in the vertex shader, the 'flag' kind): moved here, a copy of its geometry for each flag,
+  // its vertices put where that shader puts them (the cloth turned out from the pole by uStand, the waves down it; its normals as
+  // they were, as three's)
+  _flags: new WeakMap<object, THREE.BufferGeometry>(),
+  flagGeo(o: any, g: THREE.BufferGeometry): THREE.BufferGeometry {
+    const u = o.material.userData.windUni;
+    let fg = this._flags.get(o);
+    if (!fg) { fg = g.clone(); this._flags.set(o, fg); const f0 = fg; o.addEventListener('removed', () => { f0.dispose(); this._flags.delete(o); }); }
+    const P0 = g.attributes.position as THREE.BufferAttribute, P = fg.attributes.position as THREE.BufferAttribute, e = o.matrixWorld.elements;
+    const st = u.uStand.value, ph = u.uPh.value, amp = u.uAmp.value, W = u.uW.value, fph = e[12] * 0.37 + e[14] * 0.23, sa = Math.sin(st), ca = Math.cos(st);
+    for (let i = 0; i < P0.count; i++) {
+      const fu = P0.getX(i), y = P0.getY(i), fk = fu / W;
+      const wave = Math.sin(fu * 3.4 - ph + fph) * amp * (0.25 + fk) + Math.sin(fu * 7.1 - ph * 1.7 + fph * 2.0) * amp * 0.3 * fk;
+      P.setXYZ(i, fu * sa, y - fu * ca + Math.sin(fu * 2.3 - ph * 0.8 + fph) * amp * 0.4 * fk * sa, wave);
+    }
+    P.needsUpdate = true;
+    return fg;
+  },
   drawMesh(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4, r: any) {
     if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { try { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); } catch (e) { /* (a hook that needs three's renderer) */ } }
     if (!o.visible) return;
-    const g: THREE.BufferGeometry = o.geometry;
+    let g: THREE.BufferGeometry = o.geometry;
     if (!g || !g.attributes || !g.attributes.position) return;
+    if (!Array.isArray(o.material) && o.material.userData && o.material.userData.windUni) g = this.flagGeo(o, g);
     const skin = o.isSkinnedMesh ? this.skinOf(o) : 0;
     if (o.isSkinnedMesh && !skin) { this.skip('SkinnedMesh without a skeleton'); return; }
     if (o.isBatchedMesh) { this.drawBatched(o, layer, m, m2); return; }
@@ -470,7 +520,8 @@ export const BevyView = {
     for (const d of draws) {
       const mat = this.material(d.mat);
       if (mat < 0) continue;
-      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap, !!skin);
+      const occ = !!g.attributes.aOcc && !d.mat.transparent && !!d.mat.isMeshStandardMaterial; // (a gun's own occlusion: an opaque lit material's, in the colours' alpha)
+      const ms = this.mesh(g, d.slot, d.start, d.count, !!d.mat.vertexColors && !!g.attributes.color, !!d.mat.normalMap, !!skin, occ);
       if (!ms) continue;
       if (o.isInstancedMesh) {
         const n = o.count, puff = MatKind.of(d.mat) === 'smokePuff', ic = o.instanceColor, ia = g.attributes.aAlpha;

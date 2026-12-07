@@ -1724,7 +1724,8 @@ export const R = {
     BevyView.post = [fish, dbs.x / Math.max(1, dbs.y), blur * 3 / Math.max(1, dbs.x), blur * 3 / Math.max(1, dbs.y)];
     const ek = this.eyeLight();
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
-    if (BevyView.ready) BevyView.grid(LightGrid.U);
+    EntShadows.frame(this.scene, this.camera.position); // (the people's shadows: js/entshadows.ts, the light grid's shader's)
+    if (BevyView.ready) BevyView.grid(LightGrid.U, this.camera);
     BevyView.nv = NV.bevy(dbs);
     BevyView.outline = this.hasGlow && !BevyView.nv; // (the evidence outlines, as drawWorld: not through night vision)
     for (const f of this.feeds) f(this.renderer); // (the screens' feeds: R.drawView)
