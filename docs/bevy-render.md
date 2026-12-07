@@ -135,6 +135,31 @@ the batches that draw what moves up to date there: without it a ship's doors wer
 (`R.canvas`: three's own is one never shown, 150 px high; js/interiorcull.ts judged what's seen by it). A `BatchedMesh`'s pieces'
 own colours (`setColorAt`) are materials of their own, one per colour.
 
+## The rooms' reflections (`src/probe.rs`, `src/probe.wesl`)
+
+js/probes.ts decides as it does for three: which room you're in, which picture to take next, the fade between rooms, and which
+pictures to let go of. Under Bevy it doesn't draw. It asks the module for a face a frame (`OP_PROBE`: the atlas tile, the face,
+the room's middle), and sends the room's reflection with the grid's numbers (the state image's row 2, texels 6–8: the box, the
+strength, the tile, where it was taken from, and `lgEnvR`).
+
+- **The probe camera** (order −6, 90°, 0.0501–80 m, exposure 1) draws one face a frame into one of six 128² images. It sees layer
+  7: the level's own meshes (js/bevyview.ts flags 8: what's under the level's root or `inLevel`) and its lights, with the level
+  camera's fog, ambient and background. Its near plane is a hair off three's 0.05, so the light grid's shader doesn't take it for
+  the level's camera: no people's shadows, and no reflection in its own picture.
+- **The pack** runs the frame the last face is taken, on the level's camera before anything's drawn:
+  - the faces are packed into an octahedral map (256²);
+  - it's blurred a level at a time in direction space, so there are no seams where the map folds. Each level's width is three's
+    PMREM's: a texel of a cube face half the level's size; the last is 0.35 rad, like three's extra blurs;
+  - each level is put into the room's tile of the atlas (4 × 3 tiles, 6 levels, Rgba16Float). Each level is drawn into a texture
+    of its own first, since WebGL2 can't read one level of a texture while drawing into another.
+- **The lit materials** read it in src/lightgrid.wesl. This is three's `getIBLRadiance` as js/lightgrid.ts ENV has it: the
+  direction is bent towards the normal by roughness⁴, projected onto the room's box, and faded past its walls and on rough
+  surfaces. Three's mip for the roughness (`roughnessToMip`) becomes level 7 − mip, and the two levels round it are mixed. It
+  gets the single scattering from the analytic DFG (three r186 reads a table), on standard materials, on the level's drawing
+  only.
+
+Against three (scratch/bevy/ref cmp_ball_z.png, mirror spheres in the warehouse): the same reflection, a touch softer.
+
 ## Sprites, points and lines
 
 `ShMat`'s fx program (`src/sh.wesl`) is one unlit material for three's `SpriteMaterial`, `PointsMaterial` and
@@ -236,7 +261,7 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 
 - **ShaderMaterials not tagged for `sh.wesl`.** The skip label lists their uniforms.
 - Render targets on materials other than the screens' (`texture: Me`: the hangar's and the highlights' pictures).
-- Environment maps and the room's reflection (probes).
+- Environment maps other than the rooms' reflections (a material's own `envMap`, `envMapIntensity`).
 - `renderOrder` in general.
 
 ## First run (2026-12-06, headless, software rendering)

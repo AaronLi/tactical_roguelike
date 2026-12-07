@@ -12,7 +12,9 @@
 mod nv;
 mod outline;
 mod sh;
+mod probe;
 mod thermal;
+use probe::{ProbeImages, ProbePack, ProbePlugin};
 use thermal::{ScopeHeatImage, ThScope, ThermalPlugin};
 use sh::{ShKey, ShMat, ShPlugin, ShU, P_FX, P_HEAT, P_OUT, P_PIP};
 use outline::{Outline, OutlineImage, OutlinePlugin};
@@ -156,6 +158,7 @@ const OP_VIEW: u32 = 13; // a view (js/render.ts drawView): the target's texture
 const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch, thermal (its picture heat: src/thermal.rs) (the scope's camera, setup; its lens sh.wesl's pip program)
 const OP_OUTLINE: u32 = 14; // the evidence outlines (src/outline.rs): on, three's res (x, y), the yellow's pulse, the blue's
 const OUT_MAT: u32 = 15_000_100; // (the outline's materials, OUT_MAT + 0..=7: the walls' depth, the silhouette, the yellow bands, the blue: js/bevyview.ts)
+const OP_PROBE: u32 = 15; // a room's reflection (src/probe.rs): the atlas tile (-1: none this frame), the face (0..5), where from (xyz)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
@@ -190,6 +193,10 @@ pub struct Lg {
     top: Handle<Image>,
     #[texture(110, sample_type = "float", filterable = false)]
     state: Handle<Image>,
+    // the rooms' reflections (src/probe.rs: 4 × 3 tiles, 6 levels; which tile and the room's box in the state image)
+    #[texture(111)]
+    #[sampler(112)]
+    env: Handle<Image>,
 }
 
 /// The grid as every lit material shares it, written in place on the GPU (write_grid), so no material's bind group is made again
@@ -275,6 +282,8 @@ struct Store {
     cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
     heat_cam: Option<Entity>,
     scope_heat_cam: Option<Entity>, // (a thermal sight's: src/thermal.rs)
+    probe_cam: Option<Entity>,      // (the rooms' reflections': src/probe.rs)
+    probe: Option<ProbeImages>,
     heat_img: Handle<Image>,
     views: HashMap<u32, (Entity, Handle<Image>, bool)>, // (a view's camera, its image, asked for this frame)
     scope_cam: Option<Entity>,
@@ -344,6 +353,7 @@ impl Host {
             FullscreenMaterialPlugin::<Tone>::default(),
             NvPlugin,
             ThermalPlugin,
+            ProbePlugin,
             OutlinePlugin,
             ShPlugin,
         ));
@@ -471,6 +481,28 @@ impl Host {
             ))
             .id();
         self.store.scope_cam = Some(sc);
+        // the probe camera (src/probe.rs, OP_PROBE): a face of a room's reflection a frame, the level alone (layer 7), from the room's
+        // middle (three's CubeCamera: 0.05 to 80 m; a hair farther here, so the light grid's shader doesn't take it for the level's
+        // camera and reflect the room in its own picture), at exposure 1 as the level's
+        let face0 = self.probe_imgs().faces[0].clone();
+        let world = self.app.world_mut();
+        let pc = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -6, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: face0, scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection { fov: std::f32::consts::FRAC_PI_2, aspect_ratio: 1.0, near: 0.0501, far: 80.0, ..default() }),
+                Msaa::Off,
+                Hdr,
+                Tonemapping::None,
+                Exposure { ev100: -(1.2f32.log2()) },
+                RenderLayers::layer(7),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        self.store.probe_cam = Some(pc);
+        let c0 = self.store.cams[0];
+        world.entity_mut(c0).insert(ProbePack { tile: -1 });
         self.store.scope_img = simg;
         // the outline camera (src/outline.rs): the walls' depth and the outline's shells (layer 6) into an image at the frame's size,
         // from the level's camera's place; on while there's an outline (OP_OUTLINE), and the quad that lays it over the level
@@ -1010,9 +1042,10 @@ impl Host {
         self.lg_refresh();
     }
 
-    /// The grid's numbers (grid, size, band, ao, misc, lamp: 24), into the state image's row 2.
+    /// The grid's numbers (grid, size, band, ao, misc, lamp; the room's reflection: its box's min and the strength, max and the atlas
+    /// tile (-1 none), where it was taken from and the rough surfaces' share left out: 36), into the state image's row 2.
     pub fn grid_params(&mut self, p: &[f32]) {
-        self.grid_state(|st| st[STATE_ROW * CAPS_W as usize * 4..][..24].copy_from_slice(&p[..24]));
+        self.grid_state(|st| st[STATE_ROW * CAPS_W as usize * 4..][..36].copy_from_slice(&p[..36]));
     }
     /// The people's capsules (49 × 2 texels of 4 floats, rows a then b), when they've changed.
     pub fn grid_caps(&mut self, p: &[f32]) {
@@ -1144,6 +1177,11 @@ impl Host {
                     i += 5;
                     self.outline(a);
                 }
+                OP_PROBE => {
+                    let a = &ops[i..i + 5];
+                    i += 5;
+                    self.probe(a);
+                }
                 OP_SCOPE => {
                     let a = &ops[i..i + 22];
                     i += 22;
@@ -1242,7 +1280,53 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap() }
+        let lg = Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap(), env: Handle::default() };
+        Lg { env: self.probe_imgs().env, ..lg }
+    }
+    /// The probe camera's six face images and the reflections' atlas (src/probe.rs), made the first time they're asked for.
+    fn probe_imgs(&mut self) -> ProbeImages {
+        if let Some(p) = &self.store.probe {
+            return p.clone();
+        }
+        let world = self.app.world_mut();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let faces = std::array::from_fn(|_| images.add(Image::new_target_texture(probe::FACE, probe::FACE, TextureFormat::Rgba16Float, None)));
+        let mut env = Image::new_target_texture(probe::TILE * probe::COLS, probe::TILE * probe::ROWS, TextureFormat::Rgba16Float, None);
+        env.texture_descriptor.mip_level_count = probe::LEVELS;
+        env.data = None; // (made on the GPU, zeroed: its data would be every level's)
+        env.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            mipmap_filter: ImageFilterMode::Nearest,
+            ..default()
+        });
+        let p = ProbeImages { faces, env: images.add(env) };
+        world.insert_resource(p.clone());
+        self.store.probe = Some(p.clone());
+        p
+    }
+    /// A room's reflection (OP_PROBE): the probe camera on this frame for a face of the room's picture, from its middle (the level
+    /// alone: layer 7, its fog and ambient); the last face's frame, the level's camera packs them into the tile (src/probe.rs).
+    fn probe(&mut self, a: &[f32]) {
+        let Some(pc) = self.store.probe_cam else { return };
+        let (tile, face) = (a[0] as i32, a[1].max(0.0) as u32);
+        let faces = self.probe_imgs().faces;
+        let c0 = self.store.cams[0];
+        let world = self.app.world_mut();
+        world.entity_mut(c0).insert(ProbePack { tile: if tile >= 0 && face == 5 { tile } else { -1 } });
+        let mut e = world.entity_mut(pc);
+        if let Some(mut cam) = e.get_mut::<Camera>() {
+            if cam.is_active != (tile >= 0) {
+                cam.is_active = tile >= 0;
+            }
+        }
+        if tile < 0 {
+            return;
+        }
+        let (f, up) = probe::face_dir(face);
+        let tf = Transform::from_translation(Vec3::new(a[2], a[3], a[4])).looking_to(f, up);
+        e.insert((GlobalTransform::from(tf), RenderTarget::Image(ImageRenderTarget { handle: faces[face as usize].clone(), scale_factor: 1.0 })));
+        self.follow_level(pc, 1.0);
     }
     /// Every lit material given the grid as it is now (a texture made again at another size or format).
     fn lg_refresh(&mut self) {
@@ -1313,7 +1397,8 @@ impl Host {
             }
         };
         let mut em = world.entity_mut(e);
-        em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
+        // (8: the level's own (js/probes.ts: what's under the level's root), seen by the probe camera too (layer 7))
+        em.insert((Mesh3d(mesh), if layer == 0 && flags & 8 != 0 { RenderLayers::from_layers(&[0, 7]) } else { RenderLayers::layer(layer) }));
         em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<ShMat>)>();
         match mat {
             MatH::Std(h) => { em.insert(MeshMaterial3d(h)); }
@@ -1365,7 +1450,7 @@ impl Host {
             }
         };
         let mut em = world.entity_mut(e);
-        em.insert((tf, RenderLayers::layer(layer)));
+        em.insert((tf, if layer == 0 { RenderLayers::from_layers(&[0, 7]) } else { RenderLayers::layer(layer) })); // (the level's lights light the probe camera's picture too)
         // (three's point and spot lights are in candela, Bevy's in lumens over the whole sphere: × 4π; directional: lux both)
         match kind {
             1 => {

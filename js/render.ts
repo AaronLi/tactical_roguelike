@@ -1714,8 +1714,8 @@ export const R = {
     r.info.autoReset = true;
     this._shaderGuard();
   },
-  // the frame under ?gfx=bevy (js/bevyview.ts): the level and the hands over it, nothing else yet (no night vision, fisheye, blur,
-  // outlines, the screens' and the scope's pictures, the room's reflection)
+  // the frame under ?gfx=bevy (js/bevyview.ts): the pictures from other cameras (the people's shadows' capsules, the room's
+  // reflection, the screens' feeds, the scope), the passes over the frame, the level and the hands over it
   drawBevy(dbs: THREE.Vector2) {
     // (the passes over the frame, as PostFx's fishBegin and blurBegin decide them: the fisheye easing in (on the level, not the hands),
     // the menus' blur (13 taps each way, 3 pixels apart: three's 1.5 at half size); the tone curve's always on)
@@ -1729,6 +1729,7 @@ export const R = {
     const ek = this.eyeLight();
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     EntShadows.frame(this.scene, this.camera.position); // (the people's shadows: js/entshadows.ts, the light grid's shader's)
+    if (Gm && Gm.phase === 'level') Probes.frame(this.renderer, this.scene, this.camera.position, this.levelRoot); // (the room's reflection: a face a frame from the module's probe camera, js/probes.ts)
     if (BevyView.ready) BevyView.grid(LightGrid.U, this.camera);
     BevyView.nv = NV.bevy(dbs);
     BevyView.outline = this.hasGlow && !BevyView.nv; // (the evidence outlines, as drawWorld: not through night vision)

@@ -1,6 +1,7 @@
 'use strict';
 import { Level } from './level.js';
 import { LightGrid } from './lightgrid.js';
+import { BevyView } from './bevyview.js';
 // Reflections: what a room looks like, reflected in its floor, its metal, its glass. Each room is photographed once (a cube of six
 // pictures from its middle at head height, the level only: no one in it), prefiltered for rough surfaces (three's PMREM), and the room
 // you're in is the scene's environment. Its standard materials read it through the light grid's shader (js/lightgrid.ts ENV), the
@@ -13,17 +14,21 @@ import { LightGrid } from './lightgrid.js';
 //                                a frame (six level renders spread out, then the prefilter), then its neighbours' as the time's spare
 //   before(), after()            the level's scene's drawing: js/render.ts hooks it
 //   clear()                      the level's gone
+// Under ?gfx=bevy the module takes the pictures (wasm/bevyrender/src/probe.rs): a face a frame from its probe camera, packed into the
+// room's tile of its atlas (12: KEEP fits) the frame the last is taken; the room's box, tile and strength go with the grid's numbers.
 // ?refl=k in the URL scales how much (0 off).
 export const Probes = (() => {
   const T = THREE, SIZE = 128, KEEP = 10, FADE = 0.35; // (a cube's face; probes kept, least recently used let go; seconds to fade one in)
   const K0 = (() => { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('refl') : null; return q != null && Number.isFinite(+q) ? +q : 1; })();
   interface Box { r: number; min: THREE.Vector3; max: THREE.Vector3; c: THREE.Vector3; fl: number }
-  interface Probe { box: Box; rt: THREE.WebGLRenderTarget | null; used: number }
+  interface Probe { box: Box; rt: THREE.WebGLRenderTarget | null; used: number; tile?: number; ready?: boolean }
   let map: LvMap | null = null, boxes: Box[] = [], probes = new Map<number, Probe>(), black: THREE.WebGLRenderTarget | null = null;
   let pmrem: THREE.PMREMGenerator | null = null, cubeRT: THREE.WebGLCubeRenderTarget | null = null, cubeCam: THREE.CubeCamera | null = null;
   const ms = { faces: [] as number[], last: 0, n: 0 }; // (the last dozen faces' times, the last face with its prefilter, how many taken: the stats)
   let job: { box: Box; face: number } | null = null, cur: Probe | null = null, k = 0, last = 0, capturing = false, hooked: THREE.Scene | null = null;
   const U = LightGrid.U as any;
+  let bevy = false;
+  const tiles = (): number => { const used = new Set<number>(); for (const p of probes.values()) if (p.tile !== undefined) used.add(p.tile); for (let t = 0; t < 12; t++) if (!used.has(t)) return t; return -1; };
 
   function level(m: LvMap, scene: THREE.Scene, r: THREE.WebGLRenderer) {
     clear();
@@ -36,6 +41,8 @@ export const Probes = (() => {
       return { r: i, min, max, c: new T.Vector3((min.x + max.x) / 2, y0 + 1.6, (min.z + max.z) / 2), fl };
     });
     if (!boxes.length) { map = null; return; }
+    bevy = BevyView.on;
+    if (bevy) { hooked = scene; return; } // (the module's: no three targets)
     pmrem = new T.PMREMGenerator(r);
     cubeRT = new T.WebGLCubeRenderTarget(SIZE, { type: T.HalfFloatType, generateMipmaps: false });
     cubeCam = new T.CubeCamera(0.05, 80, cubeRT);
@@ -86,23 +93,46 @@ export const Probes = (() => {
     }
   }
 
+  // the module's face (bevy): the probe camera asked for it this frame; after the last, the room's picture is in its tile
+  function faceBevy() {
+    const jb = job!;
+    let p = probes.get(jb.box.r);
+    if (!p) { p = { box: jb.box, rt: null, used: last }; probes.set(jb.box.r, p); }
+    if (p.tile === undefined) { const t = tiles(); if (t < 0) { job = null; return; } p.tile = t; }
+    BevyView.probe = [p.tile, jb.face, jb.box.c.x, jb.box.c.y, jb.box.c.z];
+    if (++jb.face < 6) return;
+    p.ready = true; ms.n++; job = null;
+    if (probes.size > KEEP) {
+      let old: Probe | null = null; for (const q of probes.values()) if (q !== cur && q !== p && (!old || q.used < old.used)) old = q;
+      if (old) probes.delete(old.box.r);
+    }
+  }
+
   function frame(r: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, levelRoot: THREE.Object3D, draw: (cam: THREE.Camera) => void = (c) => r.render(scene, c)) { // (draw: the scene drawn from a camera, js/render.ts drawLevel)
     if (!map || scene !== hooked) return;
     const now = performance.now() / 1000, dt = Math.min(0.1, last ? now - last : 0); last = now;
     const b = boxAt(at), p = b ? probes.get(b.r) : null;
     // the room's own picture, if it isn't taken; else the nearest of the others on its floor not yet taken (within 20 m, while fewer than KEEP are kept)
     if (!job) {
-      if (b && !(p && p.rt)) job = { box: b, face: 0 };
+      if (b && !(p && (p.rt || p.ready))) job = { box: b, face: 0 };
       else {
         let nb: Box | null = null, nd = probes.size < KEEP - 2 ? 20 : 0; // (ahead only while there's room: one let go to take another would go round for ever)
         for (const q of boxes) { if (probes.has(q.r) || (b && q.fl !== b.fl)) continue; const d = q.c.distanceTo(at); if (d < nd) { nd = d; nb = q; } }
         if (nb) job = { box: nb, face: 0 };
       }
     }
-    if (job) face(r, scene, levelRoot, draw);
-    const want = b ? probes.get(b.r) : null, ready = want && want.rt ? want : null;
+    if (bevy) { BevyView.probe = null; BevyView.levelRoot = levelRoot; }
+    if (job) { if (bevy) faceBevy(); else face(r, scene, levelRoot, draw); }
+    const want = b ? probes.get(b.r) : null, ready = want && (want.rt || want.ready) ? want : null;
     if (ready !== cur) { k = Math.max(0, k - dt / FADE * 2); if (k <= 0 || !cur) { cur = ready; k = 0; } } // (the old one fades out, then the new one in)
     else if (cur) k = Math.min(1, k + dt / FADE);
+    if (bevy) {
+      if (cur) cur.used = now;
+      const c = cur && cur.box;
+      BevyView.env = c ? [c.min.x, c.min.y, c.min.z, k * K0, c.max.x, c.max.y, c.max.z, cur!.tile!, c.c.x, c.c.y, c.c.z, U.lgEnvR.value] : null;
+      if (!cur) k = 0;
+      return;
+    }
     if (cur) {
       cur.used = now;
       scene.environment = cur.rt!.texture;
@@ -113,6 +143,7 @@ export const Probes = (() => {
   function clear() {
     for (const p of probes.values()) p.rt && p.rt.dispose();
     probes.clear(); boxes = []; map = null; job = null; cur = null; k = 0;
+    if (bevy) { BevyView.probe = null; BevyView.env = null; bevy = false; }
     if (black) { black.dispose(); black = null; }
     if (cubeRT) { cubeRT.dispose(); cubeRT = null; } cubeCam = null;
     if (pmrem) { pmrem.dispose(); pmrem = null; }

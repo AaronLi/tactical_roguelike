@@ -58,6 +58,13 @@ export const BevyView = {
   scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number; thermal?: { heat: [THREE.Mesh, number][]; spots: number[][] } },
   nv: null as null | { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null }, // (night vision: js/nightvision.ts bevy)
   _nvOff: new Float32Array(45),
+  // the rooms' reflections (js/probes.ts, wasm/bevyrender/src/probe.rs): a face of a room's picture taken this frame (OP_PROBE: the atlas
+  // tile, the face, where from) or none; the room's reflection now (its box's min, the strength, its max, the tile, where it was taken
+  // from, the rough surfaces' share left out: the state image's row 2, grid); the level's root, whose meshes the probe camera sees
+  probe: null as null | number[],
+  env: null as null | number[],
+  levelRoot: null as THREE.Object3D | null,
+  _inLv: false,
   outline: false, // (the evidence outlines this frame: js/render.ts drawBevy, as drawWorld's hasGlow)
   skipped: {} as Record<string, number>,
   ms: { walk: 0, frame: 0, uploads: 0 },
@@ -368,7 +375,7 @@ export const BevyView = {
     const id = this.itemId(o, sub);
     if (layer === 0 && this._viewMats.has(mat)) layer = 5;
     let it = this._items.get(id);
-    const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || skin || o.frustumCulled === false ? 4 : 0);
+    const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || skin || o.frustumCulled === false ? 4 : 0) | (this._inLv && layer === 0 ? 8 : 0);
     if (!it) { it = { mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN, skin: 0 }; this._items.set(id, it); }
     if (it.mesh !== ms.key || it.mat !== mat || it.layer !== layer || it.flags !== flags || it.minx !== ms.min[0] || it.skin !== skin) {
       this.put(2, id, ms.key, mat, layer, flags, ms.min[0], ms.min[1], ms.min[2], ms.max[0], ms.max[1], ms.max[2], skin);
@@ -384,7 +391,7 @@ export const BevyView = {
 
   // ---- the light grid (js/lightgrid.ts U): its textures when they're new or rewritten (a door opening), its numbers when they change ----
   _aoK: null as Float32Array | null, _aoKVer: 0, _aoKs: '',
-  _grid: { tex: [null, null, null, null, null] as any[], ver: [-1, -1, -1, -1, -1], p: new Float32Array(24), caps: new Float32Array(49 * 2 * 4).fill(NaN) },
+  _grid: { tex: [null, null, null, null, null] as any[], ver: [-1, -1, -1, -1, -1], p: new Float32Array(36), caps: new Float32Array(49 * 2 * 4).fill(NaN) },
   grid(U: any, cam?: THREE.PerspectiveCamera) {
     const G = this._grid, slots = [U.lgLight.value, U.lgDir.value, U.lgPaint.value, U.lgAoAB.value, U.lgTop.value];
     slots.forEach((t: any, i: number) => {
@@ -397,11 +404,12 @@ export const BevyView = {
       this.host.grid_texture(i, img.width, img.height, new Uint8Array(d.buffer, d.byteOffset, d.byteLength), fmt);
     });
     { const K = U.lgAoK.value as Float32Array, ks = K.join(','); this._aoK = K; if (ks !== this._aoKs) { this._aoKs = ks; this._aoKVer++; } } // (the moving parts' share of the occlusion: meshes with it sent again)
-    const p = new Float32Array(24), v4 = (o: number, v: any) => { p[o] = v.x; p[o + 1] = v.y; p[o + 2] = v.z; p[o + 3] = v.w; };
+    const p = new Float32Array(36), v4 = (o: number, v: any) => { p[o] = v.x; p[o + 1] = v.y; p[o + 2] = v.z; p[o + 3] = v.w; };
     v4(0, U.lgGrid.value); v4(4, U.lgSize.value); v4(8, U.lgBand.value); v4(12, U.lgAo.value);
     p[16] = U.lgFloorH.value; p[17] = U.lgSpec.value; p[18] = U.lgGrime.value; p[19] = U.lgLevel.value;
     p[20] = U.lgLampAt.value.x; p[21] = U.lgLampAt.value.y;
-    let same = true; for (let i = 0; i < 24; i++) if (p[i] !== G.p[i]) { same = false; break; }
+    if (this.env) p.set(this.env, 24); else p[31] = -1;
+    let same = true; for (let i = 0; i < 36; i++) if (p[i] !== G.p[i]) { same = false; break; }
     if (!same) { G.p = p; this.host.grid_params(p); }
     // the people's capsules (js/entshadows.ts: rows a (with the radius) and b, 48 across; column 48 how many, and the level's camera's
     // near plane, so the shader knows the level's drawing from the hands' (a hair nearer: lib.rs camera): three's lgLevel)
@@ -451,6 +459,8 @@ export const BevyView = {
       const amb = [0, 0, 0];
       const visit = (o: any) => {
         if (!o.visible) return;
+        const lv0 = this._inLv;
+        if (pi === 0 && !extra && o.parent === scene && (o === this.levelRoot || o.userData.inLevel)) this._inLv = true; // (the level's own: js/probes.ts face)
         const inLayer = o.layers.test(lays);
         if (inLayer) {
           if (o.isLight) { if (!extra) this.light(o, layer, amb); }
@@ -459,7 +469,9 @@ export const BevyView = {
         }
         const ch = o.children;
         for (let i = 0; i < ch.length; i++) visit(ch[i]);
+        this._inLv = lv0;
       };
+      this._inLv = false;
       visit(scene);
       if (extra) return;
       // the camera: its matrix, its lens, the background, the fog, the ambient light (three's irradiance / π: Bevy's ambient is
@@ -484,6 +496,9 @@ export const BevyView = {
       this.put(13, ti, rt.width, rt.height); this.putArr(cam.matrixWorld.elements); this.put(cam.fov, cam.aspect, cam.near, cam.far);
     }
     this._viewQ.length = 0;
+    // a face of a room's reflection (OP_PROBE)
+    const PR = this.probe;
+    this.put(15, PR ? PR[0] : -1, PR ? PR[1] : 0, PR ? PR[2] : 0, PR ? PR[3] : 0, PR ? PR[4] : 0);
     // the scope's camera (OP_SCOPE): after the level's, whose fog and ambient it takes
     const SC = this.scope;
     this.put(12, SC ? 1 : 0); if (SC) this.putArr(SC.m); else for (let i = 0; i < 16; i++) this.put(0);

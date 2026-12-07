@@ -41,10 +41,39 @@ struct LgM {
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var lg_ao_s: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var lg_top: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var lg_caps: texture_2d<f32>; // (the shared state: rows 0, 1 the people's capsules, row 2 the grid's numbers)
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var lg_env_t: texture_2d<f32>; // (the rooms' reflections: src/probe.rs's atlas)
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var lg_env_s: sampler;
 fn lg_load() -> Lg {
     let r = 2;
     return Lg(textureLoad(lg_caps, vec2<i32>(0, r), 0), textureLoad(lg_caps, vec2<i32>(1, r), 0), textureLoad(lg_caps, vec2<i32>(2, r), 0),
         textureLoad(lg_caps, vec2<i32>(3, r), 0), textureLoad(lg_caps, vec2<i32>(4, r), 0), textureLoad(lg_caps, vec2<i32>(5, r), 0), lgm.flags, lgm.fx);
+}
+
+// The room's reflection (js/probes.ts, js/lightgrid.ts ENV; src/probe.rs): the atlas's tile, octahedral, a level a roughness. Three's
+// PMREM's mip for a roughness (cube_uv_reflection_fragment roughnessToMip: 7 its sharpest, a 128 face) is level 7 - mip here (256
+// octahedral: as fine), down to the last (5: three's blurrier ones all the last), the two levels round it mixed.
+fn lg_oct(d: vec3<f32>) -> vec2<f32> {
+    var p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
+    if (d.y < 0.0) { p = (1.0 - abs(p.yx)) * select(vec2(-1.0), vec2(1.0), p >= vec2(0.0)); }
+    return p * 0.5 + 0.5;
+}
+fn lg_env_at(uv: vec2<f32>, tc: vec2<f32>, l: f32) -> vec3<f32> {
+    let s = 256.0 / exp2(l);
+    let p = clamp(uv * s, vec2(0.5), vec2(s - 0.5)) / s; // (within the tile)
+    return textureSampleLevel(lg_env_t, lg_env_s, (tc + p) / vec2(4.0, 3.0), l).rgb;
+}
+fn lg_env(d: vec3<f32>, rough: f32, tile: f32) -> vec3<f32> {
+    var m = 0.0;
+    if (rough >= 0.8) { m = (1.0 - rough) * 1.0 / 0.2 - 2.0; }
+    else if (rough >= 0.4) { m = (0.8 - rough) * 3.0 / 0.4 - 1.0; }
+    else if (rough >= 0.305) { m = (0.4 - rough) / 0.095 + 2.0; }
+    else if (rough >= 0.21) { m = (0.305 - rough) / 0.095 + 3.0; }
+    else { m = -2.0 * log2(1.16 * rough); }
+    let lod = clamp(7.0 - m, 0.0, 5.0);
+    let l0 = floor(lod);
+    let uv = lg_oct(d);
+    let tc = vec2(tile - 4.0 * floor(tile / 4.0), floor(tile / 4.0));
+    return mix(lg_env_at(uv, tc, l0), lg_env_at(uv, tc, min(l0 + 1.0, 5.0)), lod - l0);
 }
 
 // three's BRDF_GGX: Schlick's Fresnel (f90 1), the Smith-correlated visibility, GGX's distribution (a2: roughness to the fourth)
@@ -316,6 +345,39 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 if (vw > 1e-4) { vis = mix(1.0, vs / vw, 0.6); } // (the grid's light is the lamps' and the room's bounce: the bounce isn't shadowed)
             }
             add = pbr_input.material.base_color.rgb * (L.rgb / L.a) * turn * ao * vis;
+        }
+    }
+    // The room's reflection (js/lightgrid.ts ENV: three's getIBLRadiance as the light grid has it; its single scattering, the DFG
+    // approximation): standard materials, the level's drawing only (as the people's shadows tell it), where there's a picture of
+    // the room (row 2's texels 6..8: the box's min and the strength, its max and the tile, where it was taken and the rough share
+    // left out). The direction's projected onto the room's box, so a lamp's reflection in the floor lies under the lamp; it fades
+    // out past the room's walls (a room seen through a door isn't this one) and on rough surfaces
+    {
+        let e0 = textureLoad(lg_caps, vec2<i32>(6, 2), 0);
+        let e1 = textureLoad(lg_caps, vec2<i32>(7, 2), 0);
+        let e2 = textureLoad(lg_caps, vec2<i32>(8, 2), 0);
+        let nr = view.clip_from_view[3][2];
+        if (lg.flags.z > 0.5 && e0.w > 0.0 && e1.w >= 0.0 && abs(nr - textureLoad(lg_caps, vec2<i32>(48, 1), 0).x) < 1e-4 * abs(nr)) {
+            let P = in.world_position.xyz;
+            let N = pbr_input.N;
+            let V = normalize(view.world_position - P);
+            let rough = clamp(pbr_input.material.perceptual_roughness, 0.0525, 1.0);
+            let r2 = rough * rough;
+            var r = normalize(mix(reflect(-V, N), N, r2 * r2));
+            let o = max(e0.xyz - P, vec3(0.0)) + max(P - e1.xyz, vec3(0.0));
+            let q = clamp(P, e0.xyz, e1.xyz);
+            let rr = r + 1e-5 * step(abs(r), vec3(1e-5));
+            let f = max((e1.xyz - q) / rr, (e0.xyz - q) / rr);
+            r = normalize(q + rr * min(min(f.x, f.y), f.z) - e2.xyz);
+            let ek = e0.w * (1.0 - smoothstep(0.3, 2.5, length(o))) * (1.0 - e2.w * smoothstep(0.3, 0.85, rough));
+            if (ek > 0.0) {
+                let nv = clamp(dot(N, V), 0.0, 1.0);
+                let c = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+                let a004 = min(c.x * c.x, exp2(-9.28 * nv)) * c.x + c.y;
+                let fab = vec2(-1.04, 1.04) * a004 + c.zw;
+                let f0 = mix(vec3(0.04), pbr_input.material.base_color.rgb, pbr_input.material.metallic);
+                spec += lg_env(r, rough, e1.w) * (f0 * fab.x + fab.y) * ek * pbr_input.specular_occlusion;
+            }
         }
     }
     if (lg.grid.w < 0.5) { pbr_input.diffuse_occlusion *= lgg; }
