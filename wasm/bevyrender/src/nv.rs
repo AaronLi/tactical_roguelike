@@ -7,14 +7,22 @@
 //   comp   the picture: the tubes' fields, the cathode, the gain, scintillation, the honeycomb, the soft edge, the afterglow (from
 //          the last frame's picture: two, as the gain)
 //   copy   that picture onto the frame
-// Not yet: the distance picture (what's close is soft), the thermal channel's heat (its edges): their textures are bound black.
+// Before them, the distance and heat at half the size (src/nvdist.wesl): the level's distance from its depth on the level's camera
+// (NvLevel: nv_level_system), then on the hands' the bodies' heat from the heat camera's picture (src/heat.wesl: a camera of its own
+// on the heat layer, lib.rs) and the gun in your hands over both (fs_vm): what's close is soft, and the thermal channel's edges.
 use bevy::asset::AssetServer;
 use bevy::core_pipeline::fullscreen_material::fullscreen_material_system;
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::core_pipeline::{schedule::Core3d, Core3dSystems, FullscreenShader};
 use bevy::prelude::*;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::texture::GpuImage;
+use bevy::render::view::ViewDepthStencilTexture;
+use bevy::pbr::{Material, MaterialPlugin};
+use bevy::shader::ShaderRef;
 use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin};
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, uniform_buffer};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::ViewTarget;
@@ -36,15 +44,57 @@ pub struct Nv {
     pub f: Vec4,          // the heat picture's texel down, the lod bias
 }
 
+/// On the level's camera while the goggles are down: its near plane, its half-width and half-height at a metre.
+#[derive(Component, ExtractComponent, Clone, Copy, Default, ShaderType)]
+#[extract_app(RenderApp)]
+pub struct NvLevel {
+    pub p: Vec4,
+}
+
+/// The heat camera's picture (lib.rs).
+#[derive(Resource, Clone, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct HeatImage(pub Handle<Image>);
+
+/// The heat picture's material: how warm (x).
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct HeatMat {
+    #[uniform(0)]
+    pub h: Vec4,
+}
+impl Material for HeatMat {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://bevyrender/heat.wesl".into()
+    }
+}
+
+/// The level's distance (fs_dist's), kept for the hands' camera's passes.
+#[derive(Resource, Default)]
+struct NvShared {
+    lvl: Option<((u32, u32), TextureView)>,
+}
+
 pub struct NvPlugin;
 impl Plugin for NvPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((ExtractComponentPlugin::<Nv>::default(), UniformComponentPlugin::<Nv>::default()));
+        app.add_plugins((
+            ExtractComponentPlugin::<Nv>::default(),
+            UniformComponentPlugin::<Nv>::default(),
+            ExtractComponentPlugin::<NvLevel>::default(),
+            UniformComponentPlugin::<NvLevel>::default(),
+            ExtractResourcePlugin::<HeatImage>::default(),
+            MaterialPlugin::<HeatMat>::default(),
+        ));
         bevy::asset::embedded_asset!(app, "nv.wesl");
+        bevy::asset::embedded_asset!(app, "nvdist.wesl");
+        bevy::asset::embedded_asset!(app, "heat.wesl");
         let Some(ra) = app.get_sub_app_mut(RenderApp) else { return };
-        ra.add_systems(RenderStartup, init_nv).add_systems(
+        ra.init_resource::<NvShared>().add_systems(RenderStartup, init_nv).add_systems(
             Core3d,
-            nv_system.in_set(Core3dSystems::PostProcess).before(fullscreen_material_system::<BlurH>).before(tonemapping),
+            (
+                nv_level_system.in_set(Core3dSystems::PostProcess).before(tonemapping),
+                nv_system.in_set(Core3dSystems::PostProcess).before(fullscreen_material_system::<BlurH>).before(tonemapping),
+            ),
         );
     }
 }
@@ -56,10 +106,15 @@ const FMT: TextureFormat = TextureFormat::Rgba16Float;
 struct NvPipes {
     layout: BindGroupLayoutDescriptor,
     samp: Sampler,
+    near: Sampler, // (the depths read through it, by comparison: GLSL has a depth texture only as a shadow sampler (src/nvdist.wesl depth))
     copy: CachedRenderPipelineId,
     gain: CachedRenderPipelineId,
     halo: CachedRenderPipelineId,
     comp: CachedRenderPipelineId,
+    dist_layout: BindGroupLayoutDescriptor,
+    vm_layout: BindGroupLayoutDescriptor,
+    dist: CachedRenderPipelineId,
+    vm: CachedRenderPipelineId,
 }
 
 fn init_nv(mut commands: Commands, assets: Res<AssetServer>, fs: Res<FullscreenShader>, cache: Res<PipelineCache>, dev: Res<RenderDevice>) {
@@ -71,8 +126,20 @@ fn init_nv(mut commands: Commands, assets: Res<AssetServer>, fs: Res<FullscreenS
             (t(), t(), t(), t(), t(), t(), t(), t(), t(), t(), t(), t(), t(), sampler(SamplerBindingType::Filtering), uniform_buffer::<Nv>(true)),
         ),
     );
+    let dist_layout = BindGroupLayoutDescriptor::new(
+        "nv_dist_layout",
+        &BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((0, texture_depth_2d()), (1, uniform_buffer::<NvLevel>(true)), (5, sampler(SamplerBindingType::Comparison)))),
+    );
+    let vm_layout = BindGroupLayoutDescriptor::new(
+        "nv_vm_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::FRAGMENT,
+            ((2, texture_2d(TextureSampleType::Float { filterable: false })), (3, texture_depth_2d()), (4, texture_2d(TextureSampleType::Float { filterable: false })), (5, sampler(SamplerBindingType::Comparison))),
+        ),
+    );
     let shader: Handle<Shader> = assets.load("embedded://bevyrender/nv.wesl");
-    let pipe = |entry: &'static str| {
+    let dshader: Handle<Shader> = assets.load("embedded://bevyrender/nvdist.wesl");
+    let pipe = |entry: &'static str, layout: &BindGroupLayoutDescriptor, shader: &Handle<Shader>| {
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("nv_{entry}").into()),
             layout: vec![layout.clone()],
@@ -86,7 +153,8 @@ fn init_nv(mut commands: Commands, assets: Res<AssetServer>, fs: Res<FullscreenS
             ..default()
         })
     };
-    let (copy, gain, halo, comp) = (pipe("fs_copy"), pipe("fs_gain"), pipe("fs_halo"), pipe("fs_comp"));
+    let (copy, gain, halo, comp) = (pipe("fs_copy", &layout, &shader), pipe("fs_gain", &layout, &shader), pipe("fs_halo", &layout, &shader), pipe("fs_comp", &layout, &shader));
+    let (dist, vm) = (pipe("fs_dist", &dist_layout, &dshader), pipe("fs_vm", &vm_layout, &dshader));
     let samp = dev.create_sampler(&SamplerDescriptor {
         address_mode_u: AddressMode::ClampToEdge,
         address_mode_v: AddressMode::ClampToEdge,
@@ -94,7 +162,8 @@ fn init_nv(mut commands: Commands, assets: Res<AssetServer>, fs: Res<FullscreenS
         min_filter: FilterMode::Linear,
         ..default()
     });
-    commands.insert_resource(NvPipes { layout, samp, copy, gain, halo, comp });
+    let near = dev.create_sampler(&SamplerDescriptor { compare: Some(CompareFunction::LessEqual), ..default() });
+    commands.insert_resource(NvPipes { layout, samp, near, copy, gain, halo, comp, dist_layout, vm_layout, dist, vm });
 }
 
 /// The targets, made at the frame's size (and again at a new one).
@@ -104,6 +173,7 @@ struct NvTex {
     gain: [TextureView; 2],
     halo: TextureView,
     out: [TextureView; 2],
+    dist: TextureView,
     black: TextureView,
 }
 
@@ -129,12 +199,13 @@ impl NvTex {
             gain: [target(dev, 1, 1, "nv_gain"), target(dev, 1, 1, "nv_gain")],
             halo: target(dev, w.div_ceil(16), h.div_ceil(16), "nv_halo"),
             out: [target(dev, w, h, "nv_out"), target(dev, w, h, "nv_out")],
+            dist: target(dev, w.div_ceil(2), h.div_ceil(2), "nv_dist"),
             black: target(dev, 1, 1, "nv_black"),
         }
     }
 }
 
-fn pass(ctx: &mut RenderContext, label: &'static str, pipe: &RenderPipeline, bg: &BindGroup, off: u32, dst: &TextureView) {
+fn pass(ctx: &mut RenderContext, label: &'static str, pipe: &RenderPipeline, bg: &BindGroup, off: &[u32], dst: &TextureView) {
     let mut rp = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(RenderPassColorAttachment { view: dst, depth_slice: None, resolve_target: None, ops: Operations::default() })],
@@ -144,26 +215,59 @@ fn pass(ctx: &mut RenderContext, label: &'static str, pipe: &RenderPipeline, bg:
         multiview_mask: None,
     });
     rp.set_pipeline(pipe);
-    rp.set_bind_group(0, bg, &[off]);
+    rp.set_bind_group(0, bg, off);
     rp.draw(0..3, 0..1);
 }
 
+// the level's distance, from its depth, before the hands' camera clears it
+fn nv_level_system(
+    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &DynamicUniformIndex<NvLevel>)>,
+    pipes: Option<Res<NvPipes>>,
+    cache: Res<PipelineCache>,
+    uniforms: Res<ComponentUniforms<NvLevel>>,
+    mut shared: ResMut<NvShared>,
+    mut ctx: RenderContext,
+) {
+    let (vt, depth, idx) = view.into_inner();
+    let Some(pipes) = pipes else { return };
+    let (Some(uni), Some(pipe), Some(dv)) = (uniforms.uniforms().binding(), cache.get_render_pipeline(pipes.dist), depth.attachment.depth_stencil_views().depth_only_view()) else {
+        return;
+    };
+    let mt = vt.main_texture();
+    let sz = (mt.width().div_ceil(2), mt.height().div_ceil(2));
+    if shared.lvl.as_ref().map(|l| l.0) != Some(sz) {
+        shared.lvl = Some((sz, target(ctx.render_device(), sz.0, sz.1, "nv_lvl")));
+    }
+    let lvl = &shared.lvl.as_ref().unwrap().1;
+    let bg = ctx.render_device().create_bind_group(
+        "nv_dist_bind",
+        &cache.get_bind_group_layout(&pipes.dist_layout),
+        &BindGroupEntries::with_indices(((0, dv), (1, uni.clone()), (5, &pipes.near))),
+    );
+    pass(&mut ctx, "nv_dist", pipe, &bg, &[idx.index()], lvl);
+}
+
 fn nv_system(
-    view: ViewQuery<(&ViewTarget, &Nv, &DynamicUniformIndex<Nv>)>,
+    view: ViewQuery<(&ViewTarget, &Nv, &DynamicUniformIndex<Nv>, &ViewDepthStencilTexture)>,
+    shared: Res<NvShared>,
+    heat: Option<Res<HeatImage>>,
+    images: Res<RenderAssets<GpuImage>>,
     pipes: Option<Res<NvPipes>>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<Nv>>,
     mut tex: Local<Option<NvTex>>,
     mut ctx: RenderContext,
 ) {
-    let (vt, nv, idx) = view.into_inner();
+    let (vt, nv, idx, depth) = view.into_inner();
     let Some(pipes) = pipes else { return };
-    let (Some(uni), Some(copy), Some(gain), Some(halo), Some(comp)) = (
+    let (Some(uni), Some(copy), Some(gain), Some(halo), Some(comp), Some(vm), Some(dv)) = (
         uniforms.uniforms().binding(),
         cache.get_render_pipeline(pipes.copy),
         cache.get_render_pipeline(pipes.gain),
         cache.get_render_pipeline(pipes.halo),
         cache.get_render_pipeline(pipes.comp),
+        cache.get_render_pipeline(pipes.vm),
+        depth.attachment.depth_stencil_views().depth_only_view(),
     ) else {
         return;
     };
@@ -189,19 +293,28 @@ fn nv_system(
         )
     };
     let none: [Option<&TextureView>; 13] = [None; 13];
+    // the distance and heat: the level's, the bodies' over it where they're nearer, the gun in your hands over both
+    let lvl = shared.lvl.as_ref().map(|l| &l.1).unwrap_or(&t.black);
+    let hv = heat.as_ref().and_then(|h| images.get(&h.0)).map(|g| &g.texture_view).unwrap_or(&t.black);
+    let bg = ctx.render_device().create_bind_group(
+        "nv_vm_bind",
+        &cache.get_bind_group_layout(&pipes.vm_layout),
+        &BindGroupEntries::with_indices(((2, lvl), (3, dv), (4, hv), (5, &pipes.near))),
+    );
+    pass(&mut ctx, "nv_vm", vm, &bg, &[], &t.dist);
     // the frame halved, level by level
     for i in 0..LEVELS {
         let mut s = none;
         s[0] = Some(if i == 0 { src } else { &t.lv[i - 1] });
         let bg = bind(&ctx, s);
-        pass(&mut ctx, "nv_down", copy, &bg, off, &t.lv[i]);
+        pass(&mut ctx, "nv_down", copy, &bg, &[off], &t.lv[i]);
     }
     // the gain, eased from the last frame's
     let mut s = none;
     s[7] = Some(&t.lv[LEVELS - 1]);
     s[8] = Some(&t.gain[1 - cur]);
     let bg = bind(&ctx, s);
-    pass(&mut ctx, "nv_gain", gain, &bg, off, &t.gain[cur]);
+    pass(&mut ctx, "nv_gain", gain, &bg, &[off], &t.gain[cur]);
     // the halos
     let mut s = none;
     s[4] = Some(&t.lv[3]);
@@ -209,7 +322,7 @@ fn nv_system(
     s[6] = Some(&t.lv[5]);
     s[8] = Some(&t.gain[cur]);
     let bg = bind(&ctx, s);
-    pass(&mut ctx, "nv_halo", halo, &bg, off, &t.halo);
+    pass(&mut ctx, "nv_halo", halo, &bg, &[off], &t.halo);
     // the picture, then onto the frame
     let mut s = none;
     s[0] = Some(src);
@@ -219,10 +332,11 @@ fn nv_system(
     s[8] = Some(&t.gain[cur]);
     s[9] = Some(&t.halo);
     s[10] = Some(&t.out[1 - cur]);
+    s[12] = Some(&t.dist);
     let bg = bind(&ctx, s);
-    pass(&mut ctx, "nv_comp", comp, &bg, off, &t.out[cur]);
+    pass(&mut ctx, "nv_comp", comp, &bg, &[off], &t.out[cur]);
     let mut s = none;
     s[0] = Some(&t.out[cur]);
     let bg = bind(&ctx, s);
-    pass(&mut ctx, "nv_copy", copy, &bg, off, dst);
+    pass(&mut ctx, "nv_copy", copy, &bg, &[off], dst);
 }

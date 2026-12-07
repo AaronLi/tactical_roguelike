@@ -21,7 +21,7 @@ export const BevyView = {
   three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
   frameNo: 0,
   post: [0, 1, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down; js/render.ts drawBevy)
-  nv: null as null | { u: number[]; ir: number[] | null }, // (night vision: js/nightvision.ts bevy)
+  nv: null as null | { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null }, // (night vision: js/nightvision.ts bevy)
   _nvOff: new Float32Array(45),
   skipped: {} as Record<string, number>,
   ms: { walk: 0, frame: 0, uploads: 0 },
@@ -321,6 +321,7 @@ export const BevyView = {
       else this.put(0, 0, 0, 0, 0, 0);
       this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
     });
+    if (NVU && NVU.heat) this.drawHeat(NVU.heat, NVU.spots || [], m);
     // what wasn't drawn this frame: hidden; long gone: dropped
     for (const [id, it] of this._items) {
       if (it.seen === this.frameNo) continue;
@@ -368,6 +369,31 @@ export const BevyView = {
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
   },
+  // ---- night vision's thermal channel: what's warm on the heat layer (3), seen only by the heat camera (wasm/bevyrender/src/nv.rs),
+  // each in its warmth (HEAT_MAT + tenths: lib.rs), the hot spots as spheres ----
+  HEAT_MAT: 15000000,
+  _spotGeo: null as THREE.SphereGeometry | null,
+  _spotKeys: [] as object[],
+  drawHeat(heat: [THREE.Mesh, number][], spots: number[][], m: THREE.Matrix4) {
+    for (const [o, h] of heat) {
+      const g: any = o.geometry;
+      if (!g || !g.attributes || !g.attributes.position) continue;
+      const skin = (o as any).isSkinnedMesh ? this.skinOf(o) : 0;
+      if ((o as any).isSkinnedMesh && !skin) continue;
+      const total = g.index ? g.index.count : g.attributes.position.count, dr = g.drawRange;
+      const ms = this.mesh(g, 'd', dr.start, Math.min(total, dr.start + (isFinite(dr.count) ? dr.count : total)) - dr.start, false, false, !!skin);
+      if (ms) this.draw1(o, 'heat', ms, this.HEAT_MAT + h, 3, o.matrixWorld.elements, skin);
+    }
+    const sg = this._spotGeo || (this._spotGeo = new THREE.SphereGeometry(1, 10, 8));
+    spots.forEach((s, i) => {
+      const key = this._spotKeys[i] || (this._spotKeys[i] = {});
+      const ms = this.mesh(sg, 'd', 0, sg.index!.count, false, false);
+      if (!ms) return;
+      m.makeScale(s[3], s[3], s[3]).setPosition(s[0], s[1], s[2]);
+      this.draw1(key, 'spot', ms, this.HEAT_MAT + 10, 3, m.elements);
+    });
+  },
+
   // ---- skins: a skinned mesh's skin (its inverse bind poses: each bone's inverse × the mesh's bind matrix), and its bones' world
   // matrices as Bevy's joints, each frame (three: world = M · B⁻¹ · Σ w (bone · boneInverse · B) · p; Bevy: Σ w (joint · inverse
   // bind) · p. So a joint is M · B⁻¹ · bone, which in three's attached mode (B⁻¹ kept as M's inverse) is the bone itself: then

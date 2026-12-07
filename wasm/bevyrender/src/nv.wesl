@@ -54,7 +54,7 @@ fn hash(p: vec2<f32>) -> f32 {
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
 }
-fn heat(q: vec2<f32>) -> f32 { return textureSampleLevel(heat_t, samp, tu(q), 0.0).r; }
+fn heat(q: vec2<f32>) -> f32 { return textureSampleLevel(dist_t, samp, tu(q), 0.0).r; } // (the heat and the distance together: src/nvdist.wesl fs_vm)
 
 @fragment
 fn fs_copy(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {

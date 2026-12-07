@@ -381,8 +381,9 @@ export const NV = {
     return nv;
   },
   // Under ?gfx=bevy (js/render.ts drawBevy): the goggles' numbers for wasm/bevyrender/src/nv.rs (its Nv, in order, after an on),
-  // and the IR illuminator as a spotlight (where, which way, how bright: three's lgNv term as a light), or null with them up
-  bevy(dbs: THREE.Vector2): { u: number[]; ir: number[] | null } | null {
+  // and the IR illuminator as a spotlight (where, which way, how bright: three's lgNv term as a light), or null with them up; with a
+  // thermal channel, what's warm (_heatPass's: each body's meshes on the heat layer, in tenths of warmth) and the hot spots (x, y, z, radius)
+  bevy(dbs: THREE.Vector2): { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null } | null {
     const nv = R.nv && R.nv.k > 0.01 && ReplayEnv.Game && ReplayEnv.Game.phase === 'level' && dbs.x >= 16 && dbs.y >= 16 ? R.nv : null;
     if (!nv) { this.nvFrame = 0; return null; }
     const sp = nv.spec, now = performance.now(), dt = this.nvFrame ? Math.min(0.25, (now - this._nvT) / 1000) : 0; this._nvT = now;
@@ -400,7 +401,18 @@ export const NV = {
     const w = nv.ir ? nv.spec.ir * THREE.MathUtils.smoothstep(nv.k, 0.75, 1) : 0;
     let ir: number[] | null = null;
     if (w > 0) { const cp = R.camera.position, fw = R._eyeD.set(0, 0, -1).applyQuaternion(R.camera.quaternion); ir = [cp.x, cp.y, cp.z, fw.x, fw.y, fw.z, w]; }
-    return { u, ir };
+    let heat: [THREE.Mesh, number][] | null = null, spots: number[][] | null = null;
+    if (sp.thermal) {
+      const hs: [THREE.Mesh, number][] = [], HL = this.HEAT_LAYER;
+      for (const rig of Rig.live) {
+        if (rig.cold || !rig.root.visible) continue;
+        const hi = Math.round((rig.state === 'dead' ? Math.max(0.35, 1 - (rig.deadT || 0) / 420) : 1) * 10);
+        rig.root.traverseVisible((o: any) => { if (o.isMesh && o.layers.isEnabled(HL)) hs.push([o, hi]); });
+      }
+      heat = hs; spots = [];
+      for (const L of [R.muzzleLights, R.blastLights]) for (const l of L) if (l.intensity > 0 && spots.length < 6) spots.push([l.position.x, l.position.y, l.position.z, L === R.blastLights ? 0.6 + l.intensity * 0.25 : 0.1]);
+    }
+    return { u, ir, heat, spots };
   },
   // and its end, after the gun in your hands is drawn: the tubes' picture onto the screen
   end() { LightGrid.U.lgNv.value.w = 0; this._nvComposite(); },

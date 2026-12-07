@@ -59,6 +59,29 @@ With MSAA, the hands' camera started from the level's frame as the level's main 
 fisheye was lost (Bevy 0.20, WebGL2; forcing the MSAA write-back didn't help). MSAA is therefore off on both cameras while the
 fisheye's on. That's only the death camera; the first time costs building the no-MSAA pipelines.
 
+## Night vision and thermal
+
+`src/nv.rs` (`NvPlugin`) and `src/nv.wesl`, `src/nvdist.wesl`, `src/heat.wesl`: js/nightvision.ts's passes, from the numbers
+`NV.bevy` sends each frame (`OP_NV`: the `Nv` uniform, in order after an on/off). It's not a `FullscreenMaterial`: it's one system
+with its own targets, run on the hands' camera before the blur and the tone curve.
+
+| Step | Where | As three's |
+|---|---|---|
+| The level's distance (`fs_dist`), half size | the level's camera, once it's drawn (`NvLevel`: its near plane and lens) | `nvDistMaterial`, from Bevy's reversed infinite depth (depth = near / z) |
+| The heat picture | a third camera (order −1, layer 3, into an image at half size): the warm bodies' meshes and the hot spots, each a twin item in `HeatMat` (js/bevyview.ts `drawHeat`) | `_heatPass`'s warm layer and spots |
+| Heat and distance together (`fs_vm`) | the hands' camera | the room's temperature (0.16; the sky 0), a body's heat where it's no farther than the level there (walls stop it), the gun in your hands over both (near, `NV_VM_D`) |
+| The frame halved seven times | the hands' | the frame's mipmaps: each level is a texture of its own, since WebGL2 can't sample one mip of a texture that's being drawn into (Bevy's bloom does the same) |
+| The gain (1×1, two kept) and the halos (1/16) | the hands' | `nvGainMaterial`, `nvHaloMaterial` |
+| The tubes' picture, then copied onto the frame (two kept, for the afterglow) | the hands' | `nvMaterial`; linear out, the tone pass after it |
+
+The goggles' IR illuminator is a spotlight on the level (three's `lgNv` term, `diffuse × w × cone / (1 + r²)`, is a three light of
+`w·π`). MSAA is off while the goggles are down: the distance reads the depth, which WebGL2 can't sample multisampled (three's
+tubes went without MSAA too). The depths are read by comparisons, halving the range twenty times: naga gives GLSL a depth texture
+only as a shadow sampler, and a plain read of it doesn't compile (or, as a float texture, reads 0 on SwiftShader).
+
+Not ported: the heat pass every other frame (it's every frame), a reflex sight's window and a scope's lens in the distance
+picture (the whole gun is near), the room's slow mottle and the faces' tilt in the heat (it's flat).
+
 ## The light grid
 
 Materials of the kinds `lit` and `litNoEnv` (js/matkind.ts) become `ExtendedMaterial<StandardMaterial, Lg>`
@@ -68,7 +91,7 @@ light and on the fill (`diffuse_occlusion`); the residents' paint (`LG_PAINT`); 
 The grid's textures (light and direction as half floats, the paint, the occlusion) and its numbers are sent when they change;
 every lit material is then given them again. A door opening rewrites the light textures every frame while it moves.
 
-Not ported yet: the lamps' highlight and the people's shadows (lgTop, lgCap*), night vision's illuminator, a gun's own
+Not ported yet: the lamps' highlight and the people's shadows (lgTop, lgCap*), a gun's own
 occlusion (aOcc), small bumps (LG_BUMP), a mark's relief (LG_NDIFF), the room's reflection (lgEnv*).
 
 Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` and binds at `constants::MATERIAL_BIND_GROUP`.

@@ -10,7 +10,9 @@
 //! nothing recomputes them): whatever three's scene graph says is where a thing is.
 
 mod nv;
-use nv::{Nv, NvPlugin};
+use nv::{HeatImage, HeatMat, Nv, NvLevel, NvPlugin};
+use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::render::render_resource::TextureUsages;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -137,6 +139,7 @@ const OP_LIGHT_DROP: u32 = 7; // id
 const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three's bone's world matrix, as the skin's formula wants it)
 const OP_JOINT_DROP: u32 = 9; // id
 const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off)
+const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
@@ -180,6 +183,7 @@ type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
 enum MatH {
     Std(Handle<StandardMaterial>),
     Lg(Handle<LgMat>, Vec4),
+    Heat(Handle<HeatMat>),
 }
 
 /// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
@@ -200,6 +204,10 @@ struct Store {
     joints: HashMap<u32, Entity>,
     skins: HashMap<u32, (Handle<SkinnedMeshInverseBindposes>, Vec<u32>)>,
     cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
+    heat_cam: Option<Entity>,
+    heat_img: Handle<Image>,
+    want_fish: bool,
+    want_nv: bool,
 }
 
 #[wasm_bindgen]
@@ -279,7 +287,7 @@ impl Host {
         for layer in 0..2usize {
             let e = world
                 .spawn((
-                    Camera3d::default(),
+                    Camera3d { depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(), ..default() }, // (read by night vision's distance: src/nv.rs)
                     Camera {
                         order: layer as isize,
                         clear_color: if layer == 0 { ClearColorConfig::Custom(Color::BLACK) } else { ClearColorConfig::None },
@@ -300,6 +308,33 @@ impl Host {
             }
             self.store.cams.push(e);
         }
+        // the heat camera (night vision's thermal channel, src/nv.rs): the heat layer (3: the bodies and hot spots in their heat,
+        // HeatMat) into an image at half the size, from the level's camera's place; on while a thermal channel's down
+        let (w, h) = self.size;
+        let img = Image::new_target_texture(w.div_ceil(2).max(1), h.div_ceil(2).max(1), TextureFormat::Rgba16Float, None);
+        let world = self.app.world_mut();
+        let handle = world.resource_mut::<Assets<Image>>().add(img);
+        let hc = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: handle.clone(), scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection::default()),
+                Msaa::Off,
+                Hdr,
+                Tonemapping::None,
+                RenderLayers::layer(3),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        world.insert_resource(HeatImage(handle.clone()));
+        // (its materials: a tenth of warmth each, ids past the page's counter)
+        for i in 0..=10u32 {
+            let m = world.resource_mut::<Assets<HeatMat>>().add(HeatMat { h: Vec4::new(i as f32 / 10.0, 0.0, 0.0, 0.0) });
+            self.store.mats.insert(HEAT_MAT + i, MatH::Heat(m));
+        }
+        self.store.heat_cam = Some(hc);
+        self.store.heat_img = handle;
     }
 
     /// The drawing buffer's size changed.
@@ -309,6 +344,9 @@ impl Host {
         }
         self.size = (w, h);
         let world = self.app.world_mut();
+        if let Some(mut img) = world.resource_mut::<Assets<Image>>().get_mut(&self.store.heat_img) {
+            img.resize(Extent3d { width: w.div_ceil(2).max(1), height: h.div_ceil(2).max(1), depth_or_array_layers: 1 });
+        }
         let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
         if let Ok(mut win) = q.single_mut(world) {
             win.resolution.set_physical_resolution(w, h);
@@ -617,15 +655,8 @@ impl Host {
                     let a = &ops[i..i + 4];
                     i += 4;
                     let (c0, c1) = (self.store.cams[0], self.store.cams[1]);
+                    self.store.want_fish = a[0] > 0.0;
                     let world = self.app.world_mut();
-                    // (no MSAA while the fisheye's on: with it, the hands' camera takes up the level's frame from before its passes
-                    // (the multisampled texture as the level drew it, Bevy 0.20 on WebGL2), and the fisheye was lost. It's only the
-                    // death camera's)
-                    let msaa = if a[0] > 0.0 { Msaa::Off } else { Msaa::Sample4 };
-                    for c in [c0, c1] {
-                        let mut e = world.entity_mut(c);
-                        if e.get::<Msaa>() != Some(&msaa) { e.insert(msaa); }
-                    }
                     let mut e0 = world.entity_mut(c0);
                     if a[0] > 0.0 { e0.insert(Fish { p: Vec4::new(a[0], a[1], 0.0, 0.0) }); } else { e0.remove::<Fish>(); }
                     let mut e1 = world.entity_mut(c1);
@@ -639,8 +670,18 @@ impl Host {
                 OP_NV => {
                     let a = &ops[i..i + 45];
                     i += 45;
-                    let c1 = self.store.cams[1];
-                    let mut e = self.app.world_mut().entity_mut(c1);
+                    let (c0, c1) = (self.store.cams[0], self.store.cams[1]);
+                    self.store.want_nv = a[0] > 0.0;
+                    let thermal = a[0] > 0.0 && a[25] > 0.5;
+                    let world = self.app.world_mut();
+                    if let Some(hc) = self.store.heat_cam {
+                        if let Some(mut cam) = world.entity_mut(hc).get_mut::<Camera>() {
+                            if cam.is_active != thermal { cam.is_active = thermal; }
+                        }
+                    }
+                    let mut e0 = world.entity_mut(c0);
+                    if a[0] > 0.0 { if !e0.contains::<NvLevel>() { e0.insert(NvLevel::default()); } } else { e0.remove::<NvLevel>(); }
+                    let mut e = world.entity_mut(c1);
                     if a[0] > 0.0 {
                         let v = |o: usize| Vec4::new(a[o], a[o + 1], a[o + 2], a[o + 3]);
                         e.insert(Nv { tubes: [v(1), v(5), v(9), v(13)], a: v(17), b: v(21), c: v(25), d: v(29), phos: v(33), e: v(37), f: v(41) });
@@ -674,6 +715,17 @@ impl Host {
                     warn!("bevyrender: unknown op {op} at {i}");
                     break;
                 }
+            }
+        }
+        // (no MSAA while the fisheye's on: with it, the hands' camera takes up the level's frame from before its passes (the
+        // multisampled texture as the level drew it, Bevy 0.20 on WebGL2), and the fisheye was lost. Nor through night vision:
+        // its distance reads the depth, which WebGL2 can't sample multisampled; three's tubes went without it too)
+        let msaa = if self.store.want_fish || self.store.want_nv { Msaa::Off } else { Msaa::Sample4 };
+        let world = self.app.world_mut();
+        for &c in &self.store.cams {
+            let mut e = world.entity_mut(c);
+            if e.get::<Msaa>() != Some(&msaa) {
+                e.insert(msaa);
             }
         }
         self.app.update();
@@ -733,9 +785,19 @@ impl Host {
         let layer = a[0] as usize;
         let Some(&e) = self.store.cams.get(layer) else { return };
         let world = self.app.world_mut();
+        let proj = Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: a[18], near: a[19], far: a[20], ..default() });
+        if layer == 0 {
+            if let Some(hc) = self.store.heat_cam {
+                world.entity_mut(hc).insert((gt(&a[1..17]), proj.clone()));
+            }
+        }
         let mut em = world.entity_mut(e);
         em.insert(gt(&a[1..17]));
-        em.insert(Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: a[18], near: a[19], far: a[20], ..default() }));
+        em.insert(proj);
+        if let Some(mut nl) = em.get_mut::<NvLevel>() {
+            let ty = (a[17].to_radians() * 0.5).tan();
+            nl.p = Vec4::new(a[19], ty * a[18], ty, 0.0);
+        }
         if layer == 0 {
             let clear = if a[21] < 0.0 { ClearColorConfig::Custom(Color::BLACK) } else { ClearColorConfig::Custom(Color::linear_rgb(a[21], a[22], a[23])) };
             if let Some(mut cam) = em.get_mut::<Camera>() {
@@ -774,11 +836,15 @@ impl Host {
         em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
         match mat {
             MatH::Std(h) => {
-                em.remove::<MeshMaterial3d<LgMat>>();
+                em.remove::<(MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>)>();
                 em.insert(MeshMaterial3d(h));
             }
             MatH::Lg(h, _) => {
-                em.remove::<MeshMaterial3d<StandardMaterial>>();
+                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<HeatMat>)>();
+                em.insert(MeshMaterial3d(h));
+            }
+            MatH::Heat(h) => {
+                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>)>();
                 em.insert(MeshMaterial3d(h));
             }
         }
