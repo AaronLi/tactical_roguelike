@@ -36,6 +36,12 @@ module only what changed. Without the flag nothing changes.
 - **Cameras:** the level's (layer 0) and the hands' (layer 1, drawn over it with its own depth). Each sends its world matrix,
   vertical field of view (with zoom), aspect, near and far, the background colour, the fog (linear or exp²) and the ambient light.
   Exposure is set to 1 (ev100 = −log₂ 1.2) so three's light units carry over unchanged. Tone mapping is none for now; MSAA is 4×.
+  Three's `setViewOffset` goes with it as Bevy's `SubCameraView` (the menu's guns, off to the left: js/menushow.ts, drawn through
+  js/render.ts `drawScene`, a scene of its own on the main view with the grid's light off).
+- **The drawing a pass is** (`BevyView.setCtx`): which reflection the lit materials take (the room's on the level's drawing; the
+  studio's where the scene has an `environment`, as the hands', the gunsmith's and the icons' have; or none) and whether the
+  grid's light is off (a view that isn't the frame's, as three's `LightGrid.on(false)`). It's the lit material's fourth vec4
+  (`env`): another drawing's a material of its own.
 - **Skins:** a skinned mesh's skin is its inverse bind poses (each bone's inverse × the mesh's bind matrix), sent once, and its
   bones are Bevy joint entities whose world matrices are sent when they move. three's skinned position is
   `M · B⁻¹ · Σ w (bone · boneInverse · B) · p` and Bevy's is `Σ w (joint · inverseBind) · p`, so a joint is `M · B⁻¹ · bone`. In three's
@@ -135,6 +141,24 @@ the batches that draw what moves up to date there: without it a ship's doors wer
 (`R.canvas`: three's own is one never shown, 150 px high; js/interiorcull.ts judged what's seen by it). A `BatchedMesh`'s pieces'
 own colours (`setColorAt`) are materials of their own, one per colour.
 
+## Views of their own (js/gfx.ts, `OP_STUDIO`)
+
+The canvases other than the game's (the gunsmith's gun, the menu's turning figure, the guns' icons) are drawn by the module too.
+WebGL2 can't share one device across canvases, so each view is a camera of the module's (its slot: layer 20 + it, order −20 − it)
+into an image of the canvas's size (sRGB, 4× MSAA, clear where nothing's drawn), read back to the page (Bevy's `Readback`) and put
+on the canvas, a 2D one, a frame or so later.
+
+- js/gfx.ts makes such a view under `?gfx=bevy`; its `r` stands in for three's renderer (its size, pixel ratio and `render`).
+- `render` walks the scene at once into the next frame's operations, with its lights and its camera (`OP_STUDIO`: the slot, the
+  size, orthographic or not, the matrix, the lens, the background, the ambient). The next frame is the game's own; when none
+  comes within 60 ms (between levels, under a veil) one is drawn for the views alone, which hides nothing else.
+- The icons (js/icons.ts `gunShot`) can't wait in a draw call: a gun's asked for and left empty, like one whose packs aren't in,
+  drawn in its turn (one at a time, its model kept till its picture's back), and `'gunicons'` goes out when it's in.
+- The picture's lit as three's: the grid's light off, and the studio's reflection where the scene has an environment.
+
+Against three (scratch/bevy/ref: `icon_cmp.png`, `bevy_gunsmith.png`, `look_cmp.png`): the same; Bevy's a touch darker, its
+hemisphere light an ambient (the sky's and the ground's averaged).
+
 ## The rooms' reflections (`src/probe.rs`, `src/probe.wesl`)
 
 js/probes.ts decides as it does for three: which room you're in, which picture to take next, the fade between rooms, and which
@@ -159,6 +183,14 @@ strength, the tile, where it was taken from, and `lgEnvR`).
   only.
 
 Against three (scratch/bevy/ref cmp_ball_z.png, mirror spheres in the warehouse): the same reflection, a touch softer.
+
+**The studio** (js/render.ts `_envMap`: a dome from the ground's colour to the sky's, three white softboxes) has the atlas's last
+tile (js/probes.ts gives the rooms the other eleven). It's worked out once in the shader (`probe.wesl studio`: the dome's colour
+by height, the boxes by a ray from the middle), its sharpest level already as soft as three's PMREM of it (σ 0.04), and blurred
+down the levels the same way. Under Bevy `_envMap` returns only a mark for `scene.environment`. A standard material in a scene with
+one gets three's image-based light, unprojected: the reflection (single scattering) and the light off the roughest level by the
+normal, as the multiple scattering and the diffuse (three's `computeMultiscattering`), times `envMapIntensity` and the scene's
+`environmentIntensity`. The hands now have it too (scratch/bevy/ref `h_cmp.png`).
 
 ## Sprites, points and lines
 

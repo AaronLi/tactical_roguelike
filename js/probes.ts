@@ -15,7 +15,7 @@ import { BevyView } from './bevyview.js';
 //   before(), after()            the level's scene's drawing: js/render.ts hooks it
 //   clear()                      the level's gone
 // Under ?gfx=bevy the module takes the pictures (wasm/bevyrender/src/probe.rs): a face a frame from its probe camera, packed into the
-// room's tile of its atlas (12: KEEP fits) the frame the last is taken; the room's box, tile and strength go with the grid's numbers.
+// room's tile of its atlas (11: KEEP fits; the 12th is the studio's, src/probe.rs STUDIO) the frame the last is taken; the room's box, tile and strength go with the grid's numbers.
 // ?refl=k in the URL scales how much (0 off).
 export const Probes = (() => {
   const T = THREE, SIZE = 128, KEEP = 10, FADE = 0.35; // (a cube's face; probes kept, least recently used let go; seconds to fade one in)
@@ -28,7 +28,7 @@ export const Probes = (() => {
   let job: { box: Box; face: number } | null = null, cur: Probe | null = null, k = 0, last = 0, capturing = false, hooked: THREE.Scene | null = null;
   const U = LightGrid.U as any;
   let bevy = false;
-  const tiles = (): number => { const used = new Set<number>(); for (const p of probes.values()) if (p.tile !== undefined) used.add(p.tile); for (let t = 0; t < 12; t++) if (!used.has(t)) return t; return -1; };
+  const tiles = (): number => { const used = new Set<number>(); for (const p of probes.values()) if (p.tile !== undefined) used.add(p.tile); for (let t = 0; t < 11; t++) if (!used.has(t)) return t; return -1; };
 
   function level(m: LvMap, scene: THREE.Scene, r: THREE.WebGLRenderer) {
     clear();

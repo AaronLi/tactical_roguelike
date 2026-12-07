@@ -84,10 +84,10 @@ export const MenuShow = (() => {
     return true;
   }
   // drawn instead of the level (js/game.ts loop): the gun on the left, the menu's box on the right (css: #menu)
-  function render(r: THREE.WebGLRenderer) {
+  function render(draw: (scene: THREE.Scene, cam: THREE.PerspectiveCamera) => void) { // (js/render.ts drawScene)
     const W = window.innerWidth, H = window.innerHeight;
     S.cam.aspect = W / H; S.cam.setViewOffset(W, H, W > 760 ? W * 0.2 : 0, -H * 0.02, W, H); // (the gun in the left half: the menu's on the right; in the middle on a narrow screen) S.cam.updateProjectionMatrix();
-    r.render(S.scene, S.cam);
+    draw(S.scene, S.cam);
   }
   return { update, render, get live() { return !!(S && S.live); } };
 })();

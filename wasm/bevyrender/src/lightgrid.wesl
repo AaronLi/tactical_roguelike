@@ -29,6 +29,7 @@ struct LgM {
     flags: vec4<f32>,
     fx: vec4<f32>,
     clip: vec4<f32>, // a clipping plane in the view's frame (normal, constant: kept where it's positive; 0 none): the stock by the eye
+    env: vec4<f32>,  // the drawing it's in (js/bevyview.ts ctx): the reflection (0 the room's, 1 the studio's, 2 none), the grid's light off (1), the studio's strength
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> lgm: LgM;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var lg_light: texture_2d<f32>;
@@ -159,7 +160,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (rock) { pbr_input.diffuse_occlusion *= 0.06; }
     var add = vec3(0.0);
     var spec = vec3(0.0);
-    if (lg.grid.w > 0.5 && !rock) {
+    let grid_on = lg.grid.w > 0.5 && lgm.env.y < 0.5; // (a view that isn't the frame's: none, as three's LightGrid.on(false))
+    if (grid_on && !rock) {
         let P = in.world_position.xyz;
         let n = normalize(in.world_normal);
         let fh = lg.misc.x;
@@ -357,7 +359,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let e1 = textureLoad(lg_caps, vec2<i32>(7, 2), 0);
         let e2 = textureLoad(lg_caps, vec2<i32>(8, 2), 0);
         let nr = view.clip_from_view[3][2];
-        if (lg.flags.z > 0.5 && e0.w > 0.0 && e1.w >= 0.0 && abs(nr - textureLoad(lg_caps, vec2<i32>(48, 1), 0).x) < 1e-4 * abs(nr)) {
+        if (lgm.env.x < 0.5 && lg.flags.z > 0.5 && e0.w > 0.0 && e1.w >= 0.0 && abs(nr - textureLoad(lg_caps, vec2<i32>(48, 1), 0).x) < 1e-4 * abs(nr)) {
             let P = in.world_position.xyz;
             let N = pbr_input.N;
             let V = normalize(view.world_position - P);
@@ -380,7 +382,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (lg.grid.w < 0.5) { pbr_input.diffuse_occlusion *= lgg; }
+    if (!grid_on) { pbr_input.diffuse_occlusion *= lgg; }
+    // The studio's reflection (js/render.ts _envMap: the hands', the gunsmith's, the icons' scene.environment; src/probe.rs STUDIO):
+    // three's image-based light as a standard material has it, unprojected: the reflection (its single scattering) and the light
+    // off the studio's roughest picture by the normal, as its multiple scattering and the diffuse (three's computeMultiscattering)
+    if (lgm.env.x > 0.5 && lgm.env.x < 1.5 && lg.flags.z > 0.5) {
+        let N = pbr_input.N;
+        let V = normalize(view.world_position - in.world_position.xyz);
+        let rough = clamp(pbr_input.material.perceptual_roughness, 0.0525, 1.0);
+        let r2 = rough * rough;
+        let r = normalize(mix(reflect(-V, N), N, r2 * r2));
+        let rad = lg_env(r, rough, 11.0) * lgm.env.z;
+        let irr = lg_env(N, 1.0, 11.0) * lgm.env.z;
+        let nv = clamp(dot(N, V), 0.0, 1.0);
+        let c = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+        let a004 = min(c.x * c.x, exp2(-9.28 * nv)) * c.x + c.y;
+        let fab = vec2(-1.04, 1.04) * a004 + c.zw;
+        let f0 = mix(vec3(0.04), pbr_input.material.base_color.rgb, pbr_input.material.metallic);
+        let fss = f0 * fab.x + fab.y;
+        let ems = 1.0 - (fab.x + fab.y);
+        let favg = f0 + (1.0 - f0) * 0.047619;
+        let fms = fss * favg / (1.0 - ems * favg) * ems;
+        let tot = fss + fms;
+        let dif = pbr_input.material.base_color.rgb * (1.0 - pbr_input.material.metallic) * (1.0 - max(max(tot.r, tot.g), tot.b));
+        spec += (rad * fss + fms * irr) * pbr_input.specular_occlusion;
+        add += dif * irr * pbr_input.diffuse_occlusion;
+    }
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     out.color = vec4(out.color.rgb + (add + spec) * view.exposure, out.color.a);

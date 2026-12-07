@@ -15,11 +15,13 @@ mod sh;
 mod probe;
 mod thermal;
 use probe::{ProbeImages, ProbePack, ProbePlugin};
+use bevy::render::gpu_readback::{Readback, ReadbackComplete};
+use std::sync::atomic::{AtomicBool, Ordering};
 use thermal::{ScopeHeatImage, ThScope, ThermalPlugin};
 use sh::{ShKey, ShMat, ShPlugin, ShU, P_FX, P_HEAT, P_OUT, P_PIP};
 use outline::{Outline, OutlineImage, OutlinePlugin};
 use nv::{HeatImage, Nv, NvLevel, NvPlugin};
-use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::camera::{ImageRenderTarget, RenderTarget, SubCameraView};
 use bevy::render::render_resource::TextureUsages;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -143,7 +145,7 @@ impl FullscreenMaterial for Tone {
 // ---- what the page sends ----
 
 // The frame's stream of operations (js/bevyview.ts OP): each an opcode, then its numbers.
-const OP_CAM: u32 = 1; // layer, world matrix (16), fov (deg, vertical), aspect, near, far, background (r g b, r < 0: none), fog (0 none, 1 linear, 2 exp², r g b, near or density, far), ambient (r g b)
+const OP_CAM: u32 = 1; // layer, world matrix (16), fov (deg, vertical), aspect, near, far, background (r g b, r < 0: none), fog (0 none, 1 linear, 2 exp², r g b, near or density, far), ambient (r g b), 0, the view's offset (three's setViewOffset: full width, height, x, y, width, height; 0 none)
 const OP_ITEM: u32 = 2; // id, mesh, material, layer, flags (1 cast shadow, 2 receive shadow, 4 no culling), bounds (min xyz, max xyz), skin (0 none)
 const OP_XFORM: u32 = 3; // id, world matrix (16)
 const OP_VIS: u32 = 4; // id, visible
@@ -159,6 +161,7 @@ const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, nea
 const OP_OUTLINE: u32 = 14; // the evidence outlines (src/outline.rs): on, three's res (x, y), the yellow's pulse, the blue's
 const OUT_MAT: u32 = 15_000_100; // (the outline's materials, OUT_MAT + 0..=7: the walls' depth, the silhouette, the yellow bands, the blue: js/bevyview.ts)
 const OP_PROBE: u32 = 15; // a room's reflection (src/probe.rs): the atlas tile (-1: none this frame), the face (0..5), where from (xyz)
+const OP_STUDIO: u32 = 16; // a view of its own (js/gfx.ts: the gunsmith's, the icons', the menu's figure): its slot, width, height, orthographic (0/1), world matrix (16), its lens (fov, aspect, near, far; or half the width, half the height, near, far), background (r g b, r < 0 clear), ambient (r g b)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
@@ -170,6 +173,9 @@ pub struct LgParams {
     flags: Vec4,
     fx: Vec4,
     clip: Vec4, // (a clipping plane in the view's frame: normal, constant; kept where it's positive; all 0 none)
+    // (the drawing it's in, js/bevyview.ts ctx: the reflection (0 the room's, 1 the studio's, 2 none), the grid's light kept off (1: a
+    // view that isn't the frame's, as three's LightGrid.on(false)), the studio's strength (envMapIntensity × the scene's))
+    env: Vec4,
 }
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct Lg {
@@ -253,7 +259,7 @@ type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
 #[derive(Clone)]
 enum MatH {
     Std(Handle<StandardMaterial>),
-    Lg(Handle<LgMat>, [Vec4; 3]),
+    Lg(Handle<LgMat>, [Vec4; 4]),
     Sh(Handle<ShMat>), // (every other: src/sh.rs)
 }
 
@@ -293,6 +299,22 @@ struct Store {
     out_cam: Option<Entity>,
     out_img: Handle<Image>,
     out_res: (f32, f32),
+    studios: HashMap<u32, Studio>,
+}
+/// A view of its own (OP_STUDIO): its camera on its layer (20 + its slot), into its image, read back to the page the frame it's
+/// drawn (Readback on rb), its size, asked for this frame.
+struct Studio {
+    cam: Entity,
+    img: Handle<Image>,
+    rb: Entity,
+    size: (u32, u32),
+    seen: bool,
+}
+/// The views' pictures as they come back (a frame or so after they're drawn): by the readback's entity, its slot; by slot, its bytes.
+#[derive(Resource, Default)]
+struct StudioPix {
+    by_ent: HashMap<Entity, (u32, u32, u32)>, // (slot, width, height)
+    out: HashMap<u32, Vec<u8>>,
 }
 
 #[wasm_bindgen]
@@ -502,7 +524,7 @@ impl Host {
             .id();
         self.store.probe_cam = Some(pc);
         let c0 = self.store.cams[0];
-        world.entity_mut(c0).insert(ProbePack { tile: -1 });
+        world.entity_mut(c0).insert(ProbePack { tile: -1, studio: false });
         self.store.scope_img = simg;
         // the outline camera (src/outline.rs): the walls' depth and the outline's shells (layer 6) into an image at the frame's size,
         // from the level's camera's place; on while there's an outline (OP_OUTLINE), and the quad that lays it over the level
@@ -596,6 +618,85 @@ impl Host {
             .id();
         self.store.images.insert(id, img.clone());
         self.store.views.insert(id, (e, img, false));
+    }
+
+    /// A view of its own this frame (OP_STUDIO): its camera made the first time (on its layer, 20 + its slot, into an image of its size,
+    /// sRGB as three's canvas has it, its edges smoothed as three's antialias), its image the size asked, where it is, its lens, its
+    /// background (none: clear, the page under it) and its ambient; read back once drawn (studio_pixels).
+    fn studio(&mut self, a: &[f32]) {
+        let slot = a[0] as u32;
+        let (w, h) = ((a[1] as u32).max(1), (a[2] as u32).max(1));
+        let world = self.app.world_mut();
+        if !self.store.studios.contains_key(&slot) {
+            let mut im = Image::new_target_texture(w, h, TextureFormat::Rgba8UnormSrgb, None);
+            im.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+            let img = world.resource_mut::<Assets<Image>>().add(im);
+            let cam = world
+                .spawn((
+                    Camera3d::default(),
+                    Camera { order: -20 - slot as isize, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
+                    RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: 1.0 }),
+                    Projection::Perspective(PerspectiveProjection::default()),
+                    Msaa::Sample4,
+                    Tonemapping::None,
+                    Exposure { ev100: -(1.2f32.log2()) },
+                    AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
+                    RenderLayers::layer(20 + slot as usize),
+                    GlobalTransform::IDENTITY,
+                ))
+                .id();
+            let rb = world.spawn_empty().id();
+            if !world.contains_resource::<StudioPix>() {
+                world.init_resource::<StudioPix>();
+                world.add_observer(|ev: On<ReadbackComplete>, mut px: ResMut<StudioPix>| {
+                    let Some(&(slot, w, h)) = px.by_ent.get(&ev.entity) else { return };
+                    // (the rows as read: each padded to 256 bytes)
+                    let row = (w * 4) as usize;
+                    let stride = row.div_ceil(256) * 256;
+                    if ev.data.len() < stride * (h as usize - 1) + row {
+                        return;
+                    }
+                    let mut out = Vec::with_capacity(row * h as usize);
+                    for y in 0..h as usize {
+                        out.extend_from_slice(&ev.data[y * stride..y * stride + row]);
+                    }
+                    px.out.insert(slot, out);
+                });
+            }
+            self.store.studios.insert(slot, Studio { cam, img, rb, size: (w, h), seen: false });
+        }
+        let st = self.store.studios.get_mut(&slot).unwrap();
+        if st.size != (w, h) {
+            st.size = (w, h);
+            if let Some(mut im) = world.resource_mut::<Assets<Image>>().get_mut(&st.img) {
+                im.resize(Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+            }
+        }
+        st.seen = true;
+        let proj = if a[3] > 0.5 {
+            Projection::Orthographic(OrthographicProjection {
+                near: a[22],
+                far: a[23],
+                scaling_mode: bevy::camera::ScalingMode::Fixed { width: a[20] * 2.0, height: a[21] * 2.0 },
+                ..OrthographicProjection::default_3d()
+            })
+        } else {
+            Projection::Perspective(PerspectiveProjection { fov: a[20].to_radians(), aspect_ratio: a[21], near: a[22], far: a[23], ..default() })
+        };
+        let clear = if a[24] < 0.0 { Color::NONE } else { Color::linear_rgb(a[24], a[25], a[26]) };
+        let (cam, rb, img) = (st.cam, st.rb, st.img.clone());
+        let mut ce = world.entity_mut(cam);
+        ce.insert((gt(&a[4..20]), proj, AmbientLight { color: Color::linear_rgb(a[27], a[28], a[29]), brightness: 1.0, affects_lightmapped_meshes: true }));
+        if let Some(mut c) = ce.get_mut::<Camera>() {
+            c.clear_color = ClearColorConfig::Custom(clear);
+        }
+        world.entity_mut(rb).insert(Readback::texture(img));
+        world.resource_mut::<StudioPix>().by_ent.insert(rb, (slot, w, h));
+    }
+
+    /// A view of its own's picture, when one's come back since last asked (RGBA, sRGB, its rows top first), or nothing (empty).
+    pub fn studio_pixels(&mut self, slot: u32) -> Vec<u8> {
+        self.app.world_mut().get_resource_mut::<StudioPix>().and_then(|mut p| p.out.remove(&slot)).unwrap_or_default()
     }
 
     /// A view's camera this frame (OP_VIEW): where it is, its lens; the level camera's fog and ambient.
@@ -968,7 +1069,7 @@ impl Host {
         if lit {
             let g = |i: usize| p.get(i).copied().unwrap_or(0.0);
             // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit; then bumps a metre, their depth, the relief's turn, the roughness in the normal map)
-            let flags = [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31)), Vec4::new(g(32), g(33), g(34), g(35))];
+            let flags = [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31)), Vec4::new(g(32), g(33), g(34), g(35)), Vec4::new(g(36), g(37), g(38), g(39))];
             let ext = self.lg_ext(flags);
             let world = self.app.world_mut();
             let mut mats = world.resource_mut::<Assets<LgMat>>();
@@ -1055,7 +1156,7 @@ impl Host {
     /// The state image's floats changed by f, then written in place.
     fn grid_state(&mut self, f: impl FnOnce(&mut [f32])) {
         if self.store.grid.state.is_none() {
-            let _ = self.lg_ext([Vec4::ZERO; 3]); // (the image made)
+            let _ = self.lg_ext([Vec4::ZERO; 4]); // (the image made)
         }
         let g = &mut self.store.grid;
         f(&mut g.st);
@@ -1080,8 +1181,8 @@ impl Host {
             i += 1;
             match op {
                 OP_CAM => {
-                    let a = &ops[i..i + 34];
-                    i += 34;
+                    let a = &ops[i..i + 40];
+                    i += 40;
                     self.camera(a);
                 }
                 OP_ITEM => {
@@ -1177,6 +1278,11 @@ impl Host {
                     i += 5;
                     self.outline(a);
                 }
+                OP_STUDIO => {
+                    let a = &ops[i..i + 30];
+                    i += 30;
+                    self.studio(a);
+                }
                 OP_PROBE => {
                     let a = &ops[i..i + 5];
                     i += 5;
@@ -1213,6 +1319,29 @@ impl Host {
                     warn!("bevyrender: unknown op {op} at {i}");
                     break;
                 }
+            }
+        }
+        // (the views of their own not drawn this frame: off, not read back)
+        let world = self.app.world_mut();
+        for st in self.store.studios.values_mut() {
+            let mut ce = world.entity_mut(st.cam);
+            if let Some(mut cam) = ce.get_mut::<Camera>() {
+                if cam.is_active != st.seen {
+                    cam.is_active = st.seen;
+                }
+            }
+            if !st.seen {
+                world.entity_mut(st.rb).remove::<Readback>();
+            }
+            st.seen = false;
+        }
+        // (the studio's reflection (src/probe.rs STUDIO), worked out the first frame no room's is being packed)
+        let done = self.probe_imgs().studio_done.load(Ordering::Relaxed);
+        if !done {
+            let c0 = self.store.cams[0];
+            let world = self.app.world_mut();
+            if world.get::<ProbePack>(c0).is_none_or(|p| p.tile < 0) {
+                world.entity_mut(c0).insert(ProbePack { tile: probe::STUDIO, studio: true });
             }
         }
         // (no MSAA through night vision: its distance reads the depth, which WebGL2 can't sample multisampled; three's tubes went
@@ -1258,7 +1387,7 @@ impl Host {
 
 impl Host {
     /// A lit material's grid part: the grid as it is now, this material's flags.
-    fn lg_ext(&mut self, flags: [Vec4; 3]) -> Lg {
+    fn lg_ext(&mut self, flags: [Vec4; 4]) -> Lg {
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
         let g = &mut self.store.grid;
@@ -1280,7 +1409,7 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        let lg = Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap(), env: Handle::default() };
+        let lg = Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2], env: flags[3] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap(), env: Handle::default() };
         Lg { env: self.probe_imgs().env, ..lg }
     }
     /// The probe camera's six face images and the reflections' atlas (src/probe.rs), made the first time they're asked for.
@@ -1300,7 +1429,7 @@ impl Host {
             mipmap_filter: ImageFilterMode::Nearest,
             ..default()
         });
-        let p = ProbeImages { faces, env: images.add(env) };
+        let p = ProbeImages { faces, env: images.add(env), studio_done: Arc::new(AtomicBool::new(false)) };
         world.insert_resource(p.clone());
         self.store.probe = Some(p.clone());
         p
@@ -1313,7 +1442,7 @@ impl Host {
         let faces = self.probe_imgs().faces;
         let c0 = self.store.cams[0];
         let world = self.app.world_mut();
-        world.entity_mut(c0).insert(ProbePack { tile: if tile >= 0 && face == 5 { tile } else { -1 } });
+        world.entity_mut(c0).insert(ProbePack { tile: if tile >= 0 && face == 5 { tile } else { -1 }, studio: false });
         let mut e = world.entity_mut(pc);
         if let Some(mut cam) = e.get_mut::<Camera>() {
             if cam.is_active != (tile >= 0) {
@@ -1330,7 +1459,7 @@ impl Host {
     }
     /// Every lit material given the grid as it is now (a texture made again at another size or format).
     fn lg_refresh(&mut self) {
-        let lits: Vec<(Handle<LgMat>, [Vec4; 3])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
+        let lits: Vec<(Handle<LgMat>, [Vec4; 4])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
         if lits.is_empty() {
             return;
         }
@@ -1358,6 +1487,13 @@ impl Host {
         let mut em = world.entity_mut(e);
         em.insert(gt(&a[1..17]));
         em.insert(proj);
+        // (three's setViewOffset: the menu's guns drawn off to the left, js/menushow.ts)
+        let sub = if a[34] > 0.0 { Some(SubCameraView { full_size: UVec2::new(a[34] as u32, a[35] as u32), offset: Vec2::new(a[36], a[37]), size: UVec2::new(a[38] as u32, a[39] as u32) }) } else { None };
+        if let Some(mut cam) = em.get_mut::<Camera>() {
+            if cam.sub_camera_view != sub {
+                cam.sub_camera_view = sub;
+            }
+        }
         if let Some(mut nl) = em.get_mut::<NvLevel>() {
             let ty = (a[17].to_radians() * 0.5).tan();
             nl.p = Vec4::new(a[19], ty * a[18], ty, 0.0);

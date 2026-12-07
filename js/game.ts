@@ -1993,7 +1993,7 @@ export const Game = {
     }
     G_R.update(dt);
     HUD.update(dt);
-    if (this.showcaseBehind() && MenuShow.live) MenuShow.render(G_R.renderer); else if (!G_R.warmStep()) { G_R.render(); Space.prep(); } // (the shaders being built under the veil: nothing drawn till they are, js/render.ts warmup)
+    if (this.showcaseBehind() && MenuShow.live) MenuShow.render((sc, c) => G_R.drawScene(sc, c)); else if (!G_R.warmStep()) { G_R.render(); Space.prep(); } // (the shaders being built under the veil: nothing drawn till they are, js/render.ts warmup)
     // the veil lifts once the new place has drawn veilN SMOOTH frames in a row (the first ones after a build upload textures and collect garbage: lifting
     // on those makes the wipe stutter off), or after 90 frames whatever they took (a slow machine still gets in)
     if (this.veilN > 0) {

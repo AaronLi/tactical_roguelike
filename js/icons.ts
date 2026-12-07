@@ -1,5 +1,6 @@
 'use strict';
 import { Gfx } from './gfx.js';
+import { BevyView } from './bevyview.js';
 import { ReplayEnv } from './replayenv.js';
 import { AMMO, baseAm, beltFed, CALIBERS, calOf, WEAPONS } from './data.js';
 import { Gear } from './gear.js';
@@ -431,6 +432,7 @@ export const Icons = (() => {
   const waiting = new Set<string>();
   const iconsReady = () => { if (iconsQueued) return; iconsQueued = true; setTimeout(() => { iconsQueued = false; window.dispatchEvent(new Event('gunicons')); }, 30); };
   function gunImage(def: WeaponDef, W: number, H: number, noMag = false): HTMLCanvasElement | null {
+    if (BevyView.on) return gunShot(def, W, H, noMag);
     const T = THREE;
     const m = GunModels.display(def);
     if (noMag && m.info.anim && m.info.anim.mag) m.info.anim.mag.visible = false; // (a gun with its magazine out: none on it)
@@ -452,15 +454,60 @@ export const Icons = (() => {
     gR.setSize(W, H, false);
     const { group } = m;
     gScene!.add(group);
-    // looking at its right side, muzzle to the right, fitted to the cell box
-    const box = new T.Box3().setFromObject(group), c = box.getCenter(new T.Vector3()), sz = box.getSize(new T.Vector3());
-    const aspect = W / H, len = Math.max(sz.z, sz.y * aspect) * 1.08;
-    gCam!.left = -len / 2; gCam!.right = len / 2; gCam!.top = len / aspect / 2; gCam!.bottom = -len / aspect / 2;
-    gCam!.position.set(c.x + 5, c.y, c.z); gCam!.lookAt(c); gCam!.updateProjectionMatrix();
+    frame(group, W, H);
     gR.render(gScene!, gCam!);
     gScene!.remove(group);
     group.traverse((o: any) => { if (o.isMesh) { o.geometry.dispose(); } });
     return gR.domElement;
+  }
+
+  // looking at its right side, muzzle to the right, fitted to the cell box
+  function frame(group: THREE.Object3D, W: number, H: number) {
+    const T = THREE;
+    const box = new T.Box3().setFromObject(group), c = box.getCenter(new T.Vector3()), sz = box.getSize(new T.Vector3());
+    const aspect = W / H, len = Math.max(sz.z, sz.y * aspect) * 1.08;
+    gCam!.left = -len / 2; gCam!.right = len / 2; gCam!.top = len / aspect / 2; gCam!.bottom = -len / aspect / 2;
+    gCam!.position.set(c.x + 5, c.y, c.z); gCam!.lookAt(c); gCam!.updateProjectionMatrix();
+  }
+  // Under ?gfx=bevy the picture comes back a frame or so after it's drawn (js/bevyview.ts studio): a gun's asked for, left empty
+  // like one whose packs aren't in, drawn in its turn (one at a time, its model kept till its picture's back), and 'gunicons' sent
+  // when it's in; then it's kept, by gun, cell size and magazine
+  const shots = new Map<string, HTMLCanvasElement>(), shotQ: { k: string; def: WeaponDef; W: number; H: number; noMag: boolean }[] = [];
+  let shotSlot = -1, shooting = false;
+  function gunShot(def: WeaponDef, W: number, H: number, noMag: boolean): HTMLCanvasElement | null {
+    const k = (def.code || def.id) + (noMag ? 'n' : '') + ':' + W + 'x' + H, got = shots.get(k);
+    if (got) return got;
+    gunWaits = true;
+    if (!shotQ.some((q) => q.k === k)) { shotQ.push({ k, def, W, H, noMag }); if (!shooting) nextShot(); }
+    return null;
+  }
+  function nextShot() {
+    const T = THREE, q = shotQ[0];
+    shooting = !!q;
+    if (!q) return;
+    const m = GunModels.display(q.def), group = m.group;
+    if (q.noMag && m.info.anim && m.info.anim.mag) m.info.anim.mag.visible = false;
+    const drop = () => group.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); });
+    if (group.userData.pending) { GunModels.whenReady(group, () => { drop(); nextShot(); }); return; } // (its packs first)
+    if (!gScene) {
+      gScene = new T.Scene();
+      gScene.environment = G_R._envMap(null as unknown as THREE.WebGLRenderer); // (the module's studio: js/render.ts)
+      gScene.add(new T.HemisphereLight(0xe8eef5, 0x2a2622, Math.PI * 0.7));
+      const key = new T.DirectionalLight(0xffffff, Math.PI * 0.9); key.position.set(1.5, 2, 0.5); gScene.add(key);
+      const fill = new T.DirectionalLight(0xffffff, Math.PI * 0.35); fill.position.set(1, -0.5, -1); gScene.add(fill);
+      gCam = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 20);
+      shotSlot = BevyView.studioSlot();
+    }
+    gScene.add(group);
+    frame(group, q.W, q.H);
+    const ok = BevyView.studio(shotSlot, gScene, gCam!, q.W, q.H, (im) => {
+      const c = document.createElement('canvas'); c.width = q.W; c.height = q.H;
+      c.getContext('2d')!.putImageData(im, 0, 0);
+      shots.set(q.k, c);
+      drop(); shotQ.shift(); iconsReady(); nextShot();
+    }, true);
+    gScene.remove(group); // (walked: its picture's on its way)
+    if (!ok) { drop(); setTimeout(nextShot, 100); } // (the module not started yet)
   }
 
   function draw(it: GItem, W: number, H: number) {

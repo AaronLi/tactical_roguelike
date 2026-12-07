@@ -62,6 +62,41 @@ fn pack(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return vec4(max(c.rgb, vec3(0.0)), 1.0);
 }
 
+// The studio (js/render.ts _envMap, three's PMREM of it): a dome, its colour from the ground's to the sky's by height (its vertices'),
+// and three white softboxes, seen from its middle; as soft as three's (sigma 0.04): each texel's direction's 5 × 5 round it.
+fn s2l(c: vec3<f32>) -> vec3<f32> { return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045)); }
+fn box_hit(d: vec3<f32>, c: vec3<f32>, h: vec3<f32>) -> bool {
+    let inv = 1.0 / select(d, vec3(1e-6), abs(d) < vec3(1e-6));
+    let t0 = (c - h) * inv;
+    let t1 = (c + h) * inv;
+    let a = min(t0, t1);
+    let b = max(t0, t1);
+    return min(min(b.x, b.y), b.z) >= max(max(max(a.x, a.y), a.z), 0.0);
+}
+fn studio_c(d: vec3<f32>) -> vec3<f32> {
+    if (box_hit(d, vec3(0.0, 8.0, 0.0), vec3(4.0, 0.1, 2.0)) || box_hit(d, vec3(6.0, 3.0, -4.0), vec3(0.1, 2.0, 1.5)) || box_hit(d, vec3(-7.0, 2.0, 3.0), vec3(0.1, 1.5, 1.5))) {
+        return vec3(1.0);
+    }
+    return mix(s2l(vec3(28.0, 26.0, 23.0) / 255.0), s2l(vec3(139.0, 147.0, 156.0) / 255.0), clamp(d.y * 0.5 + 0.5, 0.0, 1.0));
+}
+@fragment
+fn studio(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let d = oct_dec(in.uv);
+    let t = normalize(cross(select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), abs(d.y) > 0.9), d));
+    let b = cross(d, t);
+    var c = vec3(0.0);
+    var w = 0.0;
+    for (var j = -2; j <= 2; j++) {
+        for (var i = -2; i <= 2; i++) {
+            let o = vec2(f32(i), f32(j)) * 0.75;
+            let k = exp(-0.5 * dot(o, o) / (0.75 * 0.75 * 1.5));
+            c += studio_c(normalize(d + (t * o.x + b * o.y) * 0.04)) * k;
+            w += k;
+        }
+    }
+    return vec4(c / w, 1.0);
+}
+
 @group(0) @binding(7) var src: texture_2d<f32>; // (the blur's and the put's: bindings of their own, apart from the pack's)
 @group(0) @binding(8) var src_s: sampler;
 @group(0) @binding(9) var<uniform> pp: Pp;

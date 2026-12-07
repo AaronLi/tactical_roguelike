@@ -4,7 +4,12 @@
 // atlas (4 × 3 tiles of 256², 6 levels), which every lit material reads (src/lightgrid.wesl lg_env). It runs on the level's
 // camera, before anything's drawn, so the room's picture is there the frame it's finished. (Each level is drawn into a texture
 // of its own, then put in the atlas: WebGL2 can't read one level of a texture while drawing into another.)
+// The last tile (STUDIO) is the studio's (js/render.ts _envMap: a dome lit from above, three softboxes), worked out once in the shader
+// (probe.wesl studio), its sharpest level already as soft as three's PMREM of it (sigma 0.04): what the hands', the gunsmith's and
+// the icons' standard materials reflect (src/lightgrid.wesl, LgParams env 1).
 use bevy::asset::AssetServer;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use bevy::core_pipeline::{schedule::Core3d, Core3dSystems, FullscreenShader};
 use bevy::prelude::*;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
@@ -21,6 +26,8 @@ pub const LEVELS: u32 = 6;
 pub const COLS: u32 = 4;
 pub const ROWS: u32 = 3;
 pub const FACE: u32 = 128;
+pub const STUDIO: i32 = 11; // (the studio's tile: js/probes.ts gives the rooms the others)
+const STUDIO_SIGMA: f32 = 0.04;
 const FMT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// On the level's camera: the tile whose room's last face was taken this frame (pack it), or -1.
@@ -28,6 +35,7 @@ const FMT: TextureFormat = TextureFormat::Rgba16Float;
 #[extract_app(RenderApp)]
 pub struct ProbePack {
     pub tile: i32,
+    pub studio: bool, // (the studio's picture, worked out, not the faces')
 }
 
 /// The probe camera's six face images and the atlas (lib.rs).
@@ -36,6 +44,7 @@ pub struct ProbePack {
 pub struct ProbeImages {
     pub faces: [Handle<Image>; 6],
     pub env: Handle<Image>,
+    pub studio_done: Arc<AtomicBool>, // (set once the studio's tile is in)
 }
 
 /// A face's camera: looking along f, its up y but for the floor's and the ceiling's (src/probe.wesl face_f, the same).
@@ -62,6 +71,7 @@ struct ProbePipes {
     pack: CachedRenderPipelineId,
     blur: CachedRenderPipelineId,
     put: CachedRenderPipelineId,
+    studio: CachedRenderPipelineId,
     scratch: Vec<TextureView>, // (each level's own: 256², 128², ... 8²)
 }
 
@@ -87,7 +97,7 @@ fn init_probe(mut commands: Commands, assets: Res<AssetServer>, fs: Res<Fullscre
             ..default()
         })
     };
-    let (pack, blur, put) = (pipe("pack", &pack_layout), pipe("blur", &blur_layout), pipe("put", &blur_layout));
+    let (pack, blur, put, studio) = (pipe("pack", &pack_layout), pipe("blur", &blur_layout), pipe("put", &blur_layout), pipe("studio", &pack_layout));
     let samp = dev.create_sampler(&SamplerDescriptor {
         address_mode_u: AddressMode::ClampToEdge,
         address_mode_v: AddressMode::ClampToEdge,
@@ -111,7 +121,7 @@ fn init_probe(mut commands: Commands, assets: Res<AssetServer>, fs: Res<Fullscre
             .create_view(&TextureViewDescriptor::default())
         })
         .collect();
-    commands.insert_resource(ProbePipes { pack_layout, blur_layout, samp, pack, blur, put, scratch });
+    commands.insert_resource(ProbePipes { pack_layout, blur_layout, samp, pack, blur, put, studio, scratch });
 }
 
 fn pass(ctx: &mut RenderContext, label: &'static str, pipe: &RenderPipeline, bg: &BindGroup, dst: &TextureView, vp: Option<(f32, f32, f32)>) {
@@ -155,7 +165,7 @@ fn probe_system(view: ViewQuery<&ProbePack>, pipes: Option<Res<ProbePipes>>, img
         return;
     }
     let (Some(pp), Some(imgs)) = (pipes, imgs) else { return };
-    let (Some(pack), Some(blur), Some(put)) = (cache.get_render_pipeline(pp.pack), cache.get_render_pipeline(pp.blur), cache.get_render_pipeline(pp.put)) else { return };
+    let (Some(pack), Some(blur), Some(put)) = (cache.get_render_pipeline(if pk.studio { pp.studio } else { pp.pack }), cache.get_render_pipeline(pp.blur), cache.get_render_pipeline(pp.put)) else { return };
     let mut fv: Vec<&TextureView> = Vec::with_capacity(6);
     for f in &imgs.faces {
         let Some(g) = images.get(f) else { return };
@@ -168,10 +178,15 @@ fn probe_system(view: ViewQuery<&ProbePack>, pipes: Option<Res<ProbePipes>>, img
     let tile = pk.tile as u32;
     let (cx, cy) = ((tile % COLS) as f32, (tile / COLS).min(ROWS - 1) as f32);
     let blay = cache.get_bind_group_layout(&pp.blur_layout);
+    // (each level's blur on top of the one before's; the studio's sharpest already STUDIO_SIGMA, the levels finer than that as soft)
+    let s0 = if pk.studio { STUDIO_SIGMA } else { 0.0 };
+    let mut prev = sigma(0).max(s0);
     for l in 0..LEVELS {
         let s = (TILE >> l) as f32;
         if l > 0 {
-            let inc = (sigma(l).powi(2) - sigma(l - 1).powi(2)).max(0.0).sqrt();
+            let want = sigma(l).max(s0);
+            let inc = (want * want - prev * prev).max(0.0).sqrt();
+            prev = want;
             let buf = dev.create_buffer_with_data(&BufferInitDescriptor { label: Some("probe_blur"), contents: &f4([s, inc, 0.0, 0.0]), usage: BufferUsages::UNIFORM });
             let bg = dev.create_bind_group("probe_blur", &blay, &BindGroupEntries::with_indices(((7, &pp.scratch[l as usize - 1]), (8, &pp.samp), (9, buf.as_entire_binding()))));
             pass(&mut ctx, "probe_blur", blur, &bg, &pp.scratch[l as usize], None);
@@ -180,5 +195,8 @@ fn probe_system(view: ViewQuery<&ProbePack>, pipes: Option<Res<ProbePipes>>, img
         let bg = dev.create_bind_group("probe_put", &blay, &BindGroupEntries::with_indices(((7, &pp.scratch[l as usize]), (8, &pp.samp), (9, buf.as_entire_binding()))));
         let dst = env.texture.create_view(&TextureViewDescriptor { base_mip_level: l, mip_level_count: Some(1), ..default() });
         pass(&mut ctx, "probe_put", put, &bg, &dst, Some((cx * s, cy * s, s)));
+    }
+    if pk.studio {
+        imgs.studio_done.store(true, Ordering::Relaxed);
     }
 }

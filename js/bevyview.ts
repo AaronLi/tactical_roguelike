@@ -248,7 +248,13 @@ export const BevyView = {
   _camInv: null as THREE.Matrix4 | null, _pl: null as THREE.Plane | null,
   // (what the objects' onBeforeRender hooks are given for three's renderer (js/framesteps.ts perView): the drawing's size and viewport)
   _viewR: { w: 1, h: 1, getDrawingBufferSize(v: THREE.Vector2) { return v.set(this.w, this.h); }, getCurrentViewport(v: THREE.Vector4) { return v.set(0, 0, this.w, this.h); }, getPixelRatio() { return 1; } },
-  _tints: new WeakMap<THREE.Material, Map<number, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>>(),
+  _tints: new WeakMap<THREE.Material, Map<string, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>>(),
+  // the drawing a pass is (lit materials' last numbers, wasm/bevyrender/src/lightgrid.wesl LgM env): the reflection (0 the room's, the
+  // level's own; 1 the studio's, a scene with an environment (js/render.ts _envMap: the hands', the gunsmith's, the icons'); 2 none),
+  // the grid's light off (1: a view that isn't the frame's), the scene's environmentIntensity. Another drawing's a material of its own.
+  _ctx: [0, 0, 1] as number[],
+  _ctxKey: '',
+  setCtx(env: number, gridOff: boolean, k: number) { this._ctx = [env, gridOff ? 1 : 0, k]; this._ctxKey = env === 0 && !gridOff ? '' : '|' + env + (gridOff ? 'g' : '') + (env === 1 ? k : ''); },
   // (alpha, slot: an instance's own fade, a smoke puff's (js/smokefx.ts: aAlpha), the opacity times it, in a material of the
   // instance's (slot: its index) rather than the colour's, its numbers changed as the instance's do)
   material(m: any, tint?: THREE.Color, alpha?: number, slot?: number): number {
@@ -259,16 +265,17 @@ export const BevyView = {
       this.skip('material: ' + (m.type || 'shader') + (m.name ? ' ' + m.name : '') + (m.uniforms ? ' {' + Object.keys(m.uniforms).slice(0, 4).join(',') + '}' : '')); // (its uniforms: which shader it is)
       return -1;
     }
-    const own = !!tint || slot !== undefined;
+    const kind = MatKind.of(m), lit = (kind === 'lit' || kind === 'litNoEnv' || kind === 'pbrVertex' || kind === 'rockLit') && !m.isMeshBasicMaterial, ck = lit ? this._ctxKey : '';
+    const own = !!tint || slot !== undefined || ck !== '';
     let mi = own ? undefined : this._mat.get(m);
     if (own) {
       let tm = this._tints.get(m);
       if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
-      const k = slot !== undefined ? -1 - slot : tint!.getHex();
+      const k = (slot !== undefined ? 'i' + slot : tint ? 't' + tint.getHex() : '') + ck;
       mi = tm.get(k);
-      if (!mi) { mi = { id: this._next++, p: new Float32Array(36), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
-    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(36), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
-    const p = new Float32Array(36), maps = new Int32Array(5);
+      if (!mi) { mi = { id: this._next++, p: new Float32Array(40), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
+    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(40), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    const p = new Float32Array(40), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
     p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = (m.transparent ? m.opacity : 1) * (alpha === undefined ? 1 : alpha);
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
@@ -289,10 +296,10 @@ export const BevyView = {
     else { p[17] = 1; p[18] = 0; p[19] = 0; p[20] = 0; p[21] = 1; p[22] = 0; }
     if (um && this._views.has(um)) { p[20] = -p[20]; p[21] = -p[21]; p[22] = 1 - p[22]; } // (a view's image has its top row first, a target its bottom: v flipped)
     // (the light grid's kinds, js/matkind.ts: lit with the grid, and its flags (paint, grime: the material's defines; standard or not))
-    const kind = MatKind.of(m), d = m.defines || {};
+    const d = m.defines || {};
     // (and the kinds on top of lit, p[27]: a ship's merged meshes' own roughness, metalness and glow per vertex (pbrVertex: upload
     // packs them), an asteroid's hard light (rockLit))
-    if ((kind === 'lit' || kind === 'litNoEnv' || kind === 'pbrVertex' || kind === 'rockLit') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; p[27] = kind === 'pbrVertex' ? 1 : kind === 'rockLit' ? 2 : 0;
+    if (lit) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; p[27] = kind === 'pbrVertex' ? 1 : kind === 'rockLit' ? 2 : 0;
       // (and its defines that shape the surface, p[28..31]: small bumps a metre (LG_BUMP), how deep (LG_BUMP_D), a relief's turn of the
       // grid's light (LG_NDIFF), the roughness in the normal map's alpha (LG_RGH_NA): js/lightgrid.ts)
       if ('LG_BUMP' in d) { p[28] = +d.LG_BUMP; p[29] = +(d.LG_BUMP_D ?? 0); }
@@ -301,11 +308,13 @@ export const BevyView = {
       // (a clipping plane (the stock's by the eye, js/render.ts clearStockNearEye), in the view's frame as the pass's camera has it
       // (p[32..35]: its normal, its constant; kept where it's positive), rounded: the same plane each frame is the same material)
       const cp = m.clippingPlanes && m.clippingPlanes[0];
-      if (cp && this._camInv) { const pl = (this._pl || (this._pl = new THREE.Plane())).copy(cp).applyMatrix4(this._camInv), q = (v: number) => Math.round(v * 1e4) / 1e4; p[32] = q(pl.normal.x); p[33] = q(pl.normal.y); p[34] = q(pl.normal.z); p[35] = q(pl.constant); } }
+      if (cp && this._camInv) { const pl = (this._pl || (this._pl = new THREE.Plane())).copy(cp).applyMatrix4(this._camInv), q = (v: number) => Math.round(v * 1e4) / 1e4; p[32] = q(pl.normal.x); p[33] = q(pl.normal.y); p[34] = q(pl.normal.z); p[35] = q(pl.constant); }
+      // (the drawing it's in, p[36..38]: _ctx; the studio's strength its envMapIntensity too)
+      const cx = this._ctx; p[36] = cx[0]; p[37] = cx[1]; p[38] = cx[0] === 1 ? cx[2] * (m.envMapIntensity ?? 1) : 0; }
     maps[0] = this.tex(m.map); maps[1] = this.tex(m.emissiveMap); maps[2] = this.tex(m.roughnessMap || m.metalnessMap);
     maps[3] = this.tex(m.normalMap); maps[4] = this.tex(m.aoMap);
     let same = mi.sent;
-    if (same) for (let i = 0; i < 36; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (same) for (let i = 0; i < 40; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
     if (m.map && this._views.has(m.map)) this._viewMats.add(mi.id); else this._viewMats.delete(mi.id);
@@ -429,17 +438,14 @@ export const BevyView = {
   IR_ID: 16000000, // (the goggles' IR illuminator's light: an id the counter won't reach)
   // passes: the scenes to draw, each from its camera, in order (0: the level, 1: the hands over it, their depth their own)
   // (a pass with `into` adds what its camera sees in `mask`'s layers to that pass's drawing, no camera of its own nor lights: the focused
-  // layer drawn with the hands, js/render.ts drawBevy)
-  draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera; into?: number; mask?: THREE.Layers }[], size: { x: number; y: number }) {
-    if (!this.host) return;
-    if (!this.ready) { this.ready = this.host.poll(); if (!this.ready) return; console.log('[bevy] renderer ready'); }
+  // layer drawn with the hands, js/render.ts drawBevy; env, gridOff: the drawing it is (setCtx): by default the level's for the first,
+  // the studio's (or none) by the scene's environment for the rest)
+  draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera; into?: number; mask?: THREE.Layers; env?: number; gridOff?: boolean }[], size: { x: number; y: number }) {
+    if (!this.start1()) return;
     const t0 = performance.now();
-    this.frameNo++;
-    this.n = 0;
     if (this.canvas && (this.canvas.width !== size.x || this.canvas.height !== size.y)) { this.canvas.width = size.x; this.canvas.height = size.y; }
     this.host.resize(size.x, size.y);
-    const m = this._m || (this._m = new THREE.Matrix4()), m2 = this._m2 || (this._m2 = new THREE.Matrix4());
-    const r = this._viewR; r.w = size.x; r.h = size.y;
+    const m = this._m!, r = this._viewR; r.w = size.x; r.h = size.y;
     this.put(10, this.post[0], this.post[1], this.post[2], this.post[3], this.post[4] || 0);
     // night vision: its numbers (OP_NV, wasm/bevyrender/src/nv.rs), its IR illuminator a spotlight on the level (three's lgNv: diffuse ×
     // w × the cone / (1 + r²), a three light of w·π; its cone's soft half to about 0.35 rad of 0.5)
@@ -451,32 +457,13 @@ export const BevyView = {
       this._lights.set(this.IR_ID, this.frameNo);
     }
     passes.forEach((ps, pi) => {
-      const { scene, cam } = ps, layer = ps.into ?? pi, lays = ps.mask || cam.layers, extra = ps.into !== undefined;
-      if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
-      this._camInv = cam.matrixWorldInverse;
-      if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
-      if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
-      const amb = [0, 0, 0];
-      const visit = (o: any) => {
-        if (!o.visible) return;
-        const lv0 = this._inLv;
-        if (pi === 0 && !extra && o.parent === scene && (o === this.levelRoot || o.userData.inLevel)) this._inLv = true; // (the level's own: js/probes.ts face)
-        const inLayer = o.layers.test(lays);
-        if (inLayer) {
-          if (o.isLight) { if (!extra) this.light(o, layer, amb); }
-          else if (o.isMesh) this.drawMesh(o, scene, cam, layer, m, m2, r);
-          else if (o.isSprite || o.isPoints || o.isLine) this.drawFx(o, scene, cam, layer, r);
-        }
-        const ch = o.children;
-        for (let i = 0; i < ch.length; i++) visit(ch[i]);
-        this._inLv = lv0;
-      };
-      this._inLv = false;
-      visit(scene);
+      const { scene, cam } = ps, layer = ps.into ?? pi, extra = ps.into !== undefined;
+      this.setCtx(ps.env ?? (pi === 0 || extra ? 0 : scene.environment ? 1 : 2), !!ps.gridOff, (scene as any).environmentIntensity ?? 1);
+      const amb = this.walk(scene, cam, layer, ps.mask || cam.layers, pi === 0 && !extra, !extra);
       if (extra) return;
       // the camera: its matrix, its lens, the background, the fog, the ambient light (three's irradiance / π: Bevy's ambient is
-      // multiplied by the albedo as it is, three's goes through Lambert's 1/π)
-      const bg: any = scene.background, fog: any = scene.fog;
+      // multiplied by the albedo as it is, three's goes through Lambert's 1/π), the view's offset (three's setViewOffset)
+      const bg: any = scene.background, fog: any = scene.fog, v: any = cam.view;
       const fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / (cam.zoom || 1)) * 180 / Math.PI;
       this.put(1, layer); this.putArr(cam.matrixWorld.elements);
       this.put(fov, cam.aspect, cam.near, cam.far);
@@ -485,10 +472,12 @@ export const BevyView = {
       else if (fog && fog.isFogExp2) this.put(2, fog.color.r, fog.color.g, fog.color.b, fog.density, 0);
       else this.put(0, 0, 0, 0, 0, 0);
       this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
+      if (v && v.enabled) this.put(Math.round(v.fullWidth), Math.round(v.fullHeight), v.offsetX, v.offsetY, Math.round(v.width), Math.round(v.height)); else this.put(0, 0, 0, 0, 0, 0);
     });
+    this.setCtx(0, false, 1);
     if (NVU && NVU.heat) this.drawHeat(NVU.heat, NVU.spots || [], m);
     else if (this.scope && this.scope.thermal) this.drawHeat(this.scope.thermal.heat, this.scope.thermal.spots, m);
-    this.drawOutline(passes[0].scene, m, m2);
+    this.drawOutline(passes[0].scene, m, this._m2!);
     // the views asked for this frame (OP_VIEW: the target's texture's id, its size, the camera)
     for (const { cam, rt } of this._viewQ) {
       const t = rt.texture, ti = this.tex(t);
@@ -503,18 +492,97 @@ export const BevyView = {
     const SC = this.scope;
     this.put(12, SC ? 1 : 0); if (SC) this.putArr(SC.m); else for (let i = 0; i < 16; i++) this.put(0);
     this.put(SC ? SC.fov : 0, SC ? SC.near : 0, SC ? SC.far : 0, SC ? SC.k : 1, SC && SC.thermal ? 1 : 0);
-    // what wasn't drawn this frame: hidden; long gone: dropped
-    for (const [id, it] of this._items) {
-      if (it.seen === this.frameNo) continue;
-      if (it.vis) { this.put(4, id, 0); it.vis = false; }
-      if (this.frameNo - it.seen > 600) { this.put(5, id); this._items.delete(id); }
+    this.submit(true, t0);
+  },
+  // (started: the module there and ready, the matrices made)
+  start1(): boolean {
+    if (!this.host) return false;
+    if (!this.ready) { this.ready = this.host.poll(); if (!this.ready) return false; console.log('[bevy] renderer ready'); }
+    if (!this._m) { this._m = new THREE.Matrix4(); this._m2 = new THREE.Matrix4(); }
+    return true;
+  },
+  // a scene's things and lights, as its camera sees them (lays), on a layer; returns the ambient (summed). (level: the level's own
+  // marked, js/probes.ts face; lights: its lights sent)
+  walk(scene: THREE.Scene, cam: THREE.Camera, layer: number, lays: THREE.Layers, level: boolean, lights: boolean): number[] {
+    const m = this._m!, m2 = this._m2!, r = this._viewR;
+    if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
+    this._camInv = cam.matrixWorldInverse;
+    if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
+    if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
+    const amb = [0, 0, 0];
+    const visit = (o: any) => {
+      if (!o.visible) return;
+      const lv0 = this._inLv;
+      if (level && o.parent === scene && (o === this.levelRoot || o.userData.inLevel)) this._inLv = true; // (the level's own: js/probes.ts face)
+      if (o.layers.test(lays)) {
+        if (o.isLight) { if (lights) this.light(o, layer, amb); }
+        else if (o.isMesh) this.drawMesh(o, scene, cam, layer, m, m2, r);
+        else if (o.isSprite || o.isPoints || o.isLine) this.drawFx(o, scene, cam, layer, r);
+      }
+      const ch = o.children;
+      for (let i = 0; i < ch.length; i++) visit(ch[i]);
+      this._inLv = lv0;
+    };
+    this._inLv = false;
+    visit(scene);
+    return amb;
+  },
+  // the frame's operations to the module, the frame drawn. (sweep: what wasn't drawn this frame hidden, what's long gone dropped: not
+  // on a frame drawn only for the views of their own (flush), which walk nothing else.) Then the views' pictures that came back.
+  submit(sweep: boolean, t0 = performance.now()) {
+    if (sweep) {
+      for (const [id, it] of this._items) {
+        if (it.seen === this.frameNo) continue;
+        if (it.vis) { this.put(4, id, 0); it.vis = false; }
+        if (this.frameNo - it.seen > 600) { this.put(5, id); this._items.delete(id); }
+      }
+      for (const [id, f] of this._lights) if (f !== this.frameNo) { this.put(7, id); this._lights.delete(id); }
+      for (const [id, j] of this._joints) if (this.frameNo - j.seen > 600) { this.put(9, id); this._joints.delete(id); }
     }
-    for (const [id, f] of this._lights) if (f !== this.frameNo) { this.put(7, id); this._lights.delete(id); }
-    for (const [id, j] of this._joints) if (this.frameNo - j.seen > 600) { this.put(9, id); this._joints.delete(id); }
     const t1 = performance.now();
     this.host.frame(this.ops.subarray(0, this.n));
     const t2 = performance.now();
+    this.n = 0;
+    this.frameNo++; // (after: what's walked before the next frame (a view of its own's draw) is that frame's)
     this.ms.walk = t1 - t0; this.ms.frame = t2 - t1;
+    for (const [slot, w] of this._studioW) {
+      const px: Uint8Array = this.host.studio_pixels(slot);
+      if (!px.length) continue;
+      if (px.length === w.w * w.h * 4) w.done(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length), w.w, w.h));
+      if (w.once) this._studioW.delete(slot);
+    }
+  },
+
+  // ---- views of their own (js/gfx.ts: the gunsmith's, the icons', the menu's figure): each a slot, its camera on layer 20 + it into an
+  // image of the canvas's size, read back to the page a frame or so later (OP_STUDIO, wasm/bevyrender/src/lib.rs studio). A view's
+  // scene's walked when it's drawn, into the next frame's operations; that frame's the game's own, or, when the game's drawing none
+  // (between levels, under a veil), one drawn for them alone (flush) ----
+  _studioN: 0,
+  _studioW: new Map<number, { w: number; h: number; once: boolean; done: (im: ImageData) => void }>(),
+  _flushT: 0,
+  studioSlot(): number { return this._studioN++; },
+  studio(slot: number, scene: THREE.Scene, cam: THREE.Camera, w: number, h: number, done: (im: ImageData) => void, once = false) {
+    if (!this.start1()) return false;
+    const c: any = cam, ortho = !!c.isOrthographicCamera;
+    this.setCtx(scene.environment ? 1 : 2, true, (scene as any).environmentIntensity ?? 1);
+    const amb = this.walk(scene, cam, 20 + slot, cam.layers, false, true);
+    this.setCtx(0, false, 1);
+    const bg: any = scene.background;
+    this.put(16, slot, w, h, ortho ? 1 : 0); this.putArr(cam.matrixWorld.elements);
+    if (ortho) this.put((c.right - c.left) / 2 / (c.zoom || 1), (c.top - c.bottom) / 2 / (c.zoom || 1), c.near, c.far);
+    else this.put(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(c.fov) / 2) / (c.zoom || 1)) * 180 / Math.PI, c.aspect, c.near, c.far);
+    if (bg && bg.isColor) this.put(bg.r, bg.g, bg.b); else this.put(-1, 0, 0);
+    this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI);
+    this._studioW.set(slot, { w, h, once, done });
+    // (the game's next frame takes it; if none comes soon, a frame for the views alone, and again till the pictures are back)
+    const f0 = this.frameNo;
+    if (!this._flushT) this._flushT = window.setTimeout(() => this.flushCheck(f0), 60);
+    return true;
+  },
+  flushCheck(f0: number) {
+    this._flushT = 0;
+    if (this.frameNo === f0 && (this.n > 0 || this._studioW.size)) this.submit(false);
+    if (this._studioW.size && [...this._studioW.values()].some((w) => w.once)) { const f1 = this.frameNo; this._flushT = window.setTimeout(() => this.flushCheck(f1), 60); }
   },
 
   // a flag's cloth (js/wind.ts: three moves it in the vertex shader, the 'flag' kind): moved here, a copy of its geometry for each flag,

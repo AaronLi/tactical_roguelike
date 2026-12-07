@@ -126,6 +126,7 @@ export const R = {
   _pipScale: undefined as THREE.Vector3 | undefined,
   pipRT: undefined as THREE.WebGLRenderTarget | undefined,
   _fsz: undefined as THREE.Vector2 | undefined,
+  _studioMark: undefined as THREE.Texture | undefined, // (the studio's environment under ?gfx=bevy: _envMap)
   depthOnly: undefined as THREE.MeshBasicMaterial | undefined,
   canvas: undefined as unknown as HTMLCanvasElement, // (the canvas on the page: three's, or Bevy's under ?gfx=bevy, js/bevyview.ts)
   init() {
@@ -259,6 +260,9 @@ export const R = {
   TONE,
   // A soft studio-style environment (gradient dome + a few softboxes) baked with PMREM.
   _envMap(r: THREE.WebGLRenderer) {
+    // (under ?gfx=bevy the module works it out itself, the studio's tile of its reflections (wasm/bevyrender/src/probe.rs STUDIO): a
+    // scene with an environment reflects it; this is only the mark of one)
+    if (BevyView.on) return this._studioMark || (this._studioMark = new THREE.Texture());
     const env = new THREE.Scene();
     const geo = new THREE.SphereGeometry(10, 24, 12);
     const col = [], pos = geo.attributes.position as THREE.BufferAttribute, top = new THREE.Color(0x8b939c), bot = new THREE.Color(0x1c1a17), c = new THREE.Color();
@@ -1713,6 +1717,15 @@ export const R = {
     LightGrid.on(false);
     r.info.autoReset = true;
     this._shaderGuard();
+  },
+  // a scene of its own on the main view instead of the frame (the menu's guns: js/menushow.ts), alone: three's renderer's, or Bevy's
+  // (no level, no hands, nothing over it but the tone curve)
+  drawScene(scene: THREE.Scene, cam: THREE.PerspectiveCamera) {
+    if (!BevyView.on) { this.renderer.render(scene, cam); return; }
+    const dbs = this.renderer.getDrawingBufferSize(this._fsz || (this._fsz = new THREE.Vector2()));
+    BevyView.post = [0, dbs.x / Math.max(1, dbs.y), 0, 0, 0];
+    BevyView.nv = null; BevyView.scope = null; BevyView.probe = null; BevyView.env = null; BevyView.outline = false;
+    BevyView.draw([{ scene, cam, gridOff: true }], dbs);
   },
   // the frame under ?gfx=bevy (js/bevyview.ts): the pictures from other cameras (the people's shadows' capsules, the room's
   // reflection, the screens' feeds, the scope), the passes over the frame, the level and the hands over it
