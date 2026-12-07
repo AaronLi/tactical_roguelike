@@ -43,6 +43,7 @@ ap.add_argument('--start-z', type=float, default=None, help="with --tiles: start
 ap.add_argument('--corner', type=int, default=0, help="1, with --leans: seen from behind, a wall drawn (not felt) 0.9 m ahead of each panel, its edge 15 cm to the lean's side of where it stands; the lean told from 0.5 s to 4.3 s of every 5 (a shot asked for from 1 s to 4 s)")
 ap.add_argument('--keep-facing', type=int, default=0, help='1: each panel is told to turn (up to 1.5 rad/s) back to the way it faced at the start, whatever else it is told')
 ap.add_argument('--follow-line', type=int, default=0, help="1: each panel's forward and sideways commands steer it along the line it was first told to walk (drawn on the floor): the speed told along it, and back toward it (up to 0.8 m/s)")
+ap.add_argument('--carry', default='', help='S:M, with --arms and --cmds: each panel stands S seconds with shots asked for (a new random target every 2.5 s, --retarget its range), then moves as told for M seconds with none asked for and its aim straight ahead, and so on')
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
 ap.add_argument('--face', type=int, default=0, help='1: with --arms, each panel is told to turn (its turn command, up to 1.5 rad/s) until it faces its aim; the aim it is given is kept within 70 degrees of its facing, the line drawn is the target')
@@ -122,7 +123,7 @@ T = int(a.seconds / DT)
 qs, aws, falls, wants, fires = [], [], [0] * K, [], []
 shoot = bool(arms) and bool(env.st.get('shoot'))
 fired = torch.zeros(K, dtype=torch.bool, device='cuda')
-LIVE = []; RG = torch.Generator(device='cuda'); RG.manual_seed(3); DRIFT = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFL = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFI = [torch.zeros(K, 3, device='cuda'), torch.zeros(K, 3, device='cuda')]
+LIVE = []; MOVE = 1.0; RG = torch.Generator(device='cuda'); RG.manual_seed(3); DRIFT = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFL = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFI = [torch.zeros(K, 3, device='cuda'), torch.zeros(K, 3, device='cuda')]
 with torch.no_grad():
     for t in range(T):
         if t == 0: print('crouch depth and lean each panel was left with from its reset (now set to 0 unless told):', [round(float(x), 2) for x in env.depth], [round(float(x), 2) for x in env.lean])
@@ -131,6 +132,9 @@ with torch.no_grad():
         if leans: env.lean[:] = torch.tensor(leans, device='cuda') * (1.0 if not a.corner or 30 <= t % 300 < 258 else 0.0)
         T_NOW[0] = t
         if cmds and not tiles: hold()
+        if a.carry:
+            cs_, cm_ = (float(x) for x in a.carry.split(':')); ph = (t * DT) % (cs_ + cm_); MOVE = 1.0 if ph >= cs_ else 0.0
+            env.cmd[:, :2] = CM[:, :2] * MOVE; env.still[:] = (env.cmd.abs().sum(-1) == 0).float()
         if a.face and arms: face()
         if a.follow_line:
             if t == 0:
@@ -143,7 +147,7 @@ with torch.no_grad():
             OFFI[0] = (OFFI[0] + off * DT).clamp(-0.5, 0.5); doff = (off - OFFI[1]) / DT if t else torch.zeros_like(off); OFFI[1] = off.clone()
             back = -2.5 * off - 1.0 * OFFI[0] - 0.3 * doff;  # (a PID on where it is off the line; a panel told no speed: on where it stood)
             bn = back.norm(dim=-1, keepdim=True); back = back * (0.8 / bn.clamp_min(1e-6)).clamp(max=1.0)
-            wv = LU * LV + back; yq1 = env._heading()[1]
+            wv = LU * LV * MOVE + back; yq1 = env._heading()[1]
             cf = (wv * qrot(yq1, torch.tensor([0.0, 0.0, -1.0], device='cuda').expand(K, 3))).sum(-1); cs = (wv * qrot(yq1, torch.tensor([1.0, 0.0, 0.0], device='cuda').expand(K, 3))).sum(-1)
             sc = torch.hypot(cf / torch.where(cf > 0, 1.2, 0.8), cs / 0.6).clamp_min(1.0)  # (inside what training tells: 1.2 ahead, 0.8 back, 0.6 sideways)
             env.cmd[:, 0] = cf / sc; env.cmd[:, 1] = cs / sc
@@ -160,6 +164,14 @@ with torch.no_grad():
             env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1)); TGT[:] = env.aimw
         if shoot:  # (a shot asked for from 1 s to 4 s of every 5, within 3 degrees)
             env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
+        if a.carry:
+            ry, rp = ((float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3]) if a.retarget else (0.7, 0.17))
+            if MOVE:  # (carrying it: no shot asked for, the aim straight ahead)
+                env.aimw[:] = qrot(env._heading()[1], torch.tensor([0.0, 0.0, -1.0], device='cuda').expand(K, 3))
+            elif round(ph / DT) % 150 == 0:
+                ya = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * ry; pa = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * rp
+                env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1))
+            env.want[:] = env.armed & (not MOVE) & (ph >= 0.7); env.twant[:] = 10 ** 6; TGT[:] = env.aimw
         if a.then and a.face:
             since = torch.where(FACED >= 0, t * DT - FACED, torch.full_like(FACED, -1.0))
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)

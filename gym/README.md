@@ -469,6 +469,11 @@ python -m bodygym.walkppo --name walk9 --envs 12288 --init runs/walk8_m8a/model.
 python -m bodygym.walkppo --name walk10 --envs 12288 --init runs/walk9/latest.pt --stage 9 --minutes 180     # shooting when asked (then walk11 90 min, walk12 60 min, each --init the last)
 python -m bodygym.walkshoot runs/walk12/latest.pt [--recoil 7]   # shots, hits, time to the first hit, shots nobody asked for, by weapon, speed and target size
 python -m bodygym.walkppo --name walk13 --envs 12288 --init runs/walk12_m9a/model.pt --stage 10 --leg-contacts 1 --minutes 150   # on the sights, a real kick (--kick 2.2 over --kick-ramp steps), the aim blurred off the sights (then walk14, walk15 --kick-ramp 1)
+python -m bodygym.walkppo --name walk16 --envs 12288 --init runs/walk15_m10a/model.pt --init-std 0.15 --stage 11 --leg-contacts 1 --kick-ramp 1 --minutes 180   # leaning, the crouch, fire only when asked (then walk17-walk22, each --init the last)
+python -m bodygym.walkpose runs/walk22/latest.pt     # crouch height, lean, the pelvis's tip, the chest's joint, the upper arms' twist, by weapon and command
+python -m bodygym.walkspeed runs/walk22/latest.pt    # the speed held each way, shots and hits, armed and not, a shot asked for and not
+python -m bodygym.walkvideo runs/walk22/latest.pt --cmds 0.8:0:0,0:0.5:0 --yaws 0,90 --arms rifle:0:0:11.6,rifle:0:0:5.8 --retarget 5:40:10 --keep-facing 1 --follow-line 1   # live labels; a line followed, a facing kept, random targets (--carry 5:6: shoot, move, shoot; --leans 1,-1 --corner 1: a corner)
+python -m bodygym.walkhouse runs/walk22/latest.pt    # a scripted run over stairs with flip-up targets, from a security, a gun and a helmet camera
 # (--envs 12288: stage 9 at 16,384 needs more than a 16 GB card, spills into shared memory and runs at a third of the speed)
 ```
 

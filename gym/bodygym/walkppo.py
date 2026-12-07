@@ -171,6 +171,12 @@ def main():
     total0 = total
 
     def save(path):
+        # (written beside it and moved over when whole, and a save that fails is only told: walk22 died 81 minutes in on a
+        # save with the machine out of memory, its checkpoint left cut short at 19 kB)
+        try: _save(path + '.tmp'); os.replace(path + '.tmp', path)
+        except Exception as e: print(f'save failed, the last one kept: {e}', flush=True)
+
+    def _save(path):
         torch.save({'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'pnorm': pnorm.state(), 'ret': ret_var.state(),
                     'update': update, 'total': total, 'lr': lr, 'stage': stage, 'assist': assist, 'obs': env.OBS, 'act': env.ACT, 'priv': env.PRIV,
                     'hidden': agent.hidden, 'critic_hidden': agent.critic_hidden, 'e_start': e_start}, path)

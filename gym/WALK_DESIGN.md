@@ -529,6 +529,43 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    standing still (0.2-0.3 walking); the firing rate does not follow the target's size; 3-degree targets 28-65% of
    shots; stairs L9 17% crossed (46%). **The game must** blur the aim it feeds by the eye-to-sights distance and feed
    the sigma, and scale its recoil impulse by 2.2 N s a unit. Kept as `runs/walk15_m10a/` and the tag `walker-m10a`.
+6i. **Leaning, a real crouch, elbows that bend forward, fire only when asked** (stage 11 "leaning", runs `walk16a/b`,
+   `walk16` 180 min and `walk17`-`walk22`, 60-90 min each, from `walker-m10a`). What went in, each from something
+   measured or seen in a recording:
+   - **A lean command** (-1 left to 1 right, 0.40 rad of the chest; 30% of walkers) and the **impulse a shot will have**
+     (N s / 10, armed walkers) as inputs: OBS 298.
+   - **The crouch**: lost since stage 7 (the deep crouch stood 17-20 cm high through stages 7-10; the earlier one had
+     relied on the legs passing through each other). With a 25 degree ankle a flat-footed squat at 0.52 m has no
+     balanced pose; **the ankle now bends 45 degrees up** (`js/mjbody.ts`, shared with the game), and the height
+     reward is weighted `1 + 3 x depth`.
+   - **The forearm set half a turn round the upper arm** (`armRoll`, the walker only): the rig bends its elbow back
+     and reaches forward by rolling the shoulder half a turn, which had the walker's upper arms turned 140-165 degrees
+     to hold a gun and its free forearms bent behind it. The holds are told in the rig's frame as before (an arm in a
+     hold: its shoulder's observation and action turned back), so the trained model carried over unchanged; a cost on
+     either upper arm turned more than 90 degrees about its length.
+   - **The arched back**: a cost on the chest's joint bent back past 10 degrees and the pelvis tipped forward past 5.
+   - **No shot without one asked for**: a pull fires only then (the request is the game's leave to fire; a pull without
+     it still costs). A reward that held the gun's pose rewards through a kick had made firing without leave pay
+     (5-7 unasked shots a second in `walk16`); it follows asked shots only now. A miss costs 3 (1.5).
+   - **The gun's rewards scale with the speed held** (30% at a standstill when told to move): armed walkers had gone
+     70-80% of the speed told forward, 60% sideways, under 40% backward.
+   - **Dry shots** (one in twenty, and spells of 1-2 s) and **speeds down to 0.03 m/s**: the walker had leant on the
+     kick it was told to expect (told 7.62 with the kick taken away, a rifle walked 2.6 m forward in 8 s; told
+     15 N s, 62% fell), and could not hold a spot.
+   **Result** (`walk22`): pelvis 0.56-0.66 m at a full crouch told 0.52 (0.68-0.70 before), 0.72-0.78 at half; the
+   lean 18-24 degrees of 23; upper arms turned at most 45 degrees; unarmed the chest's joint 9-17 degrees back (33-36)
+   and the pelvis 1-7 forward (12-14), armed 20-30 (36-39) and 10. Armed, the speed told is held to 0.76 of 0.8,
+   1.13 of 1.2, 0.46 of 0.5 sideways, 0.50 of 0.6 backward. No shots unasked. Standing, 6-7 shots a second at 3-degree
+   and wider targets, 74-95% hitting; walking 0.8 m/s 2.9-4.4 a second, 60-95%. With the kick taken away: 0.6 m forward
+   in 8 s told 7.62, no falls to 15 N s. Stairs L6 91% crossed, L9 54% (73%, 17%). A scripted run over stairs with six
+   flip-up targets at 7.62 (`walkhouse`): 32 s and 16 shots, first try (`walk20`: 55 s, 170 shots). **Not fixed**: the
+   rifle is rolled 23 degrees to its side on average while aiming (nothing rewards it upright); walking backward it
+   fires 5-6 a second at 42-44%; 1-degree targets 13-27%; the gun stays up with no shot asked for (no carry pose: the
+   "ready" input, next). **The game must** feed the lean and the shot's impulse, hold the trigger unless it asks for
+   a shot, take the walker's shoulder as the rig's turned back half a turn about the arm, and steer with its own
+   loops: a turn command to keep or change the facing (the aim fed within 70 degrees of it), and a PID on the forward
+   and sideways commands to hold a line or a spot (`walkvideo --keep-facing --follow-line`). Kept as
+   `runs/walk22_m11a/`, `gym/models/walk22_m11a.pt` and the tag `walker-m11a`.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
