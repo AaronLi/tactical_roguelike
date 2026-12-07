@@ -1352,6 +1352,7 @@ export const R = {
     pip.mat.uniforms.pmil.value = (0.001 / Math.tan(THREE.MathUtils.degToRad(sc.fov) / 2)) * (pip.fp === 'sfp' ? pip.fpMag / pip.mag : 1); // (a mil's share of the lens's radius, at this power; a second focal plane's marks are true at one power only, and a mil is that much wider at any other)
     const eye = pip.disk.worldToLocal(cam.position.clone());
     pip.mat.uniforms.eye.value.set((eye.x / pip.r) * 0.8, (eye.y / pip.r) * 0.8);
+    if (BevyView.on) { sc.updateMatrixWorld(); BevyView.scope = { m: sc.matrixWorld.elements, fov: sc.fov, near: sc.near, far: sc.far, k: reach.k }; return; } // (drawn by the module: js/bevyview.ts)
     const r = this.renderer;
     r.setRenderTarget(this.pipRT!);
     r.clear();
@@ -1718,6 +1719,10 @@ export const R = {
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     if (BevyView.ready) BevyView.grid(LightGrid.U);
     BevyView.nv = NV.bevy(dbs);
+    // the scope's picture: its camera, while you're bringing the gun up or looking through it (frameFeeds; _renderPip sets BevyView.scope)
+    BevyView.scope = null;
+    const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
+    if (pip) { pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8); if (live > 0.35 && !pip.thermal) this._renderPip(pip); }
     BevyView.draw([{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }], dbs);
     LightGrid.on(false);
     this.renderer.info.autoReset = true;

@@ -10,6 +10,8 @@
 //! nothing recomputes them): whatever three's scene graph says is where a thing is.
 
 mod nv;
+mod scope;
+use scope::{PipMat, PipU, ScopePlugin};
 use nv::{HeatImage, HeatMat, Nv, NvLevel, NvPlugin};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::render::render_resource::TextureUsages;
@@ -140,6 +142,7 @@ const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three
 const OP_JOINT_DROP: u32 = 9; // id
 const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off)
 const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
+const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (src/scope.rs)
 const OP_NV: u32 = 11; // night vision (src/nv.rs Nv): on (0/1), then Nv's numbers in its order (44)
 
 // ---- the light grid (js/lightgrid.ts; src/lightgrid.wesl): a standard material with the grid's light, every lit one ----
@@ -184,6 +187,7 @@ enum MatH {
     Std(Handle<StandardMaterial>),
     Lg(Handle<LgMat>, Vec4),
     Heat(Handle<HeatMat>),
+    Pip(Handle<PipMat>),
 }
 
 /// The grid's textures (light, direction, paint, occlusion) and numbers, the same for every lit material.
@@ -206,6 +210,9 @@ struct Store {
     cams: Vec<Entity>, // (by layer: 0 the level, 1 the hands)
     heat_cam: Option<Entity>,
     heat_img: Handle<Image>,
+    scope_cam: Option<Entity>,
+    scope_img: Handle<Image>,
+    white: Handle<Image>,
     want_fish: bool,
     want_nv: bool,
 }
@@ -259,6 +266,7 @@ impl Host {
             FullscreenMaterialPlugin::<BlurV>::default(),
             FullscreenMaterialPlugin::<Tone>::default(),
             NvPlugin,
+            ScopePlugin,
         ));
         bevy::asset::embedded_asset!(app, "fish.wesl");
         bevy::asset::embedded_asset!(app, "blur_h.wesl");
@@ -287,7 +295,7 @@ impl Host {
         for layer in 0..2usize {
             let e = world
                 .spawn((
-                    Camera3d { depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(), ..default() }, // (read by night vision's distance: src/nv.rs)
+                    Camera3d::default(), // (its depth readable while MSAA's off: night vision's distance reads it, src/nv.rs)
                     Camera {
                         order: layer as isize,
                         clear_color: if layer == 0 { ClearColorConfig::Custom(Color::BLACK) } else { ClearColorConfig::None },
@@ -335,6 +343,94 @@ impl Host {
         }
         self.store.heat_cam = Some(hc);
         self.store.heat_img = handle;
+        // the scope's camera (src/scope.rs): the level into an image for the lens, on while it's looked through (OP_SCOPE)
+        let world = self.app.world_mut();
+        let simg = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(512, 512, TextureFormat::Rgba16Float, None));
+        let sc = world
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -2, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+                RenderTarget::Image(ImageRenderTarget { handle: simg.clone(), scale_factor: 1.0 }),
+                Projection::Perspective(PerspectiveProjection::default()),
+                Msaa::Off, // (WebGL2 can't make a multisampled texture for an image's camera: glow panics)
+                Hdr,
+                Tonemapping::None,
+                Exposure { ev100: -(1.2f32.log2()) },
+                RenderLayers::layer(0),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        let white = world.resource_mut::<Assets<Image>>().add(Image::new_fill(
+            Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            &[255, 255, 255, 0],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        ));
+        self.store.scope_cam = Some(sc);
+        self.store.scope_img = simg;
+        self.store.white = white;
+    }
+
+    /// A scope's lens (src/pip.wesl): its numbers (PipU's, in order: 16), and its reticle's and readout's textures (-1 none).
+    pub fn pip_material(&mut self, id: u32, p: &[f32], maps: &[i32]) {
+        let v = |o: usize| Vec4::new(p[o], p[o + 1], p[o + 2], p[o + 3]);
+        let tex = |i: i32| if i < 0 { None } else { self.store.images.get(&(i as u32)).cloned() };
+        let m = PipMat {
+            u: PipU { a: v(0), eye: v(4), illum: v(8), poi: v(12) },
+            map: self.store.scope_img.clone(),
+            rmap: tex(maps[0]).unwrap_or(self.store.white.clone()),
+            dmap: tex(maps[1]).unwrap_or(self.store.white.clone()),
+        };
+        let mut mats = self.app.world_mut().resource_mut::<Assets<PipMat>>();
+        match self.store.mats.get(&id) {
+            Some(MatH::Pip(h)) => {
+                let _ = mats.insert(h.id(), m);
+            }
+            _ => {
+                let h = mats.add(m);
+                self.store.mats.insert(id, MatH::Pip(h));
+            }
+        }
+    }
+
+    /// The scope's camera (OP_SCOPE): on, its world matrix, fov (deg), near, far, the fog's stretch.
+    fn scope(&mut self, a: &[f32]) {
+        let Some(sc) = self.store.scope_cam else { return };
+        let on = a[0] > 0.0;
+        let c0 = self.store.cams[0];
+        let world = self.app.world_mut();
+        let fog = world.get::<DistanceFog>(c0).cloned();
+        let amb = world.get::<AmbientLight>(c0).cloned();
+        let clear = world.get::<Camera>(c0).map(|c| c.clear_color.clone());
+        let mut e = world.entity_mut(sc);
+        if let Some(mut cam) = e.get_mut::<Camera>() {
+            if cam.is_active != on {
+                cam.is_active = on;
+            }
+            if let (true, Some(c)) = (on, clear) {
+                cam.clear_color = c;
+            }
+        }
+        if !on {
+            return;
+        }
+        e.insert((gt(&a[1..17]), Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: 1.0, near: a[18], far: a[19], ..default() })));
+        match fog {
+            Some(mut f) => {
+                if let FogFalloff::Linear { start, end } = &mut f.falloff {
+                    *start *= a[20];
+                    *end *= a[20];
+                }
+                e.insert(f);
+            }
+            None => {
+                e.remove::<DistanceFog>();
+            }
+        }
+        if let Some(amb) = amb {
+            e.insert(amb);
+        }
     }
 
     /// The drawing buffer's size changed.
@@ -689,6 +785,11 @@ impl Host {
                         e.remove::<Nv>();
                     }
                 }
+                OP_SCOPE => {
+                    let a = &ops[i..i + 21];
+                    i += 21;
+                    self.scope(a);
+                }
                 OP_JOINT => {
                     let id = ops[i] as u32;
                     let t = gt(&ops[i + 1..i + 17]);
@@ -720,12 +821,14 @@ impl Host {
         // (no MSAA while the fisheye's on: with it, the hands' camera takes up the level's frame from before its passes (the
         // multisampled texture as the level drew it, Bevy 0.20 on WebGL2), and the fisheye was lost. Nor through night vision:
         // its distance reads the depth, which WebGL2 can't sample multisampled; three's tubes went without it too)
+        // (and the depth readable only then: a multisampled texture that's sampled is one WebGL2 can't make, glow panics)
         let msaa = if self.store.want_fish || self.store.want_nv { Msaa::Off } else { Msaa::Sample4 };
         let world = self.app.world_mut();
         for &c in &self.store.cams {
             let mut e = world.entity_mut(c);
             if e.get::<Msaa>() != Some(&msaa) {
-                e.insert(msaa);
+                let du = if msaa == Msaa::Off { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING } else { TextureUsages::RENDER_ATTACHMENT };
+                e.insert((msaa, Camera3d { depth_texture_usages: du.into(), ..default() }));
             }
         }
         self.app.update();
@@ -836,15 +939,19 @@ impl Host {
         em.insert((Mesh3d(mesh), RenderLayers::layer(layer)));
         match mat {
             MatH::Std(h) => {
-                em.remove::<(MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>)>();
+                em.remove::<(MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>)>();
                 em.insert(MeshMaterial3d(h));
             }
             MatH::Lg(h, _) => {
-                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<HeatMat>)>();
+                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<HeatMat>, MeshMaterial3d<PipMat>)>();
                 em.insert(MeshMaterial3d(h));
             }
             MatH::Heat(h) => {
-                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>)>();
+                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<PipMat>)>();
+                em.insert(MeshMaterial3d(h));
+            }
+            MatH::Pip(h) => {
+                em.remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<LgMat>, MeshMaterial3d<HeatMat>)>();
                 em.insert(MeshMaterial3d(h));
             }
         }

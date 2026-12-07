@@ -21,6 +21,7 @@ export const BevyView = {
   three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
   frameNo: 0,
   post: [0, 1, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down; js/render.ts drawBevy)
+  scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number }, // (the scope's camera: js/render.ts _renderPip)
   nv: null as null | { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null }, // (night vision: js/nightvision.ts bevy)
   _nvOff: new Float32Array(45),
   skipped: {} as Record<string, number>,
@@ -182,6 +183,7 @@ export const BevyView = {
   // three's material as Bevy's standard one's numbers (wasm/bevyrender/src/lib.rs Host::material), or null: not drawable here
   material(m: any): number {
     if (!m || m.visible === false || m.colorWrite === false) return -1;
+    if (m.isShaderMaterial && m.userData && m.userData.bevy === 'pip') return this.pipMat(m);
     if (m.isShaderMaterial || m.isRawShaderMaterial || m.isMeshDepthMaterial || m.isMeshDistanceMaterial || m.isShadowMaterial || m.isSpriteMaterial || m.isPointsMaterial || m.isLineBasicMaterial) {
       this.skip('material: ' + (m.type || 'shader') + (m.name ? ' ' + m.name : ''));
       return -1;
@@ -217,6 +219,22 @@ export const BevyView = {
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
     return mi.id;
+  },
+
+  // a scope's lens (js/viewmodel.ts pipLens; wasm/bevyrender/src/pip.wesl): its uniforms as numbers, its reticle's and readout's
+  // textures; its picture is the module's scope camera's
+  _pipM: new WeakMap<object, { id: number; p: Float32Array; maps: Int32Array }>(),
+  pipMat(m: any): number {
+    let pi = this._pipM.get(m);
+    if (!pi) { pi = { id: this.id(m), p: new Float32Array(16).fill(NaN), maps: new Int32Array([-2, -2]) }; this._pipM.set(m, pi); }
+    const u = m.uniforms, e = u.eye.value, c = u.illum.value, q = u.poi.value;
+    const p = Float32Array.of(u.live.value, u.ret.value, u.calc.value, u.pmil.value, e.x, e.y, 0, 0, c.r, c.g, c.b, 0, q.x, q.y, q.z, 0);
+    const maps = Int32Array.of(this.tex(u.rmap.value), this.tex(u.dmap.value));
+    let same = true;
+    for (let i = 0; i < 16; i++) if (p[i] !== pi.p[i]) { same = false; break; }
+    if (maps[0] !== pi.maps[0] || maps[1] !== pi.maps[1]) same = false;
+    if (!same) { pi.p = p; pi.maps = maps; this.host.pip_material(pi.id, p, maps); }
+    return pi.id;
   },
 
   // ---- items: one per thing drawn ----
@@ -322,6 +340,10 @@ export const BevyView = {
       this.put(amb[0] / Math.PI, amb[1] / Math.PI, amb[2] / Math.PI, 0);
     });
     if (NVU && NVU.heat) this.drawHeat(NVU.heat, NVU.spots || [], m);
+    // the scope's camera (OP_SCOPE): after the level's, whose fog and ambient it takes
+    const SC = this.scope;
+    this.put(12, SC ? 1 : 0); if (SC) this.putArr(SC.m); else for (let i = 0; i < 16; i++) this.put(0);
+    this.put(SC ? SC.fov : 0, SC ? SC.near : 0, SC ? SC.far : 0, SC ? SC.k : 1);
     // what wasn't drawn this frame: hidden; long gone: dropped
     for (const [id, it] of this._items) {
       if (it.seen === this.frameNo) continue;
