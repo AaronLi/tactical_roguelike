@@ -39,6 +39,7 @@ ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
 ap.add_argument('--face', type=int, default=0, help='1: with --arms, each panel is told to turn (its turn command, up to 1.5 rad/s) until it faces its aim; the aim it is given is kept within 70 degrees of its facing, the line drawn is the target')
+ap.add_argument('--then', type=int, default=0, help='1, with --face: each panel turns to its target with no shot asked for, crouches fully once it faces it (within 10 degrees), and is asked to shoot 1.5 s after that, to the end')
 ap.add_argument('--face-rate', type=float, default=1.5, help='--face: the most turn told, rad/s (training tells up to 1.5)')
 ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears on the chest (WalkGpuEnv stock, a trial)")
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
@@ -115,6 +116,9 @@ with torch.no_grad():
             env.shove(torch.arange(K, device='cuda'), dv, torch.tensor([BODIES.index(b) for b, _, _ in pushes], device='cuda'), torch.full((K,), 6, device='cuda'))
         if shoot:  # (a shot asked for from 1 s to 4 s of every 5, within 3 degrees)
             env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
+        if a.then and a.face:
+            since = torch.where(FACED >= 0, t * DT - FACED, torch.full_like(FACED, -1.0))
+            env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
         if shoot: fired |= info['fire']
         if done.any():
