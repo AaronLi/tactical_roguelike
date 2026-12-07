@@ -36,6 +36,13 @@ ap.add_argument('--stage', type=int, default=-1)
 ap.add_argument('--out', default=None)
 ap.add_argument('--tiles', default='')
 ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held')
+ap.add_argument('--leans', default='', help='a lean a panel (-1 fully left to 1 fully right, 23 degrees), held')
+ap.add_argument('--retarget', default='', help='S:YAW:PITCH: with --arms, each armed panel gets a new random target every S seconds, within YAW degrees either side of the way it then faces and PITCH up or down (training draws 69 and 34)')
+ap.add_argument('--yaws', default='', help='the way each panel faces at the start, degrees turned to its left from -z (180: backwards; 90: its right side leading)')
+ap.add_argument('--start-z', type=float, default=None, help="with --tiles: start at this local z of the tile, on the ground there (0.6: near the far edge of the stairs' landing)")
+ap.add_argument('--corner', type=int, default=0, help="1, with --leans: seen from behind, a wall drawn (not felt) 0.9 m ahead of each panel, its edge 15 cm to the lean's side of where it stands; the lean told from 0.5 s to 4.3 s of every 5 (a shot asked for from 1 s to 4 s)")
+ap.add_argument('--keep-facing', type=int, default=0, help='1: each panel is told to turn (up to 1.5 rad/s) back to the way it faced at the start, whatever else it is told')
+ap.add_argument('--follow-line', type=int, default=0, help="1: each panel's forward and sideways commands steer it along the line it was first told to walk (drawn on the floor): the speed told along it, and back toward it (up to 0.8 m/s)")
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
 ap.add_argument('--face', type=int, default=0, help='1: with --arms, each panel is told to turn (its turn command, up to 1.5 rad/s) until it faces its aim; the aim it is given is kept within 70 degrees of its facing, the line drawn is the target')
@@ -57,7 +64,8 @@ if tiles: stage = 3; speeds = [speeds[0]] * len(tiles)
 depths = [float(x) for x in a.depths.split(',')] if a.depths else []
 pushes = [p.split(':') for p in a.pushes.split(',')] if a.pushes else []
 arms = [(x.split(':') + ['0', '0'])[:3] + x.split(':')[3:4] + [''] * (len(x.split(':')) < 4) for x in a.arms.split(',')] if a.arms else []
-K = max(len(speeds), len(depths), len(pushes), len(arms))
+leans = [float(x) for x in a.leans.split(',')] if a.leans else []
+K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
@@ -65,11 +73,20 @@ env.like(s['stage'])
 if tiles:
     env.hold = True
     env.kind[:] = torch.tensor([k for k, _ in tiles], device='cuda'); env.level[:] = torch.tensor([l for _, l in tiles], device='cuda')
+if a.retarget: env.aim_yaw, env.aim_pitch = (float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3])  # (and any aim the env draws itself: one gone more than 80 degrees round)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 obs = env.reset()
 # (facing -z, the camera's right; told a fixed speed, no turning)
-env.qpos[:, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda')
+YAWS = torch.tensor([float(x) * math.pi / 180 for x in a.yaws.split(',')] if a.yaws else [0.0] * K, device='cuda')
+def place(i):
+    """Panels i (a mask) set facing their yaw, and at --start-z of their tile."""
+    env.qpos[i, 3:7] = torch.stack([(YAWS / 2).cos(), torch.zeros_like(YAWS), (YAWS / 2).sin(), torch.zeros_like(YAWS)], -1)[i]
+    if tiles and a.start_z is not None:
+        g0 = env._ground(env.qpos[:, 0:1], env.qpos[:, 2:3])[:, 0]; z1 = env.T.origin[env.tile, 1] + a.start_z
+        g1 = env._ground(env.qpos[:, 0:1], z1[:, None])[:, 0]
+        env.qpos[i, 1] = (env.qpos[:, 1] + g1 - g0)[i]; env.qpos[i, 2] = z1[i]
+place(torch.ones(K, dtype=torch.bool, device='cuda'))
 if not tiles: env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
 CM = torch.tensor(cmds if cmds else [[v, 0.0, 0.0] for v in speeds], device='cuda')
 def hold():
@@ -105,31 +122,59 @@ T = int(a.seconds / DT)
 qs, aws, falls, wants, fires = [], [], [0] * K, [], []
 shoot = bool(arms) and bool(env.st.get('shoot'))
 fired = torch.zeros(K, dtype=torch.bool, device='cuda')
+LIVE = []; RG = torch.Generator(device='cuda'); RG.manual_seed(3); DRIFT = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFL = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFI = [torch.zeros(K, 3, device='cuda'), torch.zeros(K, 3, device='cuda')]
 with torch.no_grad():
     for t in range(T):
-        if depths: env.depth[:] = torch.tensor(depths, device='cuda')
+        if t == 0: print('crouch depth and lean each panel was left with from its reset (now set to 0 unless told):', [round(float(x), 2) for x in env.depth], [round(float(x), 2) for x in env.lean])
+        env.depth[:] = torch.tensor(depths, device='cuda') if depths else 0.0
+        if not leans: env.lean[:] = 0.0
+        if leans: env.lean[:] = torch.tensor(leans, device='cuda') * (1.0 if not a.corner or 30 <= t % 300 < 258 else 0.0)
         T_NOW[0] = t
         if cmds and not tiles: hold()
         if a.face and arms: face()
+        if a.follow_line:
+            if t == 0:
+                zz = torch.zeros_like(YAWS); f0 = torch.stack([-YAWS.sin(), zz, -YAWS.cos()], -1); r0 = torch.stack([YAWS.cos(), zz, -YAWS.sin()], -1)  # (the way it was set facing: the bodies' poses aren't worked out yet)
+                LD = CM[:, 0:1] * f0 + CM[:, 1:2] * r0; LV = LD.norm(dim=-1, keepdim=True); LU = LD / LV.clamp_min(1e-6); LP = env.qpos[:, 0:3].clone() * torch.tensor([1.0, 0.0, 1.0], device='cuda')
+            dp = env.qpos[:, 0:3] * torch.tensor([1.0, 0.0, 1.0], device='cuda') - LP; off = dp - (dp * LU).sum(-1, keepdim=True) * LU
+            OFFL[0] = torch.maximum(OFFL[0], off.norm(dim=-1)); OFFL[1] += off.norm(dim=-1) / T
+            # (back toward it: 2.5 m/s a metre off, and what it has stayed off summed, 1 m/s a metre-second: a rifle's kicks push a side-stepper
+            # steadily back, and the walker gives less of a speed than it is told; no more than 0.8 m/s in all)
+            OFFI[0] = (OFFI[0] + off * DT).clamp(-0.5, 0.5); doff = (off - OFFI[1]) / DT if t else torch.zeros_like(off); OFFI[1] = off.clone()
+            back = -2.5 * off - 1.0 * OFFI[0] - 0.3 * doff;  # (a PID on where it is off the line; a panel told no speed: on where it stood)
+            bn = back.norm(dim=-1, keepdim=True); back = back * (0.8 / bn.clamp_min(1e-6)).clamp(max=1.0)
+            wv = LU * LV + back; yq1 = env._heading()[1]
+            cf = (wv * qrot(yq1, torch.tensor([0.0, 0.0, -1.0], device='cuda').expand(K, 3))).sum(-1); cs = (wv * qrot(yq1, torch.tensor([1.0, 0.0, 0.0], device='cuda').expand(K, 3))).sum(-1)
+            sc = torch.hypot(cf / torch.where(cf > 0, 1.2, 0.8), cs / 0.6).clamp_min(1.0)  # (inside what training tells: 1.2 ahead, 0.8 back, 0.6 sideways)
+            env.cmd[:, 0] = cf / sc; env.cmd[:, 1] = cs / sc
+        if True:
+            fw = qrot(env._heading()[1], torch.tensor([0.0, 0.0, -1.0], device='cuda').expand(K, 3)); yh = torch.atan2(fw[:, 0], -fw[:, 2]) + YAWS
+            yh = (yh + math.pi) % (2 * math.pi) - math.pi; DRIFT[0] = torch.maximum(DRIFT[0], yh.abs()); DRIFT[1] += yh.abs() / T
+            if a.keep_facing: env.cmd[:, 2] = CM[:, 2] + torch.where(yh.abs() < 0.03, torch.zeros_like(yh), (3.0 * yh).clamp(-1.5, 1.5)); env.still[:] = (env.cmd.abs().sum(-1) == 0).float()
         if pushes and t >= 120 and (t - 120) % 180 == 0:
             dv = torch.tensor([[float(m) * x for x in DIRS[dr]] for _, dr, m in pushes], device='cuda')
             env.shove(torch.arange(K, device='cuda'), dv, torch.tensor([BODIES.index(b) for b, _, _ in pushes], device='cuda'), torch.full((K,), 6, device='cuda'))
+        if a.retarget and arms and t and t % int(float(a.retarget.split(':')[0]) / DT) == 0:
+            ry, rp = (float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3])
+            ya = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * ry; pa = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * rp
+            env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1)); TGT[:] = env.aimw
         if shoot:  # (a shot asked for from 1 s to 4 s of every 5, within 3 degrees)
             env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
         if a.then and a.face:
             since = torch.where(FACED >= 0, t * DT - FACED, torch.full_like(FACED, -1.0))
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
+        CMD_IN, DEP_IN, LEAN_IN, WANT_IN = env.cmd.clone(), env.depth.clone(), env.lean.clone(), env.want.clone()  # (what it is told this decision: the labels)
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
         if shoot: fired |= info['fire']
         if done.any():
             for i in done.nonzero().squeeze(-1).tolist():
                 if bool(info['fell'][i]): falls[i] += 1
-            env.qpos[done, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda'); hold(); arm(done.nonzero().squeeze(-1).tolist())
+            place(done); hold(); arm(done.nonzero().squeeze(-1).tolist())
             obs = env._observe(noise=False)
         env.taim[:] = 10 ** 6
         if a.face and arms: face(); obs = env._observe(noise=False)  # (the aim as fed from here on)
         if t % 2 == 1 or not shoot: wants.append(env.want.cpu().numpy().copy()); fires.append(fired.cpu().numpy().copy()); fired.zero_()
-        if t % 2 == 0: qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
+        if t % 2 == 0: LIVE.append((CMD_IN.cpu().numpy().copy(), DEP_IN.cpu().numpy().copy(), LEAN_IN.cpu().numpy().copy(), WANT_IN.cpu().numpy().copy())); qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
 xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker.xml')).read()
@@ -140,7 +185,7 @@ xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builti
 <worldbody><light pos="0 6 4" dir="0 -1 -0.5" directional="true" castshadow="false"/>''', 1)
 xml = xml.replace('<geom name="floor"', '<geom name="floor" material="grid"', 1)
 xml = xml.replace('<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/>',
-                  '<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/><camera name="side" mode="trackcom" pos="3.2 0.15 -0.4" xyaxes="0 0 -1 0 1 0"/>', 1)
+                  '<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/><camera name="side" mode="trackcom" pos="3.2 0.15 -0.4" xyaxes="0 0 -1 0 1 0"/><camera name="back" mode="trackcom" pos="0 0.1 3.8" xyaxes="1 0 0 0 1 0"/>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
@@ -153,10 +198,20 @@ help_ = f'assist {assist:.2f}' if assist > 0 else 'no help'
 sub = [f'{KINDS[k]} level {l}' for k, l in tiles] if tiles else [help_] * K
 if pushes: sub = [f'pushed {dr} {m} m/s at the {b}' for b, dr, m in pushes]
 if depths: sub = [f'{x}, crouch {d:.1f}' for x, d in zip(sub, depths)]
+if leans: sub = [f'{x}, lean {l:+.1f}' for x, l in zip(sub, leans)]
 if arms: sub = [f'{w} aim {y} {p}' + (f', {k} N s a shot' if k else '') if w != 'none' else 'unarmed' for w, y, p, k in arms]
 told = [f'told fwd {c[0]:g} side {c[1]:g} turn {c[2]:g}' for c in cmds] if cmds else [f'told {v:.1f} m/s' for v in speeds]
-vf = ','.join(f"drawtext=fontfile='{FONT}':text='{told[i]}':x={i * a.w + 10}:y=8:fontsize=20:fontcolor=white,"
-              f"drawtext=fontfile='{FONT}':text='{sub[i]}':x={i * a.w + 10}:y=34:fontsize=15:fontcolor=0xd0d0c8" for i, v in enumerate(speeds))
+# (the labels: what each panel's model is told as it goes, ten times a second: forward, sideways (+ its right), turn (rad/s), crouch, lean, a shot asked for)
+gunl = [(f'{w} {k} Ns' if k else w) if w != 'none' else 'unarmed' for w, y, p, k in arms] if arms else [''] * K
+def lab(f, i):
+    c, dp, ln, wn = LIVE[min(f, len(LIVE) - 1)]
+    return (f'fwd {c[i][0]:+.2f}  side {c[i][1]:+.2f}  turn {c[i][2]:+.2f}', f'{gunl[i]}  crouch {dp[i]:.1f}  lean {ln[i]:+.1f}' + ('  SHOT ASKED' if wn[i] else ''))
+cmdf = os.path.splitext(out)[0] + '_labels.txt'
+with open(cmdf, 'w') as fh:
+    for f in range(0, len(qs), 3):
+        fh.write(f'{f / 30:.3f} ' + ', '.join(f"drawtext@p{i}{ab} reinit 'text={tx}'" for i in range(K) for ab, tx in zip('ab', lab(f, i))) + ';' + chr(10))
+vf = f"sendcmd=f='{os.path.relpath(cmdf).replace(os.sep, '/')}'," + ','.join(f"drawtext@p{i}a=fontfile='{FONT}':text='{lab(0, i)[0]}':x={i * a.w + 10}:y=8:fontsize=18:fontcolor=white,"
+              f"drawtext@p{i}b=fontfile='{FONT}':text='{lab(0, i)[1]}':x={i * a.w + 10}:y=32:fontsize=15:fontcolor=0xd0d0c8" for i in range(K))
 ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{a.h}', '-r', '30', '-i', '-',
                        '-vf', vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', out], stdin=subprocess.PIPE)
 for f, q in enumerate(qs):
@@ -168,12 +223,22 @@ for f, q in enumerate(qs):
             w = arms[i][0]
             for g, b in ((gun_g, "gun"), (pist_g, "pistol")):
                 m.geom_rgba[g] = [0.12, 0.12, 0.14, 1.0 if w == b else 0.0]; m.site_rgba[m.site_bodyid == m.body(b).id, 3] = 0.0
-        r.update_scene(d, camera='side')
+        r.update_scene(d, camera='back' if a.corner else 'side')
+        if a.follow_line:  # (its line, on the floor)
+            u = LU[i].cpu().numpy(); p0 = LP[i].cpu().numpy(); sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([0.02, 0.003, 30.0]), p0 + u * 28.0 + np.array([0, 0.004, 0]), np.array([[u[2], 0, u[0]], [0, 1, 0], [-u[0], 0, u[2]]], dtype=float).flatten(), np.array([1.0, 0.9, 0.2, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.6
+        if a.corner and leans and leans[i]:
+            sg = 1.0 if leans[i] > 0 else -1.0; sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([1.0, 1.1, 0.08]), np.array([sg * 0.15 - sg * 1.0, 1.1, -0.98]), np.eye(3).flatten(), np.array([0.45, 0.42, 0.38, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
         if arms and arms[i][0] != 'none':
             mz = d.site_xpos[m.site('pmuzzle' if arms[i][0] == 'pistol' else 'muzzle').id]
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), np.array([1, 0.2, 0.2, 1] if not shoot or wants[min(f, len(wants) - 1)][i] else [0.5, 0.5, 0.5, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.5
             mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.006, mz, mz + 1.5 * aws[f][i])
+            bore = -d.xmat[m.body('pistol' if arms[i][0] == 'pistol' else 'gun').id].reshape(3, 3)[:, 2]  # (the way the gun points: blue)
+            g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), np.array([0.2, 0.7, 1, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.5
+            mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.004, mz, mz + 1.5 * bore)
             if shoot and fires[min(f, len(fires) - 1)][i]:  # (a shot: a flash at the muzzle)
                 g = sc.geoms[sc.ngeom]; sc.ngeom += 1
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([0.045, 0, 0]), mz, np.eye(3).flatten(), np.array([1, 0.85, 0.3, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 1.0
@@ -181,4 +246,10 @@ for f, q in enumerate(qs):
     ff.stdin.write(np.concatenate(row, 1).tobytes())
 ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
+_q = np.stack(qs); _d = np.hypot(np.diff(_q[:, :, 0], axis=0), np.diff(_q[:, :, 2], axis=0)); _d[_d > 0.5] = 0  # (a restart's jump left out)
+print('ground speed over the clip, m/s:', [round(float(x), 2) for x in _d.sum(0) / (len(qs) / 30)])
 if a.face and arms: print(f'told to turn up to {a.face_rate} rad/s; seconds until within 10 degrees of facing the target:', [round(float(x), 2) for x in FACED])
+if arms:
+    _a = np.stack(aws); print('steepest target drawn, degrees up or down, a panel:', [round(float(x), 1) for x in np.degrees(np.arcsin(np.clip(np.abs(_a[:, :, 1]), 0, 1))).max(0)])
+print('turned from the way it started, degrees, a panel: furthest', [round(float(x) * 180 / math.pi, 1) for x in DRIFT[0]], 'on average', [round(float(x) * 180 / math.pi, 1) for x in DRIFT[1]])
+if a.follow_line: print('off its line, cm, a panel: furthest', [round(float(x) * 100, 1) for x in OFFL[0]], 'on average', [round(float(x) * 100, 1) for x in OFFL[1]])

@@ -52,7 +52,7 @@ class Agent(nn.Module):
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
-    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted', 'sight')
+    KEYS = ('len', 'fell', 'verr', 'werr', 'ret', 'cot', 'still', 'vcmd', 'effort', 'ankle', 'heel', 'head', 'angmom', 'crossed', 'kind', 'level', 'support', 'herr', 'depth', 'push', 'stuck', 'armed', 'pistol', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted', 'sight', 'lean', 'leant')
 
     def __init__(self, keep=4000):
         self.keep, self.d = keep, {k: [] for k in self.KEYS}
@@ -78,7 +78,7 @@ class Episodes:
                     aim=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
                     stock=(lambda m: float(np.mean(np.array(self.d['stock'])[m])) if m.any() else float('nan'))((np.array(self.d['armed']) > 0.5) & (np.array(self.d['pistol']) < 0.5)),
                     shots_s=float(np.sum(self.d['shots']) / max(np.sum(self.d['wanted']), 1e-6)), hit_rate=float(np.sum(self.d['hits']) / max(np.sum(self.d['shots']), 1.0)),
-                    hits_s=float(np.sum(self.d['hits']) / max(np.sum(self.d['wanted']), 1e-6)), unasked=float(np.mean(self.d['unasked'])), sight=float(np.sum(self.d['sight']) / max(np.sum(self.d['wanted']), 1e-6) * 100),
+                    hits_s=float(np.sum(self.d['hits']) / max(np.sum(self.d['wanted']), 1e-6)), unasked=float(np.mean(self.d['unasked'])), sight=float(np.sum(self.d['sight']) / max(np.sum(self.d['wanted']), 1e-6) * 100), lean=float(np.sum(self.d['lean']) / max(np.sum(self.d['leant']), 1e-6) * 57.3),
                     aim_p=(lambda m: float(np.mean(np.array(self.d['aim'])[m])) if m.any() else float('nan'))(np.array(self.d['pistol']) > 0.5),
                     fall_armed=(lambda m: float(np.mean(F[m])) if m.any() else float('nan'))(np.array(self.d['armed']) > 0.5),
                     crossed={int(k): float(np.mean(np.array(self.d['crossed'])[np.array(self.d['kind']) == k])) for k in set(self.d['kind'])})
@@ -185,7 +185,7 @@ def main():
     newlog = not os.path.exists(os.path.join(out, 'metrics.csv'))
     log = open(os.path.join(out, 'metrics.csv'), 'a', newline=''); w = csv.writer(log)
     cols = ['update', 'steps', 'minutes', 'stage', 'assist', 'sps', 'episodes', 'len_s', 'fall', 'surv10', 'surv20', 'verr', 'werr', 'ret', 'cot', 'std', 'kl', 'lr', 'vloss', 'sym', 'r_vel', 'r_clock',
-            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg', 'stock_cm', 'shots_s', 'hit_rate', 'hits_s', 'unasked_s', 'tol_level', 'sight_cm', 'kick']
+            'energy_k', 'effort', 'ankle', 'heel', 'head', 'angmom', 'support', 'level', 'crossed', 'herr', 'herr_deep', 'fall_crouch', 'push', 'head_tilt', 'limits', 'stuck', 'aim_deg', 'fall_armed', 'legs', 'pose', 'aim_pistol_deg', 'stock_cm', 'shots_s', 'hit_rate', 'hits_s', 'unasked_s', 'tol_level', 'sight_cm', 'kick', 'lean_deg']
     if newlog: w.writerow(cols)
     t0 = time.time()
     print(f'walker: {N} envs x {S} steps, obs {env.OBS}, act {env.ACT}, stage {stage} ({STAGES[stage]["name"]}), assist {assist:.2f}', flush=True)
@@ -312,7 +312,7 @@ def main():
         row += [round(sm[k], 4) for k in ('herr', 'herr_deep', 'fall_crouch')] if sm else [''] * 3
         row += [round(float(env.plevel.mean()) * STAGES[stage].get('push', 0), 3), round(rl / S, 4), round(rm / S, 4)]
         row += [round(sm[k], 4) for k in ('stuck', 'aim', 'fall_armed', 'legs', 'pose', 'aim_p', 'stock', 'shots_s', 'hit_rate', 'hits_s', 'unasked')] if sm else [''] * 11
-        row += [round(float(env.tlevel[env.armed].mean()), 3) if env.armed.any() else ''] + [round(sm['sight'], 2) if sm else '', round(env.kick, 3)]
+        row += [round(float(env.tlevel[env.armed].mean()), 3) if env.armed.any() else ''] + [round(sm['sight'], 2) if sm else '', round(env.kick, 3), round(sm['lean'], 2) if sm else '']
         w.writerow(row); log.flush()
         if update % 5 == 0 or note:
             print(f'update {update} {total / 1e6:.0f}M {mins:.1f}m stage {stage} assist {assist:.2f} {sps / 1e3:.0f}k sps | ' +
@@ -322,7 +322,7 @@ def main():
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
                   (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') +
-                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' + (f' | eye off sights {sm["sight"]:.1f}cm kick {env.kick:.2f}' if STAGES[stage].get("sights") else '') if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
+                  (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' + (f' | eye off sights {sm["sight"]:.1f}cm kick {env.kick:.2f}' if STAGES[stage].get("sights") else '') + (f' | lean off {sm["lean"]:.1f}d' if STAGES[stage].get("lean") else '') if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)

@@ -31,7 +31,7 @@ export const MjBody = (() => {
     hand: { j: [['x', [-60, 60]], ['z', [-30, 30]]], m: [[30, 1.5, 12], [30, 1.5, 12]] },
     thigh: { ball: 125, m: [[1000, 60, 320]] },
     shin: { j: [['x', [-150, 0]]], m: [[1000, 60, 320]] },
-    foot: { j: [['x', [-45, 25]], ['z', [-20, 20]]], m: [[600, 30, 200], [300, 20, 100]] },
+    foot: { j: [['x', [-45, 45]], ['z', [-20, 20]]], m: [[600, 30, 200], [300, 20, 100]] },
   };
   // the order of the bones (and so of the joints and motors): the trunk, then left and right arms, then legs
   const ORDER = [['spine', ''], ['chest', ''], ['neck', ''], ['uarm', 'L'], ['farm', 'L'], ['hand', 'L'], ['uarm', 'R'], ['farm', 'R'], ['hand', 'R'],
@@ -43,6 +43,12 @@ export const MjBody = (() => {
   const WALKER: any = {
     toes: true,
     legs: true,
+    // (the forearm set half a turn round the upper arm's length: with the shoulder unturned the elbow then bends the hand
+    // forward, as a person's does. The rig, and the suspect's body, bend it back and reach forward by rolling the shoulder
+    // half a turn, which left the walker's upper arms turned 140-165 degrees to hold a gun and its free forearms bent
+    // behind it. The forearm's and hand's frames are the rig's as before when the upper arm's is the rig's turned back
+    // half a turn about y: the walker's shoulder = the rig's shoulder x Ry(-180 degrees).)
+    armRoll: true,
     // (a rifle in the right hand where the game's rifle animations hold it (gym/runs/clips/rifle.json), its forend for the
     // left hand; the gym sets each walker's gun mass, none for the unarmed, and switches the two-hand hold)
     gun: { pos: [-0.00077, -0.03015, 0.08494], quat: [0.2394, 0.1814, 0.29961, 0.90555], kg: 3, support: [-0.01, -0.028, -0.39], muzzle: [0, 0, -0.65] },
@@ -81,7 +87,7 @@ export const MjBody = (() => {
   // o: { scale, timestep, bones, toes (as joints(), WALKER has both), floorY (the floor plane's height: 0; a level whose own floors are among
   //      its boxes puts it out of the way), boxes (the level's boxes near them: { cx, cz, hx, hz, y0, h }), gun: { pos, quat (in the
   //      right hand's frame, w x y z), kg, support (the forend, in the gun's frame), palm (the point of the left hand that holds
-  //      it, in the hand's frame: none, 3.5 cm down it), muzzle }, pistol (a second gun in the right hand: { pos, quat, kg, support (for the left hand: a second two-hand hold, with a gun), muzzle }), legs (contacts between the left and right legs) }
+  //      it, in the hand's frame: none, 3.5 cm down it), muzzle }, pistol (a second gun in the right hand: { pos, quat, kg, support (for the left hand: a second two-hand hold, with a gun), muzzle }), legs (contacts between the left and right legs), armRoll (the forearm half a turn round the upper arm's length: WALKER) }
   function xml(o: any = {}) {
     const s = o.scale || 1, n = (v: number) => +(v * s).toFixed(4), v3 = (x: number, y: number, z: number) => `${n(x)} ${n(y)} ${n(z)}`, f4 = (a: number[]) => a.map((v: number) => +v.toFixed(5)).join(' ');
     const J = joints(o), jn = (b: string, sd: string) => J.filter((j) => j.bone === b + sd).map((j) => (j.type === 'ball' ? `<joint name="${j.name}" type="ball" range="0 ${j.range}"/>` : `<joint name="${j.name}" axis="${AX[j.axis]}" range="${j.lo} ${j.hi}"/>`)).join('');
@@ -103,7 +109,7 @@ ${pi.support ? `
       // (the shoulder where the rig's is, js/rig.ts mkArm; rolled forward as the rig's arm reaches: js/mjsuspect.ts follow)
       return `<body name="uarm${sd}" pos="${v3(sx * 0.2, 0.225, 0)}">${jn('uarm', sd)}
           <geom type="capsule" fromto="0 0 0 0 ${n(-UARM)} 0" size="${n(0.05)}" mass="${KG.uarm}"/>
-          <body name="farm${sd}" pos="0 ${n(-UARM)} 0">${jn('farm', sd)}
+          <body name="farm${sd}" pos="0 ${n(-UARM)} 0"${o.armRoll ? ' quat="0 0 1 0"' : ''}>${jn('farm', sd)}
             <geom type="capsule" fromto="0 0 0 0 ${n(-FARM)} 0" size="${n(0.042)}" mass="${KG.farm}"/>
             <body name="hand${sd}" pos="0 ${n(-FARM)} 0">${jn('hand', sd)}
               <geom type="box" pos="0 ${n(-0.05)} 0" size="${n(0.034)} ${n(0.05)} ${n(0.018)}" mass="${KG.hand}"/>
