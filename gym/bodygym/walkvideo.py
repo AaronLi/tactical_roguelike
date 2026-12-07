@@ -21,7 +21,7 @@ import torch
 from .walkgpu import WalkGpuEnv, DT
 from .terrain import KINDS
 from .walkppo import Agent
-from .mjgpu import qrot
+from .mjgpu import qrot, qconj
 from .ppo_mj import TorchNorm
 
 DIRS = {'forward': (0, 0, -1), 'back': (0, 0, 1), 'left': (-1, 0, 0), 'right': (1, 0, 0)}  # (as bodygym/walkpush.py's)
@@ -38,6 +38,7 @@ ap.add_argument('--tiles', default='')
 ap.add_argument('--depths', default='', help='a crouch depth a panel (0-1), held')
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
+ap.add_argument('--face', type=int, default=0, help='1: with --arms, each panel is told to turn (its turn command, up to 1.5 rad/s) until it faces its aim; the aim it is given is kept within 70 degrees of its facing, the line drawn is the target')
 ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears on the chest (WalkGpuEnv stock, a trial)")
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--w', type=int, default=480)
@@ -53,7 +54,7 @@ tiles = [(KINDS.index(t.split(':')[0]), int(t.split(':')[1])) for t in a.tiles.s
 if tiles: stage = 3; speeds = [speeds[0]] * len(tiles)
 depths = [float(x) for x in a.depths.split(',')] if a.depths else []
 pushes = [p.split(':') for p in a.pushes.split(',')] if a.pushes else []
-arms = [(x.split(':') + ['0', '0', ''])[:4] for x in a.arms.split(',')] if a.arms else []
+arms = [(x.split(':') + ['0', '0'])[:3] + x.split(':')[3:4] + [''] * (len(x.split(':')) < 4) for x in a.arms.split(',')] if a.arms else []
 K = max(len(speeds), len(depths), len(pushes), len(arms))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
@@ -72,6 +73,18 @@ CM = torch.tensor(cmds if cmds else [[v, 0.0, 0.0] for v in speeds], device='cud
 def hold():
     env.cmd[:] = CM; env.still[:] = (CM.abs().sum(-1) == 0).float()
     env.freq[:] = 0.75 + 0.2 * torch.hypot(CM[:, 0], CM[:, 1]) + 0.1 * CM[:, 2].abs(); env.tcmd[:] = 10 ** 6
+TGT = torch.zeros(K, 3, device='cuda')
+def face():
+    """The turn command that brings the heading round to the aim (as the game would turn a suspect to its target)."""
+    _, yq = env._heading()
+    v = qrot(qconj(yq), TGT); ya = torch.atan2(v[:, 0], -v[:, 2]); err = -ya
+    # (the aim the policy is given: the target, no further than 70 degrees off the way it faces: training never asks
+    # for more than 80, and the env draws a new aim past that)
+    yc = ya.clamp(-1.22, 1.22); pc = torch.asin(v[:, 1].clamp(-1, 1))
+    env.aimw[:] = qrot(yq, torch.stack([yc.sin() * pc.cos(), pc.sin(), -yc.cos() * pc.cos()], -1)); env.taim[:] = 10 ** 6
+    tr = torch.where(err.abs() < 0.05, torch.zeros_like(err), (2.0 * err).clamp(-1.5, 1.5)) * env.armed.float()
+    env.cmd[:, 2] = CM[:, 2] + tr; env.still[:] = (env.cmd.abs().sum(-1) == 0).float()
+    env.freq[:] = 0.75 + 0.2 * torch.hypot(CM[:, 0], CM[:, 1]) + 0.1 * env.cmd[:, 2].abs()
 def arm(idx):
     """Each panel's weapon and aim (the aim set off the way it faces now)."""
     if not arms: return
@@ -80,8 +93,10 @@ def arm(idx):
         env.arm([i], w, recoil=float(arms[i][3]) / env.kick if arms[i][3] else None)  # (a 4th number: a shot's impulse, N s)
         _, yq = env._heading()
         env.aimw[i] = qrot(yq[i:i + 1], torch.tensor([[math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)]], device='cuda'))[0]
+        TGT[i] = env.aimw[i]
     env.taim[:] = 10 ** 6
 hold(); arm(range(K))
+if a.face and arms: face()
 obs = env._observe(noise=False)
 T = int(a.seconds / DT)
 qs, aws, falls, wants, fires = [], [], [0] * K, [], []
@@ -91,6 +106,7 @@ with torch.no_grad():
     for t in range(T):
         if depths: env.depth[:] = torch.tensor(depths, device='cuda')
         if cmds and not tiles: hold()
+        if a.face and arms: face()
         if pushes and t >= 120 and (t - 120) % 180 == 0:
             dv = torch.tensor([[float(m) * x for x in DIRS[dr]] for _, dr, m in pushes], device='cuda')
             env.shove(torch.arange(K, device='cuda'), dv, torch.tensor([BODIES.index(b) for b, _, _ in pushes], device='cuda'), torch.full((K,), 6, device='cuda'))
@@ -104,8 +120,9 @@ with torch.no_grad():
             env.qpos[done, 3:7] = torch.tensor([1.0, 0, 0, 0], device='cuda'); hold(); arm(done.nonzero().squeeze(-1).tolist())
             obs = env._observe(noise=False)
         env.taim[:] = 10 ** 6
+        if a.face and arms: face(); obs = env._observe(noise=False)  # (the aim as fed from here on)
         if t % 2 == 1 or not shoot: wants.append(env.want.cpu().numpy().copy()); fires.append(fired.cpu().numpy().copy()); fired.zero_()
-        if t % 2 == 0: qs.append(env.qpos.cpu().numpy().copy()); aws.append(env.aimw.cpu().numpy().copy())
+        if t % 2 == 0: qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
 xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker.xml')).read()
