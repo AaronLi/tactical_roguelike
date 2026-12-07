@@ -152,7 +152,7 @@ const OP_LIGHT: u32 = 6; // id, kind (1 point, 2 spot, 3 directional), layer, r 
 const OP_LIGHT_DROP: u32 = 7; // id
 const OP_JOINT: u32 = 8; // id, world matrix (16): a bone (js/bevyview.ts: three's bone's world matrix, as the skin's formula wants it)
 const OP_JOINT_DROP: u32 = 9; // id
-const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off)
+const OP_POST: u32 = 10; // the fisheye's strength (0 off), the frame's aspect, the blur's step across and down (uv; 0 off), the blur on the level's camera (1: a focused layer drawn sharp with the hands)
 const HEAT_MAT: u32 = 15_000_000; // (the heat picture's materials, HEAT_MAT + 0..10: js/bevyview.ts)
 const OP_VIEW: u32 = 13; // a view (js/render.ts drawView): the target's texture's id, its width, height, world matrix (16), fov, aspect, near, far
 const OP_SCOPE: u32 = 12; // the scope's camera: on, world matrix (16), fov, near, far, the fog's stretch (src/scope.rs)
@@ -171,6 +171,7 @@ pub struct LgParams {
     misc: Vec4,
     lamp: Vec4,
     flags: Vec4,
+    fx: Vec4,
 }
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct Lg {
@@ -233,7 +234,7 @@ type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
 #[derive(Clone)]
 enum MatH {
     Std(Handle<StandardMaterial>),
-    Lg(Handle<LgMat>, Vec4),
+    Lg(Handle<LgMat>, [Vec4; 2]),
     Heat(Handle<HeatMat>),
     Pip(Handle<PipMat>),
     Sh(Handle<ShMat>),
@@ -871,7 +872,9 @@ impl Host {
             ..default()
         };
         if lit {
-            let flags = Vec4::new(p[24], p[25], p[26], p.get(27).copied().unwrap_or(0.0)); // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit)
+            let g = |i: usize| p.get(i).copied().unwrap_or(0.0);
+            // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit; then bumps a metre, their depth, the relief's turn, the roughness in the normal map)
+            let flags = [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31))];
             let ext = self.lg_ext(flags);
             let world = self.app.world_mut();
             let mut mats = world.resource_mut::<Assets<LgMat>>();
@@ -933,7 +936,7 @@ impl Host {
     /// The grid's numbers (Lg's grid, size, band, ao, misc, lamp: 24).
     pub fn grid_params(&mut self, p: &[f32]) {
         let v = |i: usize| Vec4::new(p[i], p[i + 1], p[i + 2], p[i + 3]);
-        let np = LgParams { grid: v(0), size: v(4), band: v(8), ao: v(12), misc: v(16), lamp: v(20), flags: Vec4::ZERO };
+        let np = LgParams { grid: v(0), size: v(4), band: v(8), ao: v(12), misc: v(16), lamp: v(20), flags: Vec4::ZERO, fx: Vec4::ZERO };
         if np == self.store.grid.p {
             return;
         }
@@ -943,7 +946,7 @@ impl Host {
     /// The people's capsules (LgCaps: 49 × 2 texels of 4 floats, rows a then b), when they've changed.
     pub fn grid_caps(&mut self, p: &[f32]) {
         if self.store.grid.caps.is_none() {
-            let _ = self.lg_ext(Vec4::ZERO); // (the image made)
+            let _ = self.lg_ext([Vec4::ZERO; 2]); // (the image made)
         }
         let img = self.store.grid.caps.clone().unwrap();
         self.store.grid.caps_ver += 1;
@@ -1013,18 +1016,21 @@ impl Host {
                     }
                 }
                 OP_POST => {
-                    let a = &ops[i..i + 4];
-                    i += 4;
+                    let a = &ops[i..i + 5];
+                    i += 5;
                     let (c0, c1) = (self.store.cams[0], self.store.cams[1]);
                     let world = self.app.world_mut();
                     let mut e0 = world.entity_mut(c0);
                     if a[0] > 0.0 { e0.insert(Fish { p: Vec4::new(a[0], a[1], 0.0, 0.0) }); } else { e0.remove::<Fish>(); }
-                    let mut e1 = world.entity_mut(c1);
-                    
+                    // (the blur on the hands' camera, after them: the whole frame; or, focused, on the level's, the hands' camera then
+                    // drawing the focused layer sharp over it)
+                    let (on, off) = if a[4] > 0.5 { (c0, c1) } else { (c1, c0) };
+                    world.entity_mut(off).remove::<(BlurH, BlurV)>();
+                    let mut eb = world.entity_mut(on);
                     if a[2] > 0.0 {
-                        e1.insert((BlurH { p: Vec4::new(a[2], 0.0, 0.0, 0.0) }, BlurV { p: Vec4::new(0.0, a[3], 0.0, 0.0) }));
+                        eb.insert((BlurH { p: Vec4::new(a[2], 0.0, 0.0, 0.0) }, BlurV { p: Vec4::new(0.0, a[3], 0.0, 0.0) }));
                     } else {
-                        e1.remove::<(BlurH, BlurV)>();
+                        eb.remove::<(BlurH, BlurV)>();
                     }
                 }
                 OP_NV => {
@@ -1135,7 +1141,7 @@ impl Host {
 
 impl Host {
     /// A lit material's grid part: the grid as it is now, this material's flags.
-    fn lg_ext(&mut self, flags: Vec4) -> Lg {
+    fn lg_ext(&mut self, flags: [Vec4; 2]) -> Lg {
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
         let g = &mut self.store.grid;
@@ -1156,11 +1162,11 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        Lg { p: LgParams { flags, ..g.p }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), caps: g.caps.clone().unwrap() }
+        Lg { p: LgParams { flags: flags[0], fx: flags[1], ..g.p }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), caps: g.caps.clone().unwrap() }
     }
     /// Every lit material given the grid as it is now (its textures replaced, or its numbers changed).
     fn lg_refresh(&mut self) {
-        let lits: Vec<(Handle<LgMat>, Vec4)> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
+        let lits: Vec<(Handle<LgMat>, [Vec4; 2])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
         if lits.is_empty() {
             return;
         }

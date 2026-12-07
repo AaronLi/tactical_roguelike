@@ -50,7 +50,7 @@ export const BevyView = {
   canvas: null as HTMLCanvasElement | null,
   three: null as THREE.WebGLRenderer | null, // (three's renderer, still made: what the objects' onBeforeRender hooks are given)
   frameNo: 0,
-  post: [0, 1, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down; js/render.ts drawBevy)
+  post: [0, 1, 0, 0, 0] as number[], // (the passes over the frame: the fisheye's strength, the aspect, the blur's step across and down, the blur on the level's frame alone (a focused layer over it); js/render.ts drawBevy)
   scope: null as null | { m: ArrayLike<number>; fov: number; near: number; far: number; k: number }, // (the scope's camera: js/render.ts _renderPip)
   nv: null as null | { u: number[]; ir: number[] | null; heat: [THREE.Mesh, number][] | null; spots: number[][] | null }, // (night vision: js/nightvision.ts bevy)
   _nvOff: new Float32Array(45),
@@ -252,9 +252,9 @@ export const BevyView = {
       if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
       const k = slot !== undefined ? -1 - slot : tint!.getHex();
       mi = tm.get(k);
-      if (!mi) { mi = { id: this._next++, p: new Float32Array(28), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
-    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(28), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
-    const p = new Float32Array(28), maps = new Int32Array(5);
+      if (!mi) { mi = { id: this._next++, p: new Float32Array(32), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
+    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(32), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    const p = new Float32Array(32), maps = new Int32Array(5);
     const c = m.color || { r: 1, g: 1, b: 1 };
     p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = (m.transparent ? m.opacity : 1) * (alpha === undefined ? 1 : alpha);
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
@@ -278,11 +278,16 @@ export const BevyView = {
     const kind = MatKind.of(m), d = m.defines || {};
     // (and the kinds on top of lit, p[27]: a ship's merged meshes' own roughness, metalness and glow per vertex (pbrVertex: upload
     // packs them), an asteroid's hard light (rockLit))
-    if ((kind === 'lit' || kind === 'litNoEnv' || kind === 'pbrVertex' || kind === 'rockLit') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; p[27] = kind === 'pbrVertex' ? 1 : kind === 'rockLit' ? 2 : 0; }
+    if ((kind === 'lit' || kind === 'litNoEnv' || kind === 'pbrVertex' || kind === 'rockLit') && !m.isMeshBasicMaterial) { p[23] = 1; p[24] = 'LG_PAINT' in d ? 1 : 0; p[25] = 'LG_GRIME' in d ? 1 : 0; p[26] = m.isMeshStandardMaterial ? 1 : 0; p[27] = kind === 'pbrVertex' ? 1 : kind === 'rockLit' ? 2 : 0;
+      // (and its defines that shape the surface, p[28..31]: small bumps a metre (LG_BUMP), how deep (LG_BUMP_D), a relief's turn of the
+      // grid's light (LG_NDIFF), the roughness in the normal map's alpha (LG_RGH_NA): js/lightgrid.ts)
+      if ('LG_BUMP' in d) { p[28] = +d.LG_BUMP; p[29] = +(d.LG_BUMP_D ?? 0); }
+      if ('LG_NDIFF' in d) p[30] = +d.LG_NDIFF;
+      if ('LG_RGH_NA' in d && m.normalMap) p[31] = 1; }
     maps[0] = this.tex(m.map); maps[1] = this.tex(m.emissiveMap); maps[2] = this.tex(m.roughnessMap || m.metalnessMap);
     maps[3] = this.tex(m.normalMap); maps[4] = this.tex(m.aoMap);
     let same = mi.sent;
-    if (same) for (let i = 0; i < 28; i++) if (p[i] !== mi.p[i]) { same = false; break; }
+    if (same) for (let i = 0; i < 32; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
     if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
     if (m.map && this._views.has(m.map)) this._viewMats.add(mi.id); else this._viewMats.delete(mi.id);
@@ -404,7 +409,9 @@ export const BevyView = {
   _lights: new Map<number, number>(),
   IR_ID: 16000000, // (the goggles' IR illuminator's light: an id the counter won't reach)
   // passes: the scenes to draw, each from its camera, in order (0: the level, 1: the hands over it, their depth their own)
-  draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera }[], size: { x: number; y: number }) {
+  // (a pass with `into` adds what its camera sees in `mask`'s layers to that pass's drawing, no camera of its own nor lights: the focused
+  // layer drawn with the hands, js/render.ts drawBevy)
+  draw(passes: { scene: THREE.Scene; cam: THREE.PerspectiveCamera; into?: number; mask?: THREE.Layers }[], size: { x: number; y: number }) {
     if (!this.host) return;
     if (!this.ready) { this.ready = this.host.poll(); if (!this.ready) return; console.log('[bevy] renderer ready'); }
     const t0 = performance.now();
@@ -414,7 +421,7 @@ export const BevyView = {
     this.host.resize(size.x, size.y);
     const m = this._m || (this._m = new THREE.Matrix4()), m2 = this._m2 || (this._m2 = new THREE.Matrix4());
     const r = this.three;
-    this.put(10, this.post[0], this.post[1], this.post[2], this.post[3]);
+    this.put(10, this.post[0], this.post[1], this.post[2], this.post[3], this.post[4] || 0);
     // night vision: its numbers (OP_NV, wasm/bevyrender/src/nv.rs), its IR illuminator a spotlight on the level (three's lgNv: diffuse ×
     // w × the cone / (1 + r²), a three light of w·π; its cone's soft half to about 0.35 rad of 0.5)
     const NVU = this.nv;
@@ -424,16 +431,16 @@ export const BevyView = {
       this.put(6, this.IR_ID, 2, 0, 1, 1, 1, w * Math.PI, x, y, z, dx, dy, dz, 18, 2, 0.5, 0.3, 0);
       this._lights.set(this.IR_ID, this.frameNo);
     }
-    passes.forEach((ps, layer) => {
-      const { scene, cam } = ps;
+    passes.forEach((ps, pi) => {
+      const { scene, cam } = ps, layer = ps.into ?? pi, lays = ps.mask || cam.layers, extra = ps.into !== undefined;
       if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
       if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
       const amb = [0, 0, 0];
       const visit = (o: any) => {
         if (!o.visible) return;
-        const inLayer = o.layers.test(cam.layers);
+        const inLayer = o.layers.test(lays);
         if (inLayer) {
-          if (o.isLight) this.light(o, layer, amb);
+          if (o.isLight) { if (!extra) this.light(o, layer, amb); }
           else if (o.isMesh) this.drawMesh(o, scene, cam, layer, m, m2, r);
           else if (o.isSprite || o.isPoints || o.isLine) this.drawFx(o, scene, cam, layer, r);
         }
@@ -441,6 +448,7 @@ export const BevyView = {
         for (let i = 0; i < ch.length; i++) visit(ch[i]);
       };
       visit(scene);
+      if (extra) return;
       // the camera: its matrix, its lens, the background, the fog, the ambient light (three's irradiance / π: Bevy's ambient is
       // multiplied by the albedo as it is, three's goes through Lambert's 1/π)
       const bg: any = scene.background, fog: any = scene.fog;

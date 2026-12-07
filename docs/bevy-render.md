@@ -52,13 +52,18 @@ Each pass is a Bevy `FullscreenMaterial` (a component on a camera while the pass
 | Pass | Camera | As three's |
 |---|---|---|
 | Fisheye (`fish.wesl`) | the level's | js/postfx.ts fishSetup: the barrel, `0.3 × fk`, eased in as fishBegin does |
-| Blur, across then down (`blur_h.wesl`, `blur_v.wesl`) | the hands' (the whole frame) | _blurPasses: 13 taps; three's are 1.5 texels apart at half size, these 3 pixels apart at full |
+| Blur, across then down (`blur_h.wesl`, `blur_v.wesl`) | the hands' (the whole frame); focused, the level's | _blurPasses: 13 taps; three's are 1.5 texels apart at half size, these 3 pixels apart at full |
 | Tone curve (`tone.wesl`) | the hands', last | js/tone.ts bpTone, once over the frame (three applies it in each material's shader) |
 
 With MSAA, the hands' camera starts from the multisampled texture, so a pass on the level's camera is kept only by the MSAA
 write-back, which copies the level's finished frame back in before the hands draw. That's in `bevy_post_process`: the crate turns
 the feature on for it alone (`PostProcessPlugin` is left out of the default plugins; `MsaaWritebackPlugin` is added by itself).
 Without it the fisheye and the outlines were lost under MSAA.
+
+**The focused layer** (`R.focusBlur`: the sensor station's hologram, js/space.ts) is drawn sharp over the blurred room. Three draws
+layer 6 after the blur, over everything. Here the blur moves to the level's camera (OP_POST's fifth number), and the hands' camera
+draws layer 6 with the hands (a pass with `into: 1` and a layer mask, js/bevyview.ts `draw`). So the hands stay sharp too, and
+they and the hologram share one depth buffer.
 
 ## The evidence outlines
 
@@ -149,17 +154,62 @@ light and on the fill (`diffuse_occlusion`); the residents' paint (`LG_PAINT`); 
 The grid's textures (light and direction as half floats, the paint, the occlusion) and its numbers are sent when they change;
 every lit material is then given them again. A door opening rewrites the light textures every frame while it moves.
 
-Not ported yet: the lamps' highlight and the people's shadows (lgTop, lgCap*), a gun's own
-occlusion (aOcc), small bumps (LG_BUMP), a mark's relief (LG_NDIFF), the room's reflection (lgEnv*).
+The rest of js/lightgrid.ts:
+
+- **The lamps' highlight.** The cell's four lamps from `lgTop` each give three's GGX highlight.
+- **The people's shadows.** Their capsules (js/entshadows.ts) go in a 49×2 float texture that a render system rewrites in place
+  each frame (`LgCaps`, `RenderQueue::write_texture`), so no material is rebuilt. They draw only on the level's pass: the hands'
+  camera has its near plane 0.999 times the level's, and the shader tells the two apart by it.
+- **A gun's own occlusion** (aOcc) goes in the vertex colour's alpha.
+- **The material's defines** come in a second vec4 (`fx`):
+  - small bumps (`LG_BUMP`, `LG_BUMP_D`: noise on the plane the surface faces, the normal tipped by screen derivatives, in world
+    space);
+  - a mark's relief turning the grid's light (`LG_NDIFF`);
+  - the deck's roughness in its normal map's alpha (`LG_RGH_NA`).
+
+The space kinds take the same material, told apart by `flags.w`:
+
+- **pbrVertex** (a ship's merged meshes): roughness and metalness in the second UV's x (metal × 1024 + rough, as 1024ths), the
+  glow in the first UV and the second's y (js/bevyview.ts upload).
+- **rockLit** (asteroids): the fill ×0.06, no grid.
+
+Wind cloth (js/wind.ts, moved on the CPU) has its geometry sent again each frame.
+
+Not ported yet: the room's reflection (lgEnv*, the probes).
+
+## The game's own shaders (`src/sh.rs`, `src/sh.wesl`)
+
+A ShaderMaterial tagged `userData.bevy = '<program>'` is drawn by one Bevy material, `ShMat`. It has 16 vec4s of numbers (each
+program's own, packed by js/bevyview.ts `SH_PROGS`), four textures, and a key for blending, depth, sides and vertex layout. The
+programs:
+
+| Program | Three's | Notes |
+|---|---|---|
+| window | js/furnmesh.ts, the city past a window | |
+| reticle | js/viewmodel.ts, a red dot's | clipped to the sight's glass (`bevyMask`), capped at 0.95 before un-toning; drawn last (`depth_bias`) |
+| cone | js/render.ts, a weapon light's beam | cut by its spotlight's shadow from Bevy's clustered lights (the light at the apex); additive in display space, converted assuming a 0.15 background |
+| streaks, rush | js/shipmodel.ts, the warp's lines | on the far plane when `bevySky` |
+
+Three's ShaderMaterials aren't toned and Bevy tones once in a pass, so each program un-tones what it outputs. Three's additive
+blends happen in display space; these are converted back to linear.
+
+Against three (scratch/bevy/ref): the window, the reticle, the beam's shadow cut and brightness, the warp streaks, the ship's
+merged meshes, a flag waving, and a boarded ship's airlock (its deck and screens) all match.
+
+Still different:
+
+- See-through things (smoke) look thicker. Bevy blends in linear light, three in display space.
+- The boarding airlock's ceiling glow.
 
 Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` and binds at `constants::MATERIAL_BIND_GROUP`.
 
 ## Not drawn yet (counted in `BevyView.skipped`)
 
-- **The game's own shaders.** These are three's ShaderMaterials (the sky, screens, the scope's picture, smoke and others) and the
-  rest of the `onBeforeCompile` patches: wind, the space kinds (pbrVertex, rockLit), and the light grid's remaining parts (below).
-- Render targets used as textures, environment maps, shadows of the people (js/entshadows.ts), the room's reflection (probes).
-- The passes: the focused layer (sharp over the blur).
+- **ShaderMaterials not tagged for `sh.wesl`.** The skip label lists their uniforms.
+- Render targets on materials other than the screens' (`texture: Me`: the hangar's and the highlights' pictures).
+- Environment maps and the room's reflection (probes).
+- The thermal sight's picture: it needs a heat camera from the scope.
+- `renderOrder` in general.
 
 ## First run (2026-12-06, headless, software rendering)
 

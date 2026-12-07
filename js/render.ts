@@ -1721,7 +1721,9 @@ export const R = {
     P.fk = (P.fk || 0) + ((this.fisheye && Gm && Gm.phase === 'level' ? 1 : 0) - (P.fk || 0)) * 0.12;
     const fish = P.fk > 0.01 ? 0.3 * P.fk : 0;
     const blur = !fish && (!!this._forceBlur || this.focusBlur || (Gm && (Gm.invOpen || Gm.shopOpen))) ? (this.focusBlur ? Math.max(0.05, this.focusAmt) : 1) : 0;
-    BevyView.post = [fish, dbs.x / Math.max(1, dbs.y), blur * 3 / Math.max(1, dbs.x), blur * 3 / Math.max(1, dbs.y)];
+    // (focused (the sensor station's hologram): its layer (6) drawn with the hands, sharp, the blur on the level's frame under them)
+    const focus = !!blur && this.focusBlur;
+    BevyView.post = [fish, dbs.x / Math.max(1, dbs.y), blur * 3 / Math.max(1, dbs.x), blur * 3 / Math.max(1, dbs.y), focus ? 1 : 0];
     const ek = this.eyeLight();
     for (const [l, k] of this.vmLights) l.intensity = k * ek;
     EntShadows.frame(this.scene, this.camera.position); // (the people's shadows: js/entshadows.ts, the light grid's shader's)
@@ -1734,7 +1736,9 @@ export const R = {
     const pip = this.vm && this.vm.visible && this.vm.userData.pip, live = this.pipLive || 0;
     if (pip) { pip.mat.uniforms.live.value = THREE.MathUtils.smoothstep(live, 0.35, 0.8); if (live > 0.35 && !pip.thermal) this._renderPip(pip); }
     this.levelBefore(); // (as drawLevel: the batches that draw what moves brought up to date, js/proxydraw.ts; the reflection's and the people's shadows' turns)
-    BevyView.draw([{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }], dbs);
+    const passes: any[] = [{ scene: this.scene, cam: this.camera }, { scene: this.vmScene, cam: this.camera }];
+    if (focus) { const fl = this._focusL || (this._focusL = new THREE.Layers()); fl.set(6); passes.push({ scene: this.scene, cam: this.camera, into: 1, mask: fl }); }
+    BevyView.draw(passes, dbs);
     this.levelAfter();
     LightGrid.on(false);
     this.renderer.info.autoReset = true;
@@ -1808,7 +1812,7 @@ export const R = {
   // lightPad), and three builds what's missing in the frame that first draws it, a stop of tens to hundreds of ms a shader on
   // Windows. So, in a level with nothing being warmed and no veil up: each new one logged with what it was built for (its kind,
   // the start of three's key for it, the scene's light counts then) and counted (shadersInPlay: js/profiler.ts context).
-  shadersInPlay: 0, shaderLog: [] as string[], focusBlur: false, focusAmt: 1, _forceBlur: null as boolean | null, // (the warm-up's one frame through the blur: warmStep)
+  shadersInPlay: 0, shaderLog: [] as string[], _focusL: null as THREE.Layers | null, focusBlur: false, focusAmt: 1, _forceBlur: null as boolean | null, // (the warm-up's one frame through the blur: warmStep)
   _sg: { n: 0, map: null as unknown },
   _shaderGuard() {
     const ps = (this.renderer.info.programs || []) as any[], Gm = ReplayEnv.Game, S = this._sg;

@@ -3,8 +3,9 @@
 // the occlusion (baked, or the plan's open share round the spot) on that light and the fill; the residents' paint; the grime.
 // The people's shadows (js/entshadows.ts: their capsules, lg_caps) and the lamps' highlight (each cell's four lamps and the lamps,
 // lg_top: each lamp a point light where it hangs, three's GGX), a gun's own occlusion (aOcc: in the vertex colours' alpha).
-// A port of the GLSL line for line where it's ported. Not yet: small bumps (LG_BUMP), a mark's relief (LG_NDIFF), the deck's roughness
-// in its normal map (LG_RGH_NA). (Night vision's illuminator is a light of Bevy's: js/bevyview.ts IR_ID.)
+// A surface's own small bumps (LG_BUMP), a mark's relief turning the grid's light (LG_NDIFF), the deck's roughness in its normal map's
+// alpha (LG_RGH_NA). A port of the GLSL line for line. (Night vision's illuminator is a light of Bevy's: js/bevyview.ts IR_ID.)
+import bevy_pbr::render::pbr_bindings;
 import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE};
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
@@ -21,6 +22,7 @@ struct Lg {
     misc: vec4<f32>,  // a floor's height, the lamps' highlight, the grime, the level's being drawn
     lamp: vec4<f32>,  // the lamps' rows' width, the first's row
     flags: vec4<f32>, // this material's: painted walls (LG_PAINT), grime (LG_GRIME), a standard material (1; Lambert, Phong 0), kind (0 lit, 1 pbrVertex, 2 rockLit)
+    fx: vec4<f32>,    // and: bumps a metre (LG_BUMP, 0 none), how deep (m), the relief's turn of the grid's light (LG_NDIFF, 0 none), roughness in the normal map's alpha (1)
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> lg: Lg;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var lg_light: texture_2d<f32>;
@@ -77,6 +79,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lgg = 1.0 - vocc * clamp(lg.ao.x, 0.0, 1.0); // (three's lgg: the grid's light; lgg2 the reflection everywhere and, with no grid, the fill)
     pbr_input.specular_occlusion *= lgg;
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
+    // the deck's roughness in its normal map's alpha (LG_RGH_NA: times the material's, 1 with it; js/levelview.ts _deckMaps)
+    @if(VERTEX_UVS_A && STANDARD_MATERIAL_NORMAL_MAP) {
+        if (lg.fx.w > 0.5) {
+            let nuv = (pbr_input.material.uv_transform * vec3(in.uv, 1.0)).xy;
+            pbr_input.material.perceptual_roughness *= textureSample(pbr_bindings::normal_map_texture, pbr_bindings::normal_map_sampler, nuv).a;
+        }
+    }
+    // A surface's own small bumps, no texture (LG_BUMP a metre, LG_BUMP_D deep; a gash's broken faces, js/damage.ts): the noise on the
+    // plane the surface most faces, the normal tipped by how it climbs across the pixel (three's bump mapping, from the screen's own
+    // derivatives; here in the world's frame, the view's turned: the same), faded out where a bump's smaller than a pixel or two
+    if (lg.fx.x > 0.0) {
+        let bn = normalize(in.world_normal);
+        let bp = in.world_position.xyz * lg.fx.x;
+        let b2 = select(select(bp.xy, bp.zy, abs(bn.x) > abs(bn.z)), bp.xz, abs(bn.y) > 0.6);
+        let bh = (lg_fbm(b2) + 0.45 * lg_fbm(b2 * 3.1 + 7.3)) * lg.fx.y * (1.0 - smoothstep(0.25, 0.7, length(fwidth(b2))));
+        let sx = dpdx(in.world_position.xyz);
+        let sy = dpdy(in.world_position.xyz);
+        let N0 = pbr_input.N;
+        let r1 = cross(sy, N0);
+        let r2 = cross(N0, sx);
+        let det = dot(sx, r1) * select(-1.0, 1.0, is_front);
+        let gr = sign(det) * (dpdx(bh) * r1 + dpdy(bh) * r2);
+        pbr_input.N = normalize(abs(det) * N0 - gr);
+    }
     // a ship's merged meshes (js/shipmodel.ts pbrVertex): each part's roughness, metalness and glow in its vertices (js/bevyview.ts
     // upload: uv_b.x the two as 1024ths (metal × 1024 + rough, each a step's middle), uv_b.y the glow's blue, uv its red and green)
     @if(VERTEX_UVS_A && VERTEX_UVS_B) {
@@ -189,7 +215,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // the grid's light on it (three adds it to the direct diffuse: the colour as it is, metal or not)
         if (L.a > 0.02) {
             let dir = D.rgb / L.a;
-            let turn = clamp(0.5 + 0.5 * dot(n, dir), 0.0, 1.0);
+            // (a mark's relief, a gash's bumps (LG_NDIFF): turned by them that many times over, as if lit from above: the room's light
+            // comes from all round, a dent tipped any way would only darken; it's the lamps overhead that show its shape)
+            var turn = clamp(0.5 + 0.5 * dot(n, dir), 0.0, 1.0);
+            if (lg.fx.z > 0.0) { turn = clamp(0.5 + 0.5 * dot(n, dir) + lg.fx.z * 0.5 * dot(pbr_input.N - n, normalize(dir + vec3(0.0, 1.5, 0.0))), 0.0, 1.0); }
             // The four lamps that light this cell most, for the people's shadows and the lamps' highlight: the four cells round the
             // spot, each by how near it is (wall cells left out), each lamp once by its share of them
             let want_spec = lg.flags.z > 0.5 && lg.misc.y > 0.0;
