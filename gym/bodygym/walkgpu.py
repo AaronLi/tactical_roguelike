@@ -148,7 +148,7 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
           # it stands): on the flat, unarmed, each start a limp body dropped any way up from 1.05-1.25 m and left 1.3-1.8 s to
           # come to rest (one start in ten standing); no fall ends an episode (8 s); the reward: the head and the pelvis
           # up, the chest and the pelvis upright, and once standing, still
-          dict(name='get up', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=True, terrain=False, getup=True, twist=True, pose=True, hip=True)]
+          dict(name='get up', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=True, terrain=False, getup=True, twist=True, pose=True, hip=True, weak=0.5)]
 # 14: the walker on the hip body (js/mjbody.ts WALKER_HIP: the hip three hinges with a person's ranges, the ankle 20
 # degrees up), as stage 12, seen and driven as the ball-hip walker was (hipcompat), so walk24 carries over
 STAGES.append(dict(STAGES[12], name='new body', hip=True, hipcompat=True))
@@ -248,6 +248,8 @@ class WalkGpuEnv:
         act = [i for i, j in enumerate(J) if not j.get('passive')]
         self.H = [i for i in act if J[i]['type'] == 'hinge']; self.B = [i for i in act if J[i]['type'] == 'ball']
         self.jn_h, self.jn_b = [J[i]['name'] for i in self.H], [J[i]['name'] for i in self.B]
+        mk = lambda names, pre: torch.tensor([float(any(nm.startswith(x) for x in pre)) for nm in names], device=dv)[None]
+        self.m_lt = [mk(nms, ('thigh', 'shin', 'foot', 'spine', 'chest')) for nms in (self.jn_h, self.jn_b)]; self.m_arm = [mk(nms, ('uarm', 'farm', 'hand')) for nms in (self.jn_h, self.jn_b)]  # (the legs' and trunk's joints; the arms')
         L = lambda xs: torch.tensor(xs, device=dv)
         self.H_qa, self.H_da = L([J[i]['qa'] for i in self.H]), L([J[i]['da'] for i in self.H])
         self.B_qa = L([[J[i]['qa'] + k for k in range(4)] for i in self.B]); self.B_da = L([[J[i]['da'] + k for k in range(3)] for i in self.B])
@@ -534,9 +536,10 @@ class WalkGpuEnv:
             q[:, 1] = torch.where(part, self.qpos0[1] + 0.03, q[:, 1])
             self.settle[idx] = torch.where(part, (18 + 18 * self._rand(k)).long(), self.settle[idx])
             if not self.hold:  # (the legs and the trunk at 55-100% of their strength, the arms whole: getup3 stood on its legs alone, the hips at their most torque half the time, and at 70% strength 18% stood)
-                wk = (0.55 + 0.45 * self._rand(k))[:, None]
+                # (from getup10: from 50%, and the arms too, a share of their own: at 50% in every joint getup9 stood 7% of the time, the lower back at its limit)
+                lo = self.st.get('weak', 0.55); wk = (lo + (1 - lo) * self._rand(k))[:, None]; wa = (lo + (1 - lo) * self._rand(k))[:, None] if self.st.get('weak') else torch.ones_like(wk)
                 lt = lambda names: torch.tensor([any(nm.startswith(x) for x in ('thigh', 'shin', 'foot', 'toe', 'spine', 'chest')) for nm in names], device=dv)[None]
-                self.weak_h[idx] = torch.where(lt(self.jn_h), wk, torch.ones_like(wk)); self.weak_b[idx] = torch.where(lt(self.jn_b), wk, torch.ones_like(wk))
+                self.weak_h[idx] = torch.where(lt(self.jn_h), wk, wa.expand(-1, 1)); self.weak_b[idx] = torch.where(lt(self.jn_b), wk, wa.expand(-1, 1))
         self.qpos[idx] = q
         self.qvel[idx] = (self._rand(k, self.mjm.nv) * 2 - 1) * 0.05
         self.filt[idx] = 0; self.last[idx] = 0; self.prev_act[idx] = 0
@@ -811,9 +814,16 @@ class WalkGpuEnv:
         rdy = self.ready.float()[:, None]
         aim_g = qrot(qconj(self._gunq()), seen) * armed * rdy  # (the aim as the gun sees it: the game has the gun's pose; none when it is not ready)
         gap = torch.where(self.pistol, GAP['pistol'], GAP['rifle']).float()
-        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None],
+        dep = self.depth[:, None]; kin = (self.recoil * self.kick / 10)[:, None] * armed * rdy * float(bool(self.st.get('shoot')))
+        if self.st.get('getup'):
+            # (getting up: two inputs the walker has and this model has no use for tell it its strength: the crouch's, the legs' and
+            # trunk's; the kick's, the arms'. 0 whole, 1 at half strength: (1 - strength) x 2. So it can rise fast when strong and
+            # carefully when weak, and at full strength sees what getup9 saw)
+            tell = lambda mh, mb: (1 - (self.weak_h * mh).sum(-1, keepdim=True).add((self.weak_b * mb).sum(-1, keepdim=True)) / (mh.sum() + mb.sum())) * 2
+            dep = tell(self.m_lt[0], self.m_lt[1]); kin = tell(self.m_arm[0], self.m_arm[1])
+        return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), dep,
                           self._aim_h(seen) * rdy, self.pistol.float()[:, None], armed,
-                          aim_g, self.want.float()[:, None], (self.tol * 5)[:, None] * armed, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], (self.recoil * self.kick / 10)[:, None] * armed * rdy * float(bool(self.st.get('shoot'))), rdy * armed], -1)
+                          aim_g, self.want.float()[:, None], (self.tol * 5)[:, None] * armed, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed], -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
