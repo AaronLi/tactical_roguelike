@@ -708,6 +708,9 @@ export const BevyView = {
         // (nothing about it changed since the last frame: its instances' matrices, colours and count, its material, its mesh, where it
         // is, which drawing: its items only marked seen. A smoke puff's fade changes as it goes: never.)
         const st = puff ? null : this.instSame(o, d.mat, d.slot, n, mat, ms, layer, ic);
+        // (and when it's held still since the last frame, its instances merged, a piece of the level at a time: drawn as a few meshes)
+        if (st && n >= BAKE_MIN && this.bake(o, d, g, n, ms, layer, ic)) continue;
+        if (!st) this.unbake(o, d.slot);
         if (st) { for (let i = 0; i < n; i++) { const it = its[i]; it.seen = this.frameNo; if (!it.vis) { this.put(4, it.id, 1); it.vis = true; } } continue; }
         for (let i = 0; i < n; i++) {
           o.getMatrixAt(i, m2);
@@ -727,13 +730,85 @@ export const BevyView = {
   instSame(o: any, dm: any, slot: string, n: number, mat: number, ms: MeshSlot, layer: number, ic: any): boolean {
     const R = (o.__bvs || (o.__bvs = {})), e = o.matrixWorld.elements, iv = o.instanceMatrix.version, cv = ic ? ic.version : -1;
     const fl = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || o.frustumCulled === false ? 4 : 0) | (this._inLv ? 8 : 0);
-    const mr = this._matRec(dm, mat), chg = !mr || mr.chg === this.frameNo || ic; // (a tinted one's colours come from its material: drawn as before)
+    const mr = this._matRec(dm, mat), chg = !mr || mr.chg === this.frameNo; // (a tinted one's: its own colours' materials are the base's times each colour, so changed when it is)
     let r = R[slot], same = !!r && !chg && r.n === n && r.iv === iv && r.cv === cv && r.mat === mat && r.key === ms.key && r.layer === layer && r.fl === fl && r.f === this.frameNo - 1;
     if (same) for (let i = 0; i < 16; i++) if (r.mw[i] !== e[i]) { same = false; break; }
     if (!r) r = R[slot] = { n: 0, iv: -1, cv: -1, mat: -1, key: -1, layer: -1, fl: -1, f: -1, mw: new Float64Array(16) };
     r.n = n; r.iv = iv; r.cv = cv; r.mat = mat; r.key = ms.key; r.layer = layer; r.fl = fl; r.f = this.frameNo; r.mw.set(e);
-    if (same) { const its = o.__bvn && o.__bvn[slot]; if (!its || its.length < n) return false; for (let i = 0; i < n; i++) if (!its[i] || its[i].dead) return false; }
+    // (merged: its instances have no items of their own)
+    if (same && !(o.__bvk && o.__bvk[slot])) { const its = o.__bvn && o.__bvn[slot]; if (!its || its.length < n) return false; for (let i = 0; i < n; i++) if (!its[i] || its[i].dead) return false; }
     return same;
+  },
+  // An instanced mesh that's holding still, merged: its instances' copies of its geometry (the piece this draw takes: a group, the draw
+  // range) placed in the world and gathered by where they stand (BAKE_CELL squares: each its own bounds, culled as the pieces were)
+  // and by their colour (setColorAt: a material each, as the instances' own were), into a mesh each. One item each where there were
+  // thousands: the module's work each frame (its change checks, culling, batching) goes by items. Let go as soon as it moves
+  // (unbake: the merged geometries dropped; the instances drawn one by one again, then merged again once it's still).
+  bake(o: any, d: { slot: string; start: number; count: number; mat: any }, g: THREE.BufferGeometry, n: number, ms: MeshSlot, layer: number, ic: any): boolean {
+    const K = (o.__bvk || (o.__bvk = {}));
+    let b = K[d.slot];
+    if (!b) {
+      for (const k in g.attributes) if (!BAKE_ATTRS.has(k)) return false; // (only what's placed simply: no skins, no occlusion, no packed numbers)
+      if ((g as any).morphAttributes && Object.keys((g as any).morphAttributes).length) return false;
+      b = K[d.slot] = this.bakeBuild(o, d, g, n, ic);
+      // (the instances' own items dropped now, not hidden: the module would go on looking at every one of them each frame)
+      const its: Item[] | undefined = o.__bvn && o.__bvn[d.slot];
+      if (its) { for (const it of its) if (it && !it.dead) { this.put(5, it.id); this._items.delete(it.id); it.dead = true; } its.length = 0; }
+    }
+    const tc = this._tc || (this._tc = new THREE.Color());
+    for (const c of b.chunks) {
+      const mi = c.col < 0 ? this.material(d.mat) : this.material(d.mat, tc.setHex(c.col));
+      if (mi < 0) continue;
+      if (!c.ms) c.ms = this.mesh(c.g, 'd', 0, c.g.index ? c.g.index.count : c.g.attributes.position.count, !!d.mat.vertexColors && !!c.g.attributes.color, !!d.mat.normalMap, false, false, !!d.mat.flatShading); // (made once: a merged geometry never changes)
+      if (!c.ms) continue;
+      if (!c.it || c.it.dead) c.it = this.slotItem(o, 'k' + d.slot + '|' + c.key);
+      this.drawIt(c.it, o, c.ms, mi, layer, BAKE_I);
+    }
+    return true;
+  },
+  unbake(o: any, slot: string) {
+    const b = o.__bvk && o.__bvk[slot];
+    if (!b) return;
+    for (const c of b.chunks) c.g.dispose(); // (its meshes dropped: js/bevyview.ts mesh's dispose listener; its items hidden by the sweep)
+    delete o.__bvk[slot];
+  },
+  bakeBuild(o: any, d: { start: number; count: number }, g: THREE.BufferGeometry, n: number, ic: any) {
+    const T = THREE, m = new T.Matrix4(), m2 = new T.Matrix4(), nm = new T.Matrix3(), v = new T.Vector3(), tc = new T.Color();
+    // the draw's vertices (its index's range, renumbered) and triangles
+    const I = g.index, P = g.attributes.position as THREE.BufferAttribute;
+    const end = Math.min(d.start + d.count, I ? I.count : P.count), map = new Map<number, number>(), vs: number[] = [], tri: number[] = [];
+    for (let i = d.start; i < end; i++) { const x = I ? I.getX(i) : i; let j = map.get(x); if (j === undefined) { j = vs.length; vs.push(x); map.set(x, j); } tri.push(j); }
+    const nv = vs.length, nt = tri.length;
+    const cells = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+      o.getMatrixAt(i, m2); m.multiplyMatrices(o.matrixWorld, m2);
+      const e = m.elements, key = Math.floor(e[12] / BAKE_CELL) + ',' + Math.floor(e[14] / BAKE_CELL) + (ic ? '#' + tc.fromArray(ic.array, i * 3).getHex() : '');
+      let a = cells.get(key); if (!a) cells.set(key, a = []); a.push(i);
+    }
+    const names = Object.keys(g.attributes), chunks: { key: string; col: number; g: THREE.BufferGeometry; ms?: MeshSlot | null; it?: Item }[] = [];
+    for (const [key, list] of cells) {
+      const k = list.length, out = new T.BufferGeometry(), arrs: Record<string, Float32Array> = {};
+      for (const nmn of names) arrs[nmn] = new Float32Array(k * nv * (g.attributes[nmn] as THREE.BufferAttribute).itemSize);
+      const idx = new Uint32Array(k * nt);
+      list.forEach((i, q) => {
+        o.getMatrixAt(i, m2); m.multiplyMatrices(o.matrixWorld, m2); nm.getNormalMatrix(m);
+        for (const nmn of names) {
+          const A = g.attributes[nmn] as THREE.BufferAttribute, is = A.itemSize, out2 = arrs[nmn], base = q * nv * is;
+          for (let j = 0; j < nv; j++) {
+            const x = vs[j], at = base + j * is;
+            if (nmn === 'position') { v.fromBufferAttribute(A, x).applyMatrix4(m); out2[at] = v.x; out2[at + 1] = v.y; out2[at + 2] = v.z; }
+            else if (nmn === 'normal') { v.fromBufferAttribute(A, x).applyMatrix3(nm).normalize(); out2[at] = v.x; out2[at + 1] = v.y; out2[at + 2] = v.z; }
+            else for (let c = 0; c < is; c++) out2[at + c] = A.getComponent(x, c);
+          }
+        }
+        for (let t = 0; t < nt; t++) idx[q * nt + t] = q * nv + tri[t];
+      });
+      for (const nmn of names) out.setAttribute(nmn, new T.BufferAttribute(arrs[nmn], (g.attributes[nmn] as THREE.BufferAttribute).itemSize));
+      out.setIndex(new T.BufferAttribute(idx, 1));
+      const h = key.indexOf('#');
+      chunks.push({ key, col: h < 0 ? -1 : +key.slice(h + 1), g: out });
+    }
+    return { chunks };
   },
   // (the record of the material an id was given for, when it's the material's own or a context's: for whether it changed this frame)
   _matRec(m: any, id: number): MatRec | null {
@@ -984,5 +1059,8 @@ export const BevyView = {
   },
 };
 interface MeshSlot { key: number; ver: number; start: number; count: number; ok: boolean; min: number[]; max: number[]; dyn: boolean }
+// (instanced meshes merged when still (?nobake: never, to compare): at least so many instances, in squares of so many metres; the attributes a merge carries; the
+// merged pieces' own matrix)
+const BAKE_MIN = typeof location !== 'undefined' && /[?&]nobake/.test(location.search) ? Infinity : 16, BAKE_CELL = 16, BAKE_ATTRS = new Set(['position', 'normal', 'uv', 'uv1', 'color']), BAKE_I = new THREE.Matrix4().elements;
 interface MatRec { id: number; p: Float32Array; maps: Int32Array; sent: boolean; pass: number; chg: number }
 interface Item { id: number; dead: boolean; mesh: number; mat: number; layer: number; flags: number; m: Float32Array; vis: boolean; seen: number; minx: number; skin: number }

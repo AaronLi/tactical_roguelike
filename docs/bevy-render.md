@@ -310,6 +310,26 @@ Bevy 0.20's own shaders are WESL: an extension imports `bevy_pbr::render::…` a
 - Environment maps other than the rooms' reflections (a material's own `envMap`, `envMapIntensity`).
 - `renderOrder` in general.
 
+## The CPU's frame (2026-12-07)
+
+What costs is per item, on both sides: js/bevyview.ts walks every one each frame, and Bevy, with no GPU preprocessing on WebGL2, checks,
+culls and batches every entity on the CPU. So:
+
+- **Merged instances.** An instanced mesh that held still since the last frame is merged (`bake`): its instances' copies of the geometry
+  placed in the world and gathered in 16 m squares (and by colour, where it has `setColorAt`), a mesh and an item each. A level's
+  floors, ceilings, fences and windows are thousands of instances in a handful of instanced meshes: Suburbs L2 went from 29k items to
+  2.7k, the hangar from 66k to 2.4k. As soon as one moves (its matrices, colours, count, material, place) it's drawn instance by
+  instance again, and merged again once it's still. `?nobake` turns it off, to compare.
+- **No per-mesh metadata** (wasm/bevyrender/src/lib.rs `no_mesh_metadata`): Bevy keeps each mesh's bounds for decompressing it, on
+  WebGL2 in a uniform buffer of its own, and makes three bind groups for each every frame; ours aren't compressed, so it's cleared and
+  every mesh uses the fallback's.
+- **The walk does each thing once:** a material's numbers once a pass, an item's record kept on its object, an unchanged instanced
+  mesh only marked seen, a geometry's version summed once a frame.
+
+Headless on an RTX 5080, frame p50 / p95: Warehouse L1 20.3 / 26.4 -> 8.4 / 10.0 ms; Suburbs L2 34.2 / 54.2 -> 9.4 / 15.8; the hangar
+67.1 / 158 -> 13.4 / 19.7. What's left is Bevy's own work per entity and per frame, three's matrix updates (about 0.8 ms in Suburbs)
+and the game's own code.
+
 ## What went with three's renderer (2026-12-07)
 
 - The shaders built ahead under the loading screen (js/render.ts warmup, preload, the light pads, the shader guard): the calls stay
