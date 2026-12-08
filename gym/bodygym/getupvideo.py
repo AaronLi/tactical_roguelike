@@ -25,6 +25,7 @@ from .ppo_mj import TorchNorm
 
 ap = argparse.ArgumentParser()
 ap.add_argument('ckpt')
+ap.add_argument('--stage', type=int, default=-1, help="the stage's body, in place of the checkpoint's (15: the back's, neck's and shoulders' stops)")
 ap.add_argument('--drops', default='back:1,front:1,side:1,back:0.7')
 ap.add_argument('--seed', type=int, default=3)
 ap.add_argument('--out', default=None)
@@ -37,9 +38,9 @@ strengths = sorted(set(k for _, k in drops))
 
 s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
-norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
+norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); s['stage'] = a.stage if a.stage >= 0 else s['stage']
 N = 96 * len(strengths)
-env = WalkGpuEnv(n=N, graphs=False, stage=13, seed=a.seed); env.set_stage(13, 0.0); env.hold = True; env.plevel[:] = 1.0
+env = WalkGpuEnv(n=N, graphs=False, stage=s['stage'], seed=a.seed); env.set_stage(s['stage'], 0.0); env.hold = True; env.plevel[:] = 1.0
 Kn = np.array([i % len(strengths) for i in range(N)]); PARTS = {'all': 'every joint', 'legs': 'the legs', 'legL': 'the left leg', 'legR': 'the right leg', 'armL': 'the left arm', 'armR': 'the right arm', 'arms': 'the arms', 'trunk': 'the trunk'}
 for c, (k, part) in enumerate(strengths): env.weaken(torch.tensor(np.nonzero(Kn == c)[0], device='cuda'), part, k)
 obs = env.reset(); obs = env._observe(noise=False)

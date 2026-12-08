@@ -16,7 +16,7 @@ s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 N = 1024
-env = WalkGpuEnv(n=N, graphs=False, stage=13); env.set_stage(13, 0.0); env.hold = True; env.plevel[:] = 1.0
+env = WalkGpuEnv(n=N, graphs=False, stage=s['stage']); env.set_stage(s['stage'], 0.0); env.hold = True; env.plevel[:] = 1.0
 K = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0; PART = sys.argv[3] if len(sys.argv) > 3 else 'all'  # (every joint's strength, 1 whole; a third argument: one part's only: legs, legL, legR, armL, armR, arms, trunk)
 env.weaken(slice(None), PART, K)
 obs = env.reset(); obs = env._observe(noise=False)

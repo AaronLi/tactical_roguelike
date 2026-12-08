@@ -15,7 +15,7 @@ def load(p):
     ag = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); ag.load_state_dict(s['agent'])
     nm = TorchNorm(s['obs'], 'cuda'); nm.load(s['norm']); return s, ag, nm
 sg, ag, ng = load(a.getup); sw, aw, nw = load(a.walker)
-A = WalkGpuEnv(n=N, graphs=False, stage=13); A.set_stage(13, 0.0); A.hold = True; A.plevel[:] = 1.0
+A = WalkGpuEnv(n=N, graphs=False, stage=sg['stage']); A.set_stage(sg['stage'], 0.0); A.hold = True; A.plevel[:] = 1.0
 os.environ['WALK_BODY'] = 'compat'
 B = WalkGpuEnv(n=N, graphs=False, stage=2, terrain=False); B.set_stage(2, 0.0); B.energy_k = 1.0; B.like(sw['stage'])
 assert A.qpos.shape == B.qpos.shape and A.qvel.shape == B.qvel.shape, (A.qpos.shape, B.qpos.shape)

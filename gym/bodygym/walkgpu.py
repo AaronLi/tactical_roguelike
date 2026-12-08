@@ -152,6 +152,14 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
 # 14: the walker on the hip body (js/mjbody.ts WALKER_HIP: the hip three hinges with a person's ranges, the ankle 20
 # degrees up), as stage 12, seen and driven as the ball-hip walker was (hipcompat), so walk24 carries over
 STAGES.append(dict(STAGES[12], name='new body', hip=True, hipcompat=True))
+# 15, 16: the same two on a body whose back, neck and shoulders stop where a person's do (STOPS): getting up, walking
+STAGES.append(dict(STAGES[13], name='get up, stops', stops=True))
+STAGES.append(dict(STAGES[14], name='new body, stops', stops=True))
+# The stops, degrees: a ball joint turns as far any way (the back 45 and 50 degrees, the shoulder 175), a person's does
+# not: the lower back bends 25 back and the chest 20 (the two balls allowed 95), and the upper arm goes 50 behind the
+# body. [x: forward (-), back (+)], [y: twist], [z: to a side]; a spring past each (N m/rad) and its damping.
+STOPS = dict(spine=([-45, 25], [-10, 10], [-25, 25], 3000.0, 60.0), chest=([-40, 20], [-35, 35], [-25, 25], 3000.0, 60.0), neck=([-50, 60], [-999, 999], [-45, 45], 300.0, 4.0))  # (the neck's twist: the ball's own range; a stop's torque is at most 0.15 of its spring, 9 degrees past)
+ARM_BACK, ARM_K, ARM_C = 50.0, 1500.0, 25.0  # (the upper arm: degrees behind the chest's plane; the spring, its damping)
 
 
 def node(js):
@@ -381,11 +389,17 @@ class WalkGpuEnv:
         self.pmark = z(); self.dmark = z()
         self.ms = {k: z() for k in self.MS}
         # what the captured physics reads (tensors only: a number read inside the graph is frozen at capture)
+        rad = lambda g, c, k: [math.radians(STOPS[nm][c][k]) if nm in STOPS else (-1e3 if k == 0 else 1e3) for nm in self.jn_b]
+        self.stop_lo = torch.tensor([rad(0, c, 0) for c in range(3)], device=dv).T.contiguous(); self.stop_hi = torch.tensor([rad(0, c, 1) for c in range(3)], device=dv).T.contiguous()
+        self.stop_k = torch.tensor([STOPS[nm][3] if nm in STOPS else 0.0 for nm in self.jn_b], device=dv)[:, None]; self.stop_c = torch.tensor([STOPS[nm][4] if nm in STOPS else 0.0 for nm in self.jn_b], device=dv)[:, None]
+        self.sh = torch.tensor([self.jn_b.index('uarmL'), self.jn_b.index('uarmR')], device=dv)
+        self.down = torch.tensor([0.0, -1.0, 0.0], device=dv); self.fwd = torch.tensor([0.0, 0.0, -1.0], device=dv)
         self.S = dict(th=z(len(self.H)), tb=z(len(self.B), 4), kh=z(len(self.H)), kb=z(len(self.B)), fh=z(len(self.H)), fb=z(len(self.B)),
-                      assist=z(), pull=z(), fp=z(3), fc=z(3), rg=z(6), rp=z(6), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
+                      assist=z(), pull=z(), stop=z(), fp=z(3), fc=z(3), rg=z(6), rp=z(6), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
 
     def set_stage(self, stage, assist=None):
         self.stage = stage; self.st = STAGES[stage]
+        if hasattr(self, 'S'): self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0
         if assist is not None: self.assist = float(assist)
         elif not hasattr(self, 'assist'): self.assist = 1.0
 
@@ -594,7 +608,8 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops') if k in STAGES[stage]})
+        self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0
         if self.st.get('sights'): self.kick = KICK
 
     def arm(self, idx, weapon, kg=None, recoil=None):
@@ -669,6 +684,16 @@ class WalkGpuEnv:
             tb = S['kb'][..., None] * e
             tl = tb.norm(dim=-1, keepdim=True); cap = S['fb'][..., None]
             tb = tb * torch.where(tl > cap, cap / tl.clamp_min(1e-9), torch.ones_like(tl))
+            # the stops (a person's back, neck and shoulders): a spring past each, damped
+            r = rotvec(qp[:, self.B_qa]); wb = qv[:, self.B_da]
+            ex = (r - self.stop_hi).clamp_min(0) + (r - self.stop_lo).clamp_max(0)
+            ts = (-(self.stop_k * ex + self.stop_c * wb * (ex != 0).float())).clamp(-0.15 * self.stop_k, 0.15 * self.stop_k)
+            qs = qp[:, self.B_qa[self.sh]]; dn = qrot(qs, self.down.expand(n, 2, 3))  # (the upper arms' way in the chest's frame)
+            exa = (torch.asin(dn[..., 2].clamp(-1, 1)) - math.radians(ARM_BACK)).clamp_min(0)[..., None]
+            ax = torch.cross(dn, self.fwd.expand(n, 2, 3), dim=-1); ax = ax / ax.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+            axc = qrot(qconj(qs), ax); wa = (wb[:, self.sh] * axc).sum(-1, keepdim=True)  # (damped about the stop's axis only: the arm's twist is too light for it)
+            ta = axc * (ARM_K * exa - ARM_C * wa * (exa > 0).float()).clamp(-0.15 * ARM_K, 0.15 * ARM_K)
+            tb = tb + (ts + torch.zeros_like(ts).index_add(1, self.sh, ta)) * S['stop'][:, None, None]
             qf[:, self.B_da.reshape(-1)] = tb.reshape(n, -1)
             # effort: each joint's torque against its limit, squared, averaged (the energy term's activation part); the ankles' own
             S['effort'].add_(torch.cat([(th / S['fh']) ** 2, (tl.squeeze(-1).clamp(max=1e9) / S['fb']).clamp(max=1) ** 2], -1).mean(-1) / SUB)
