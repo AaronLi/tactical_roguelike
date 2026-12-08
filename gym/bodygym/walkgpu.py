@@ -161,6 +161,12 @@ STAGES.append(dict(STAGES[14], name='new body, stops', stops=True))
 # getup10 spent 4,500 J on a rise that needs about 590.
 STAGES.append(dict(STAGES[15], name='get up, tired', armtouch=True, tired=True, armstops=True))
 TIRED_W = 0.4
+# 18: a rise by the front. getup12 still rose from its back as a crab does: the hips lifted with the chest facing the sky and
+# the hands behind them. Here that costs (FRONT: the pelvis off the floor while the chest's front points up or the hands are
+# behind the hips), so from the back it has to sit up or roll over first; and tired, a hand at its own knee while the body is
+# part way up pays (KNEE), the hands-on-knees push
+STAGES.append(dict(STAGES[17], name='get up, front', front=True))
+FRONT, KNEE = 4.0, 0.5
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -1128,7 +1134,13 @@ class WalkGpuEnv:
             # 0.75 s after the hands left the floor)
             cw = ((self.xquat[:, self.bid['chest']] - self.cq_prev).norm(dim=-1) * 2 / DT) * (~self.fresh2).float(); self.cq_prev = self.xquat[:, self.bid['chest']].clone()
             hands_back = sum((qrot(ipq, self.xpos[:, self.bid[h]] - qp[:, 0:3])[:, 2] + 0.02).clamp(0, 0.3) for h in ('handL', 'handR'))
-            rew = (3.0 * (head / 1.5).clamp(0, 1) + 1.0 * (qp[:, 1] / self.h0).clamp(0, 1) + 0.5 * (1 + chest_up) / 2 + 0.5 * (1 + pel_up) / 2
+            r_front = torch.zeros(n, device=dv)
+            if self.st.get('front'):
+                front_up = qrot(self.xquat[:, self.bid['chest']], self.enz.expand(n, 3))[:, 1]
+                lifted = ((qp[:, 1] - 0.2) / 0.25).clamp(0, 1) * (~stood).float()  # (lying or sitting the pelvis is at 0.1 m)
+                knee = sum(torch.exp(-((self.xpos[:, self.bid['hand' + sd_]] - self.xpos[:, self.bid['shin' + sd_]]).norm(dim=-1) - 0.1).clamp_min(0) ** 2 / 0.01) for sd_ in 'LR')
+                r_front = KNEE * self.tired * knee * ((qp[:, 1] - 0.3) / 0.2).clamp(0, 1) * (~stood).float() - FRONT * lifted * (front_up.clamp_min(0) + 2.0 * hands_back)
+            rew = (r_front + 3.0 * (head / 1.5).clamp(0, 1) + 1.0 * (qp[:, 1] / self.h0).clamp(0, 1) + 0.5 * (1 + chest_up) / 2 + 0.5 * (1 + pel_up) / 2
                    + stood.float() * (2.0 + 1.5 * r_vel + 1.0 * r_height) - 2.0 * S['effort'] - 0.15 * (cw - 2.5).clamp(0, 6) ** 2 - W['smooth'] * p_smooth - W['limits'] * p_lim - W['twist'] * p_twist - W['legs'] * p_legs  # (the twist: without it getup1 stood with its upper arms turned round, the forearms pointing back)
                    - 0.0005 * (qv[:, 6:] ** 2).sum(-1).clamp(max=2000.0)
                    - W['pose'] * p_pose - 6.0 * p_hip - self.tired * (TIRED_W * S['work'] + 2.0 * S['effort']) - stood.float() * (3.0 * hands_back + 1.5 * S['effort'])) * (self.settle <= 0).float() * 0.25
