@@ -587,7 +587,9 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     chest's turn rate down. getup9: up from any lay in 1.9-2.2 s at full strength, 100%; 90% at 70% strength; 7% at
     50%, the lower back at its cap. From getup10 each part (trunk, each leg, each arm) has a strength of its own,
     50-100%, one drop in four a damaged limb at 25-50%, and five inputs the walker has and this model has no use for
-    tell it each part's strength. Stage 14 puts the walker on the same body through an adapter (each hip seen as the
+    tell it each part's strength
+    (getup10: 100% at full and at 70% strength, in 1.6-2.2 s and 2.5-3.4 s; 56% at 50%, in 5-6 s; a leg at 30%
+    96%, an arm at 30% 100%, both legs at 50% 99%; the trunk at 30%, weaker than it was trained with, 70%). Stage 14 puts the walker on the same body through an adapter (each hip seen as the
     ball's rotation, the ball target turned into hinge angles), so walk24's weights load: walk25 keeps the crouch
     (0.55-0.62 m told 0.52), the speeds and the shooting, lowers the rifle the full 45 degrees, and comes up slower
     (1.0 s against 0.65). Tools: `walkgetup` (standing share and time by lay, torque use), `getupvideo` (drops in

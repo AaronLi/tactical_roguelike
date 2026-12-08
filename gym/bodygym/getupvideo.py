@@ -4,7 +4,7 @@ bar on the floor between its feet. Below: every motor's torque over the drop, as
 full strength, in four graphs (trunk, arms, left leg, right leg), a line moving along them with the picture; the limp
 stretch at the start is shaded and the moment it first stands marked.
     python -m bodygym.getupvideo runs/getup7/latest.pt [--drops back:1,front:1,side:1,back:0.7] [--out getup.mp4]   (from gym/)
---drops: how each lay as it came to rest (back, front, side, any) and every joint's strength (1 whole)."""
+--drops: how each lay as it came to rest (back, front, side, any) and every joint's strength (1 whole); back:0.3:legL, that part's only (legs, legL, legR, armL, armR, arms, trunk)."""
 import argparse
 import math
 import os
@@ -32,7 +32,7 @@ ap.add_argument('--w', type=int, default=1100)
 ap.add_argument('--hv', type=int, default=460, help="the picture's height")
 ap.add_argument('--hg', type=int, default=600, help="the graphs' height")
 a = ap.parse_args()
-drops = [(d.split(':')[0], float(d.split(':')[1]) if ':' in d else 1.0) for d in a.drops.split(',')]
+drops = [(d.split(':')[0], ((float(d.split(':')[1]) if ':' in d else 1.0), (d.split(':') + ['', 'all'])[2] or 'all')) for d in a.drops.split(',')]
 strengths = sorted(set(k for _, k in drops))
 
 s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
@@ -40,8 +40,8 @@ agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 N = 96 * len(strengths)
 env = WalkGpuEnv(n=N, graphs=False, stage=13, seed=a.seed); env.set_stage(13, 0.0); env.hold = True; env.plevel[:] = 1.0
-K = torch.tensor([strengths[i % len(strengths)] for i in range(N)], device='cuda')
-env.weak_h[:] = K[:, None]; env.weak_b[:] = K[:, None]
+Kn = np.array([i % len(strengths) for i in range(N)]); PARTS = {'all': 'every joint', 'legs': 'the legs', 'legL': 'the left leg', 'legR': 'the right leg', 'armL': 'the left arm', 'armR': 'the right arm', 'arms': 'the arms', 'trunk': 'the trunk'}
+for c, (k, part) in enumerate(strengths): env.weaken(torch.tensor(np.nonzero(Kn == c)[0], device='cuda'), part, k)
 obs = env.reset(); obs = env._observe(noise=False)
 bm = torch.tensor(env.mjm.body_mass, device='cuda', dtype=torch.float32)
 Q, COM, TQ, LIMP = [], [], [], []
@@ -59,15 +59,15 @@ with torch.no_grad():
             front = qrot(env.xquat[:, env.bid['chest']], torch.tensor([[0.0, 0, -1]], device='cuda').expand(N, 3))[:, 1]
             lay = torch.where(just, torch.where(front > 0.5, 0, torch.where(front < -0.5, 1, 2)), lay)
 Q, COM, TQ, LIMP = (torch.stack(x).cpu().numpy() for x in (Q, COM, TQ, LIMP))
-upt = env.upt.cpu().numpy(); lay = lay.cpu().numpy(); Kn = K.cpu().numpy(); dropped = LIMP[:60].all(0)
+upt = env.upt.cpu().numpy(); lay = lay.cpu().numpy(); dropped = LIMP[:60].all(0)
 names = env.jn_b + env.jn_h
 LAY = {'back': 0, 'front': 1, 'side': 2}; LAYS = ['on its back', 'face down', 'on its side']
 picks, used = [], set()
 for kind, k in drops:  # (for each: the first walker that lay so, at that strength; one that stood if any did)
-    c = [i for i in range(N) if dropped[i] and Kn[i] == k and i not in used and (kind == 'any' or lay[i] == LAY[kind])]
+    c = [i for i in range(N) if dropped[i] and strengths[Kn[i]] == k and i not in used and (kind == 'any' or lay[i] == LAY[kind])]
     c = [i for i in c if upt[i] > 0] or c
     if c: picks.append(c[0]); used.add(c[0])
-print('standing at the end, by strength:', {k: f'{100 * float(np.mean(upt[dropped & (Kn == k)] > 0)):.0f}%' for k in strengths})
+print('standing at the end, by strength:', {k: f'{100 * float(np.mean(upt[dropped & (Kn == c)] > 0)):.0f}%' for c, k in enumerate(strengths)})
 
 # ---- the graphs: a figure a drop, drawn once; a line moved along it frame by frame
 GROUPS = [('trunk', ['spine', 'chest', 'neck']),
@@ -94,13 +94,13 @@ def graph(i):
             ax.plot(tt, y, color=COLS[c % len(COLS)], lw=1.2, label=nice(n, title == 'arms'), ls='--' if title == 'arms' and re.match(r'[a-z]+R', n) else '-')
         ax.axvspan(0, limp_end, color='#ffffff', alpha=0.07)
         if upt[i] > 0: ax.axvline(upt[i], color='#8ce99a', lw=1, ls=':')
-        ax.axhline(100 * Kn[i], color='#868e96', lw=0.6, ls='--')
+        ax.axhline(100 * strengths[Kn[i]][0], color='#868e96', lw=0.6, ls='--')
         ax.set_ylim(0, 105); ax.set_xlim(0, (min(T, int((upt[i] + 2.5) / DT)) if upt[i] > 0 else T) * DT); ax.set_ylabel(title, color='#ced4da', fontsize=9); ax.tick_params(colors='#adb5bd', labelsize=8)
         for sp in ax.spines.values(): sp.set_color('#495057')
         ax.legend(loc='upper right', fontsize=7, ncol=4, frameon=False, labelcolor='#dee2e6')
     axs[-1].set_xlabel('seconds (shaded: limp, coming to rest; dotted green: first standing; dashed grey: the most its strength allows)', color='#ced4da', fontsize=8)
     how = f'stood after {upt[i] - limp_end:.1f} s' if upt[i] > 0 else 'did not stand'
-    fig.suptitle(f'{LAYS[lay[i]]}, every joint at {100 * Kn[i]:.0f}% strength: {how}.  Each motor\'s torque, % of its most at full strength', color='#f1f3f5', fontsize=10, y=0.995)
+    fig.suptitle(f'{LAYS[lay[i]]}, {PARTS[strengths[Kn[i]][1]]} at {100 * strengths[Kn[i]][0]:.0f}% strength: {how}.  Each motor\'s torque, % of its most at full strength', color='#f1f3f5', fontsize=10, y=0.995)
     fig.subplots_adjust(left=0.06, right=0.995, top=0.955, bottom=0.07, hspace=0.12)
     fig.canvas.draw(); img = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
     bb = axs[0].get_window_extent(); plt.close(fig)

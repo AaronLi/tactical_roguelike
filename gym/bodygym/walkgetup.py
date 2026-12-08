@@ -17,8 +17,8 @@ agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 N = 1024
 env = WalkGpuEnv(n=N, graphs=False, stage=13); env.set_stage(13, 0.0); env.hold = True; env.plevel[:] = 1.0
-K = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0; LEGS = len(sys.argv) > 3  # (every joint's strength, 1 whole; a third argument: the legs' only)
-for part in (('legs',) if LEGS else ('all',)): env.weaken(slice(None), part, K)
+K = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0; PART = sys.argv[3] if len(sys.argv) > 3 else 'all'  # (every joint's strength, 1 whole; a third argument: one part's only: legs, legL, legR, armL, armR, arms, trunk)
+env.weaken(slice(None), PART, K)
 obs = env.reset(); obs = env._observe(noise=False)
 hn, bn = env.jn_h, env.jn_b
 th_max = torch.zeros(N, len(hn), device='cuda'); th_sum = torch.zeros_like(th_max); th_sat = torch.zeros_like(th_max); hv_max = torch.zeros_like(th_max)
@@ -44,7 +44,7 @@ with torch.no_grad():
     upt = env.upt.clone(); stood = (env.xpos[:, env.bid['neck'], 1] + 0.19 > 1.3) & (env.qpos[:, 1] > 0.78)
     iy = qconj(env.qpos[:, 3:7]); hands = [qrot(iy, env.xpos[:, env.bid['hand' + sd]] - env.qpos[:, 0:3]) for sd in 'LR']
 d = dropped
-print(f'{sys.argv[1]}: strength {K:g}{" (legs only)" if LEGS else ""}; {int(d.sum())} dropped, no lift: standing at the end {100 * float(stood[d].float().mean()):.0f}%')
+print(f'{sys.argv[1]}: strength {K:g}{"" if PART == "all" else " (" + PART + " only)"}; {int(d.sum())} dropped, no lift: standing at the end {100 * float(stood[d].float().mean()):.0f}%')
 for k, nm in enumerate(('on its back', 'face down', 'on a side')):
     mk = d & (lay == k); u = upt[mk & stood & (upt > 0)]
     if mk.any(): print(f'  {nm:12s} {int(mk.sum()):4d}: standing {100 * float(stood[mk].float().mean()):3.0f}%; first up after {float(u.median()) - 1.55:.1f} s (median, from coming to rest), {float(u.quantile(0.9)) - 1.55:.1f} s (9 in 10)')
