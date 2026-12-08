@@ -575,6 +575,25 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     factor 1.85), `walkvideo --weak` (a part's strength over time: walk22 falls at 48-24% of its strength; a leg or the
     trunk at 25% drops it in 1-2.5 s; the model has no input for strength). Open: the rifle's full low ready, the gun's
     roll (35 degrees), an aim at the edge of its range while turning (it turns right round).
+6k. **A get-up model and a body with a person's hips and ankles** (stages 13 "get up" and 14 "new body"; runs
+    `getup1`-`getup10`, `walk25`; snapshot `walker-m14a`). Getting up is a model of its own (OBS 293, no gun): dropped
+    limp from 1.05-1.25 m in any orientation (a third part-fallen on the feet, one in ten standing), no fall ends the
+    episode, rewarded for the head's and pelvis's height, an upright chest and standing still once up; a helping lift
+    at the chest (0.7 of its weight) fades as it succeeds, and exploration noise has a floor (without both it stayed
+    down 90% of the time). On the ball hip it stood through the splits with the hips at their torque cap, so the body
+    changed: `MjBody.WALKER_HIP` has each hip as three hinges (forward 120, back 30, out 45, in 20, twist 35 degrees)
+    and the ankle 20 degrees toes-up (walk24 stayed inside those hip ranges 99.9% of the time, but walked with the
+    ankle past 20 degrees 70-82% of the time). Costs keep the hands in front once up, the hips off their stops and the
+    chest's turn rate down. getup9: up from any lay in 1.9-2.2 s at full strength, 100%; 90% at 70% strength; 7% at
+    50%, the lower back at its cap. From getup10 each part (trunk, each leg, each arm) has a strength of its own,
+    50-100%, one drop in four a damaged limb at 25-50%, and five inputs the walker has and this model has no use for
+    tell it each part's strength. Stage 14 puts the walker on the same body through an adapter (each hip seen as the
+    ball's rotation, the ball target turned into hinge angles), so walk24's weights load: walk25 keeps the crouch
+    (0.55-0.62 m told 0.52), the speeds and the shooting, lowers the rifle the full 45 degrees, and comes up slower
+    (1.0 s against 0.65). Tools: `walkgetup` (standing share and time by lay, torque use), `getupvideo` (drops in
+    turn, the centre of mass and every motor's torque graphed), `walkhip` (the ball hip's range by motion);
+    `WALK_BODY=compat` for tools built on other stages. Open: the rise is strained (trunk, hips and knees at their
+    caps over half of it); the arms pass through the body; the handover from getting up to walking is untested.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

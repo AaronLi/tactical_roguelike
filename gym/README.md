@@ -472,6 +472,9 @@ python -m bodygym.walkppo --name walk13 --envs 12288 --init runs/walk12_m9a/mode
 python -m bodygym.walkppo --name walk16 --envs 12288 --init runs/walk15_m10a/model.pt --init-std 0.15 --stage 11 --leg-contacts 1 --kick-ramp 1 --minutes 180   # leaning, the crouch, fire only when asked (then walk17-walk22, each --init the last)
 python -m bodygym.walkppo --name walk23 --envs 12288 --init runs/walk22_m11a/model.pt --init-std 0.15 --stage 12 --leg-contacts 1 --kick-ramp 1 --minutes 120   # stage 12: the ready input
 python -m bodygym.walkready runs/walk24_m12a/model.pt        # the ready input measured
+python -m bodygym.walkgetup runs/getup9/latest.pt [0.7 [legs]]   # getting up: standing share and time by lay, torque use while rising (strength, part)
+python -m bodygym.getupvideo runs/getup9/latest.pt --drops back:1,front:1,side:1,back:0.7   # drops in turn, the centre of mass and every motor's torque graphed
+WALK_BODY=compat python -m bodygym.walkpose runs/walk25_m14a/model.pt   # a walker of stage 14 on (hinge hips) in tools built on other stages
 python -m bodygym.walkipsc runs/walk24_m12a/model.pt         # an IPSC-style stage, three cameras, scored
 python -m bodygym.walkpose runs/walk22/latest.pt     # crouch height, lean, the pelvis's tip, the chest's joint, the upper arms' twist, by weapon and command
 python -m bodygym.walkspeed runs/walk22/latest.pt    # the speed held each way, shots and hits, armed and not, a shot asked for and not

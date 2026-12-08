@@ -56,3 +56,4 @@ it committed. `walk21.pt` is the newest (stage 11, not yet a snapshot; code at 3
 | `walk22_m11a.pt` | `walk22_m11a/model.pt` | 2026-12-07 |
 | `walk23.pt` | `walk23/latest.pt` | 2026-12-07 |
 | `walk24_m12a.pt` | `walk24_m12a/model.pt` | 2026-12-07 |
+| `walk25_m14a.pt` | `walk25_m14a/model.pt` | 2026-12-08 |
