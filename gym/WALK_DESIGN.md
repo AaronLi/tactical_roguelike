@@ -566,6 +566,15 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
    loops: a turn command to keep or change the facing (the aim fed within 70 degrees of it), and a PID on the forward
    and sideways commands to hold a line or a spot (`walkvideo --keep-facing --follow-line`). Kept as
    `runs/walk22_m11a/`, `gym/models/walk22_m11a.pt` and the tag `walker-m11a`.
+6j. **A ready input** (stage 12 "ready", runs `walk23`, `walk24`; snapshot `walker-m12a`). One more input (OBS 299): not
+    ready (35% of the time, flipping every 2-6 s), the aim, its uncertainty and the expected impulse read zero, no shot
+    is asked for, and the gun's aim reward follows a low-ready line 45 degrees down ahead; the forend's place is then
+    free. A miss costs up to three times as much the wider it is. Result: the rifle lowers 25 degrees and the pistol 40,
+    up on a target in 0.65 s; first shots over 8 degrees off fell from 10% to 5%; old skills kept. New tools:
+    `walkready` (the input measured), `walkipsc` (an IPSC-style stage with solid walls, scored: walk24 34.0 s, hit
+    factor 1.85), `walkvideo --weak` (a part's strength over time: walk22 falls at 48-24% of its strength; a leg or the
+    trunk at 25% drops it in 1-2.5 s; the model has no input for strength). Open: the rifle's full low ready, the gun's
+    roll (35 degrees), an aim at the edge of its range while turning (it turns right round).
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
