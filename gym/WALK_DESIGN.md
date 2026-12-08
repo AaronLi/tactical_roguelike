@@ -598,6 +598,22 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     caps over half of it); the arms pass through the body. The handover (`walkhandover`: the walker takes the
     state once the get-up model has stood it up, stands 2 s, walks off at 0.8 m/s): handed over the moment it stands 5%
     fall, after 0.3 s standing 2%, after 1 s 0.2%; all that stay up walk off at 0.79-0.80 m/s.
+6l. **A person's back, neck and shoulders; arms that touch; tiredness** (stages 15-17; runs `getup11`, `getup12`). The
+    ball joints turned as far any way: the lower back and chest could arch 95 degrees back between them (a person's
+    about 30-45) and the upper arm went anywhere, and getup10 rose from its back as a crab does, the arms 75 degrees
+    behind the chest and the back arched 42. `STOPS` in walkgpu.py: a damped spring past a person's limits, in the
+    motor code (the lower back 25 back, 45 forward, 25 to a side, 10 of twist; the chest 20, 40, 25, 35; the neck 60,
+    50, 45; the upper arm 50 behind the chest, and from stage 17 45 across the middle and 80 of twist), so the balls,
+    the inputs and the outputs stay and both models can be tuned on from where they are. The damping acts about the
+    stop's own axis only and each stop's torque is capped: damped on every axis, the arm's twist (too light for it)
+    threw the body. Stage 17 also has the forearms and hands touch the trunk, head, legs and each other, and a
+    tiredness told (the expected-recoil input) under which the motors' work and held torque cost. getup12 (150 min
+    from getup11): 100% at full strength in 1.6-2.0 s, 92% at 60%, 41% at 50% (getup10 on the old body: 56%); the back
+    now 26 degrees back and the arm 53 behind in the rise from the back. `getupwork` costs a rise: about 1,200 J of
+    motor work (910 J pushing; lifting the body needs about 590), each muscle group near 1 J per N m of its strength
+    but the neck. Tiredness changed nothing (1,185 J and 1.6 s fresh, 1,177 J and 1.7 s tired): the rise has little
+    energy left to save, so tired has to mean something else (less force, as a weak body's slower rise shows).
+    Open: the walker on these stops (stage 16); tiredness; the route up is still the crab's, inside the limits.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

@@ -475,6 +475,7 @@ python -m bodygym.walkready runs/walk24_m12a/model.pt        # the ready input m
 python -m bodygym.walkgetup runs/getup9/latest.pt [0.7 [legs]]   # getting up: standing share and time by lay, torque use while rising (strength, part)
 python -m bodygym.getupvideo runs/getup9/latest.pt --drops back:1,front:1,side:1,back:0.7   # drops in turn, the centre of mass and every motor's torque graphed
 python -m bodygym.walkhandover runs/getup10/latest.pt runs/walk25_m14a/model.pt   # the get-up model stands it up, the walker takes over: falls, the speed walked off at
+python -m bodygym.getupwork runs/getup12/latest.pt --tired 0,1   # a rise costed: the motors' work by muscle group and by the group's size, the time, how far the back and arms go
 WALK_BODY=compat python -m bodygym.walkpose runs/walk25_m14a/model.pt   # a walker of stage 14 on (hinge hips) in tools built on other stages
 python -m bodygym.walkipsc runs/walk24_m12a/model.pt         # an IPSC-style stage, three cameras, scored
 python -m bodygym.walkpose runs/walk22/latest.pt     # crouch height, lean, the pelvis's tip, the chest's joint, the upper arms' twist, by weapon and command
