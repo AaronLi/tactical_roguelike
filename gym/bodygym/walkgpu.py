@@ -325,7 +325,7 @@ class WalkGpuEnv:
         self.cmd = z(3); self.still = z(); self.depth = z(); self.lean = z(); self.phase = z(); self.freq = z()
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
-        self.limp = torch.ones(n, device=dv); self.settle = torch.zeros(n, dtype=torch.long, device=dv); self.upt = torch.full((n,), -1.0, device=dv)  # (getting up: the body limp while it comes to rest; when it first stood)
+        self.cq_prev = torch.zeros(n, 4, device=dv); self.limp = torch.ones(n, device=dv); self.settle = torch.zeros(n, dtype=torch.long, device=dv); self.upt = torch.full((n,), -1.0, device=dv)  # (getting up: the body limp while it comes to rest; when it first stood)
         self.weak_h, self.weak_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv)  # (for tools: each joint's strength, 1 whole: its gain and its most torque both; see weaken)
         self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
         self.lat = torch.zeros(n, dtype=torch.bool, device=dv); self.lag = z(self.ACT)  # (the action delay: one decision late, or none)
@@ -1020,9 +1020,13 @@ class WalkGpuEnv:
             for sd_, sg_ in (('L', -1.0), ('R', 1.0)):
                 tv = qrot(ipq, self.xpos[:, self.bid['shin' + sd_]] - self.xpos[:, self.bid['thigh' + sd_]]); tv = tv / tv.norm(dim=-1, keepdim=True).clamp_min(1e-6)
                 p_hip = p_hip + (torch.asin((sg_ * tv[:, 0]).clamp(-1, 1)) - 0.79).clamp_min(0) ** 2 + (torch.asin(tv[:, 2].clamp(-1, 1)) - 0.52).clamp_min(0) ** 2
+            # (a calmer rise: effort costs four times what it did, and the chest turning faster than 2.5 rad/s costs. getup7 rose
+            # in 2 s with the trunk, hips and knees at their most torque half the time, the torso swung from level to upright in
+            # 0.75 s after the hands left the floor)
+            cw = ((self.xquat[:, self.bid['chest']] - self.cq_prev).norm(dim=-1) * 2 / DT) * (~self.fresh2).float(); self.cq_prev = self.xquat[:, self.bid['chest']].clone()
             hands_back = sum((qrot(ipq, self.xpos[:, self.bid[h]] - qp[:, 0:3])[:, 2] + 0.02).clamp(0, 0.3) for h in ('handL', 'handR'))
             rew = (3.0 * (head / 1.5).clamp(0, 1) + 1.0 * (qp[:, 1] / self.h0).clamp(0, 1) + 0.5 * (1 + chest_up) / 2 + 0.5 * (1 + pel_up) / 2
-                   + stood.float() * (2.0 + 1.5 * r_vel + 1.0 * r_height) - 0.5 * S['effort'] - W['smooth'] * p_smooth - W['limits'] * p_lim - W['twist'] * p_twist - W['legs'] * p_legs  # (the twist: without it getup1 stood with its upper arms turned round, the forearms pointing back)
+                   + stood.float() * (2.0 + 1.5 * r_vel + 1.0 * r_height) - 2.0 * S['effort'] - 0.15 * (cw - 2.5).clamp(0, 6) ** 2 - W['smooth'] * p_smooth - W['limits'] * p_lim - W['twist'] * p_twist - W['legs'] * p_legs  # (the twist: without it getup1 stood with its upper arms turned round, the forearms pointing back)
                    - 0.0005 * (qv[:, 6:] ** 2).sum(-1).clamp(max=2000.0)
                    - W['pose'] * p_pose - 6.0 * p_hip - stood.float() * (3.0 * hands_back + 1.5 * S['effort'])) * (self.settle <= 0).float() * 0.25
             down_now = ~stood; fell = torch.zeros_like(fell)
