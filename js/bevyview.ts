@@ -111,7 +111,8 @@ export const BevyView = {
       this._geo.set(g, gi);
       g.addEventListener('dispose', () => { for (const s of gi!.slots.values()) this.host && this.host.drop_mesh(s.key); this._geo.delete(g); });
     }
-    const ver = this.geoVer(g) + (occ && g.attributes.aOccD ? this._aoKVer * 100003 : 0), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '') + (occ ? 'o' : '') + (flat ? 'f' : '');
+    if ((gi as any).vf !== this.frameNo) { (gi as any).vf = this.frameNo; (gi as any).vv = this.geoVer(g); } // (once a frame: every attribute's version summed)
+    const ver = (gi as any).vv + (occ && g.attributes.aOccD ? this._aoKVer * 100003 : 0), k = slot + (col ? 'c' : '') + (tan ? 't' : '') + (skin ? 's' : '') + (occ ? 'o' : '') + (flat ? 'f' : '');
     let s = gi.slots.get(k);
     if (s && s.ver === ver && s.start === start && s.count === count) return s.ok ? s : null;
     if (!s) { s = { key: this._meshKey++, ver, start, count, ok: false, min: [0, 0, 0], max: [0, 0, 0], dyn: false }; gi.slots.set(k, s); }
@@ -257,19 +258,23 @@ export const BevyView = {
   },
 
   // ---- materials ----
-  _mat: new WeakMap<THREE.Material, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>(),
+  _mat: new WeakMap<THREE.Material, MatRec>(),
   // three's material as Bevy's standard one's numbers (wasm/bevyrender/src/lib.rs Host::material), or null: not drawable here
   // (tint: a BatchedMesh's piece's own colour, setColorAt: the material's colour times it, a material of its own for each colour)
   _camInv: null as THREE.Matrix4 | null, _pl: null as THREE.Plane | null,
   // (what the objects' onBeforeRender hooks are given for three's renderer (js/framesteps.ts perView): the drawing's size and viewport)
   _viewR: { w: 1, h: 1, getDrawingBufferSize(v: THREE.Vector2) { return v.set(this.w, this.h); }, getCurrentViewport(v: THREE.Vector4) { return v.set(0, 0, this.w, this.h); }, getPixelRatio() { return 1; } },
-  _tints: new WeakMap<THREE.Material, Map<string, { id: number; p: Float32Array; maps: Int32Array; sent: boolean }>>(),
+  _tints: new WeakMap<THREE.Material, Map<string, MatRec>>(),
   // the drawing a pass is (lit materials' last numbers, wasm/bevyrender/src/lightgrid.wesl LgM env): the reflection (0 the room's, the
   // level's own; 1 the studio's, a scene with an environment (js/render.ts _envMap: the hands', the gunsmith's, the icons'); 2 none),
   // the grid's light off (1: a view that isn't the frame's), the scene's environmentIntensity. Another drawing's a material of its own.
   _ctx: [0, 0, 1] as number[],
   _ctxKey: '',
-  setCtx(env: number, gridOff: boolean, k: number) { this._ctx = [env, gridOff ? 1 : 0, k]; this._ctxKey = env === 0 && !gridOff ? '' : '|' + env + (gridOff ? 'g' : '') + (env === 1 ? k : ''); },
+  // (_pass: a material's numbers worked out once a pass (a scene walked, a drawing's context), not for every mesh that has it; _hook: an
+  // object whose onBeforeRender ran just now (it may change its material for this camera): its materials worked out again)
+  _pass: 1, _hook: false,
+  _sp: new Float32Array(40), _smaps: new Int32Array(5),
+  setCtx(env: number, gridOff: boolean, k: number) { this._pass++; this._ctx = [env, gridOff ? 1 : 0, k]; this._ctxKey = env === 0 && !gridOff ? '' : '|' + env + (gridOff ? 'g' : '') + (env === 1 ? k : ''); },
   // (alpha, slot: an instance's own fade, a smoke puff's (js/smokefx.ts: aAlpha), the opacity times it, in a material of the
   // instance's (slot: its index) rather than the colour's, its numbers changed as the instance's do)
   material(m: any, tint?: THREE.Color, alpha?: number, slot?: number): number {
@@ -288,9 +293,11 @@ export const BevyView = {
       if (!tm) { tm = new Map(); this._tints.set(m, tm); const tm0 = tm; m.addEventListener('dispose', () => { for (const e of tm0.values()) this.host && this.host.drop_material(e.id); this._tints.delete(m); }); }
       const k = (slot !== undefined ? 'i' + slot : tint ? 't' + tint.getHex() : '') + ck;
       mi = tm.get(k);
-      if (!mi) { mi = { id: this._next++, p: new Float32Array(40), maps: new Int32Array(5), sent: false }; tm.set(k, mi); }
-    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(40), maps: new Int32Array(5), sent: false }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
-    const p = new Float32Array(40), maps = new Int32Array(5);
+      if (!mi) { mi = { id: this._next++, p: new Float32Array(40), maps: new Int32Array(5), sent: false, pass: 0, chg: -1 }; tm.set(k, mi); }
+    } else if (!mi) { mi = { id: this.id(m), p: new Float32Array(40), maps: new Int32Array(5), sent: false, pass: 0, chg: -1 }; this._mat.set(m, mi); m.addEventListener('dispose', () => { this.host && this.host.drop_material(mi!.id); this._mat.delete(m); }); }
+    if (mi.pass === this._pass && !this._hook) return mi.id;
+    mi.pass = this._pass;
+    const p = this._sp.fill(0), maps = this._smaps;
     const c = m.color || { r: 1, g: 1, b: 1 };
     p[0] = c.r * (tint ? tint.r : 1); p[1] = c.g * (tint ? tint.g : 1); p[2] = c.b * (tint ? tint.b : 1); p[3] = (m.transparent ? m.opacity : 1) * (alpha === undefined ? 1 : alpha);
     const e = m.emissive, ei = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
@@ -331,7 +338,7 @@ export const BevyView = {
     let same = mi.sent;
     if (same) for (let i = 0; i < 40; i++) if (p[i] !== mi.p[i]) { same = false; break; }
     if (same) for (let i = 0; i < 5; i++) if (maps[i] !== mi.maps[i]) { same = false; break; }
-    if (!same) { mi.p = p; mi.maps = maps; mi.sent = true; this.host.material(mi.id, p, maps); }
+    if (!same) { mi.p.set(p); mi.maps.set(maps); mi.sent = true; mi.chg = this.frameNo; this.host.material(mi.id, p, maps); }
     if (m.map && this._views.has(m.map)) this._viewMats.add(mi.id); else this._viewMats.delete(mi.id);
     return mi.id;
   },
@@ -391,16 +398,29 @@ export const BevyView = {
   // ---- items: one per thing drawn ----
   _items: new Map<number, Item>(),
   _subs: new WeakMap<object, Map<string, number>>(),
+  // an object's item for a slot (kept on the object: no lookups by id each frame), made (and its id) the first time, or again once
+  // it's been dropped (submit: long gone)
+  slotItem(o: any, sub: string): Item {
+    let r = o.__bvi; if (!r) r = o.__bvi = {};
+    let it: Item = r[sub];
+    if (!it || it.dead) {
+      const id = this.itemId(o, sub);
+      it = r[sub] = { id, dead: false, mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN, skin: 0 };
+      this._items.set(id, it);
+    }
+    return it;
+  },
   itemId(o: object, sub: string): number {
     let m = this._subs.get(o); if (!m) { m = new Map(); this._subs.set(o, m); }
     let i = m.get(sub); if (i === undefined) { i = this._next++; m.set(sub, i); } return i;
   },
   draw1(o: any, sub: string, ms: MeshSlot, mat: number, layer: number, mw: ArrayLike<number>, skin = 0) {
-    const id = this.itemId(o, sub);
+    this.drawIt(this.slotItem(o, sub), o, ms, mat, layer, mw, skin);
+  },
+  drawIt(it: Item, o: any, ms: MeshSlot, mat: number, layer: number, mw: ArrayLike<number>, skin = 0) {
+    const id = it.id;
     if (layer === 0 && this._viewMats.has(mat)) layer = 5;
-    let it = this._items.get(id);
     const flags = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || skin || o.frustumCulled === false ? 4 : 0) | (this._inLv && layer === 0 ? 8 : 0);
-    if (!it) { it = { mesh: -1, mat: -1, layer: -1, flags: -1, m: new Float32Array(16), vis: false, seen: 0, minx: NaN, skin: 0 }; this._items.set(id, it); }
     if (it.mesh !== ms.key || it.mat !== mat || it.layer !== layer || it.flags !== flags || it.minx !== ms.min[0] || it.skin !== skin) {
       this.put(2, id, ms.key, mat, layer, flags, ms.min[0], ms.min[1], ms.min[2], ms.max[0], ms.max[1], ms.max[2], skin);
       it.mesh = ms.key; it.mat = mat; it.layer = layer; it.flags = flags; it.minx = ms.min[0]; it.skin = skin;
@@ -524,6 +544,7 @@ export const BevyView = {
     this._camInv = cam.matrixWorldInverse;
     if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld();
     if (cam.parent === null && cam.matrixWorldAutoUpdate !== false) cam.updateMatrixWorld();
+    this._pass++;
     const amb = [0, 0, 0];
     const visit = (o: any) => {
       if (!o.visible) return;
@@ -549,7 +570,7 @@ export const BevyView = {
       for (const [id, it] of this._items) {
         if (it.seen === this.frameNo) continue;
         if (it.vis) { this.put(4, id, 0); it.vis = false; }
-        if (this.frameNo - it.seen > 600) { this.put(5, id); this._items.delete(id); }
+        if (this.frameNo - it.seen > 600) { this.put(5, id); this._items.delete(id); it.dead = true; }
       }
       for (const [id, f] of this._lights) if (f !== this.frameNo) { this.put(7, id); this._lights.delete(id); }
       for (const [id, j] of this._joints) if (this.frameNo - j.seen > 600) { this.put(9, id); this._joints.delete(id); }
@@ -651,8 +672,13 @@ export const BevyView = {
     return fg;
   },
   drawMesh(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4, r: any) {
-    if (o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) { o.onBeforeRender(r, scene, cam, o.geometry, o.material, null); }
+    const hook = o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender;
+    if (hook) o.onBeforeRender(r, scene, cam, o.geometry, o.material, null);
     if (!o.visible) return;
+    this._hook = hook;
+    try { this.drawMesh2(o, layer, m, m2); } finally { this._hook = false; }
+  },
+  drawMesh2(o: any, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4) {
     let g: THREE.BufferGeometry = o.geometry;
     if (!g || !g.attributes || !g.attributes.position) return;
     if (!Array.isArray(o.material) && o.material.userData && o.material.userData.windUni) g = this.flagGeo(o, g);
@@ -678,16 +704,43 @@ export const BevyView = {
       if (o.isInstancedMesh) {
         const n = o.count, puff = MatKind.of(d.mat) === 'smokePuff', ic = o.instanceColor, ia = g.attributes.aAlpha;
         const tc = ic ? (this._tc || (this._tc = new THREE.Color())) : undefined;
+        const its: Item[] = (o.__bvn || (o.__bvn = {}))[d.slot] || (o.__bvn[d.slot] = []);
+        // (nothing about it changed since the last frame: its instances' matrices, colours and count, its material, its mesh, where it
+        // is, which drawing: its items only marked seen. A smoke puff's fade changes as it goes: never.)
+        const st = puff ? null : this.instSame(o, d.mat, d.slot, n, mat, ms, layer, ic);
+        if (st) { for (let i = 0; i < n; i++) { const it = its[i]; it.seen = this.frameNo; if (!it.vis) { this.put(4, it.id, 1); it.vis = true; } } continue; }
         for (let i = 0; i < n; i++) {
           o.getMatrixAt(i, m2);
           m.multiplyMatrices(o.matrixWorld, m2);
           // (a smoke puff: its colour (setColorAt: lit by the level) and its fade (aAlpha) in a material of its own: js/smokefx.ts)
           // (any other's own colour (setColorAt): a material of its own a colour, as a batched mesh's)
           const mi = puff ? this.material(d.mat, tc ? tc.fromArray(ic.array, i * 3) : undefined, ia ? ia.getX(i) : 1, i) : tc ? this.material(d.mat, tc.fromArray(ic.array, i * 3)) : mat;
-          if (mi >= 0) this.draw1(o, d.slot + '#' + i, ms, mi, layer, m.elements);
+          if (mi < 0) continue;
+          let it = its[i]; if (!it || it.dead) it = its[i] = this.slotItem(o, d.slot + '#' + i);
+          this.drawIt(it, o, ms, mi, layer, m.elements);
         }
       } else this.draw1(o, d.slot, ms, mat, layer, o.matrixWorld.elements, skin);
     }
+  },
+  // (an instanced mesh's draw as it was last frame: its world matrix, its instances' matrices' and colours' versions, how many, the
+  // material (and that it wasn't changed this frame), the mesh, the layer and flags, whether it's the level's. Remembered for the next.)
+  instSame(o: any, dm: any, slot: string, n: number, mat: number, ms: MeshSlot, layer: number, ic: any): boolean {
+    const R = (o.__bvs || (o.__bvs = {})), e = o.matrixWorld.elements, iv = o.instanceMatrix.version, cv = ic ? ic.version : -1;
+    const fl = (o.castShadow ? 1 : 0) | (o.receiveShadow ? 2 : 0) | (ms.dyn || o.frustumCulled === false ? 4 : 0) | (this._inLv ? 8 : 0);
+    const mr = this._matRec(dm, mat), chg = !mr || mr.chg === this.frameNo || ic; // (a tinted one's colours come from its material: drawn as before)
+    let r = R[slot], same = !!r && !chg && r.n === n && r.iv === iv && r.cv === cv && r.mat === mat && r.key === ms.key && r.layer === layer && r.fl === fl && r.f === this.frameNo - 1;
+    if (same) for (let i = 0; i < 16; i++) if (r.mw[i] !== e[i]) { same = false; break; }
+    if (!r) r = R[slot] = { n: 0, iv: -1, cv: -1, mat: -1, key: -1, layer: -1, fl: -1, f: -1, mw: new Float64Array(16) };
+    r.n = n; r.iv = iv; r.cv = cv; r.mat = mat; r.key = ms.key; r.layer = layer; r.fl = fl; r.f = this.frameNo; r.mw.set(e);
+    if (same) { const its = o.__bvn && o.__bvn[slot]; if (!its || its.length < n) return false; for (let i = 0; i < n; i++) if (!its[i] || its[i].dead) return false; }
+    return same;
+  },
+  // (the record of the material an id was given for, when it's the material's own or a context's: for whether it changed this frame)
+  _matRec(m: any, id: number): MatRec | null {
+    if (Array.isArray(m)) return null;
+    const mi = this._mat.get(m); if (mi && mi.id === id) return mi;
+    const tm = this._tints.get(m); if (tm) for (const v of tm.values()) if (v.id === id) return v;
+    return null;
   },
   // ---- sprites, points and lines (wasm/bevyrender/src/sh.wesl's fx program): one unlit material for the three, as three's SpriteMaterial,
   // PointsMaterial and LineBasicMaterial (its colour, opacity, map, vertex colours, fog, alpha test, blending, depth test and write);
@@ -931,4 +984,5 @@ export const BevyView = {
   },
 };
 interface MeshSlot { key: number; ver: number; start: number; count: number; ok: boolean; min: number[]; max: number[]; dyn: boolean }
-interface Item { mesh: number; mat: number; layer: number; flags: number; m: Float32Array; vis: boolean; seen: number; minx: number; skin: number }
+interface MatRec { id: number; p: Float32Array; maps: Int32Array; sent: boolean; pass: number; chg: number }
+interface Item { id: number; dead: boolean; mesh: number; mat: number; layer: number; flags: number; m: Float32Array; vis: boolean; seen: number; minx: number; skin: number }

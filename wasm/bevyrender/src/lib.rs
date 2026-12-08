@@ -230,6 +230,18 @@ struct LgWrites {
 const CAPS_W: u32 = 49;
 const STATE_H: u32 = 3;
 const STATE_ROW: usize = 2;
+/// Our meshes aren't compressed, so they need none of Bevy's per-mesh metadata (the AABB that decompresses positions). Bevy gives each
+/// mesh that has it a uniform buffer of its own where there are no storage buffers (WebGL2), and then makes three bind groups for each
+/// of those every frame (prepare_mesh_bind_groups): thousands a frame, about a sixth of the CPU in a level. With it cleared on the render
+/// world's copy before the meshes are placed, every mesh draws with the fallback's one (the culling's bounds are the main world's).
+fn no_mesh_metadata(mut ex: ResMut<bevy::render::render_asset::ExtractedAssets<bevy::render::mesh::RenderMesh>>, fb: Res<bevy::render::mesh::MeshMetadataFallbackMesh>) {
+    let keep = fb.0.id();
+    for (id, m) in ex.extracted.iter_mut() {
+        if *id != keep {
+            m.final_aabb = None;
+        }
+    }
+}
 fn write_grid(gw: Option<Res<LgWrites>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>, mut last: Local<[u32; 6]>) {
     let Some(gw) = gw else { return };
     for (k, w) in gw.w.iter().enumerate() {
@@ -373,6 +385,7 @@ impl Host {
         app.add_plugins(ExtractResourcePlugin::<LgWrites>::default());
         if let Some(ra) = app.get_sub_app_mut(RenderApp) {
             ra.add_systems(Render, write_grid.in_set(RenderSystems::PrepareResources));
+            ra.add_systems(Render, no_mesh_metadata.in_set(RenderSystems::PrepareAssets).before(bevy::render::mesh::allocator::allocate_and_free_meshes));
         }
         app.add_plugins((
             FullscreenMaterialPlugin::<Fish>::default(),
