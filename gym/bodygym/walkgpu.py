@@ -935,7 +935,7 @@ class WalkGpuEnv:
         # off, at the hip), the forend on the chest's line (20 cm: the arms may swing the muzzle some way off it to aim)
         e_stock, e_fore = self._shoulder_err()
         r_shoulder = two * float(bool(self.st.get('shoulder'))) * (W['shoulder_wide'] * (torch.exp(-e_stock ** 2 / 0.25) + torch.exp(-e_stock ** 2 / 0.0225))
-                                                                    + W['shoulder'] * torch.exp(-e_stock ** 2 / 0.0025) + W['forend'] * torch.exp(-e_fore ** 2 / 0.04))
+                                                                    + W['shoulder'] * torch.exp(-e_stock ** 2 / 0.0025) + W['forend'] * torch.where(self.ready, torch.exp(-e_fore ** 2 / 0.04), torch.ones_like(e_fore)))  # (not ready: the forend free to drop, the butt still at the shoulder: walk23's rifle came down 18 degrees of the 45 told, the forend's place holding it level)
         # the sights: the eye on the sight line while a shot is asked for (a slope from 30 cm off, widths 15 and 4 cm: with the two widths alone the rifle came 4 cm of 22 in 45 min), the head facing along the bore
         e_sight = torch.zeros(n, device=dv)
         if self.st.get('sights'):

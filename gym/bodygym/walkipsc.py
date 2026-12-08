@@ -10,9 +10,10 @@ The walls are solid (the body touches them as it does the floor; the gun itself 
 has no sense of walls: the script walks it round them) and they stop shots: a shot counts where its bore line lands, on
 the nearest thing in its way. Scoring is Comstock, minor: an A (within 7.5 cm of a paper's centre) 5, any other hit on
 the paper 3, a plate 5, each hit a target still wants and never got -10, each no-shoot hit -10; hit factor = points / s,
-the time from the start signal to the last shot. It faces down the range throughout and side-steps between positions
-(told to face 50-60 degrees toward the way it walked, the gun kept down the range, walk22 turned right round: the muzzle
-180 degrees off).
+the time from the start signal to the last shot. Between positions it turns the way it goes (no more than 80 degrees off down the range), walks forwards with the gun
+lowered (a checkpoint with the ready input; an older one: pointing ahead) and turns back; --sidestep 1: it faces down
+the range throughout and side-steps. (Told to face the way it walked with the gun kept down the range, 70 degrees to
+one side, walk22 turned right round: the muzzle 180 degrees off.)
     python -m bodygym.walkipsc runs/walk22_m11a/model.pt [--impulse 5.8] [--out ipsc.mp4]   (from gym/)"""
 import argparse
 import math
@@ -31,6 +32,7 @@ from .ppo_mj import TorchNorm
 ap = argparse.ArgumentParser()
 ap.add_argument('ckpt')
 ap.add_argument('--impulse', type=float, default=5.8, help='a shot, N s (5.56: 5.8; 7.62: 11.6)')
+ap.add_argument('--sidestep', type=int, default=0, help='1: between positions it side-steps facing down the range; 0: it turns the way it goes (no more than 80 degrees off down the range), walks there forwards at up to 1.2 m/s with the gun lowered (a checkpoint with the ready input) or pointing ahead, and turns back')
 ap.add_argument('--tries', type=int, default=6)
 ap.add_argument('--out', default=None)
 ap.add_argument('--w', type=int, default=560)
@@ -59,11 +61,11 @@ PH = [dict(t=1.5, say='stand by'),
       dict(tg=['T1', 'T2', 'T3'], t=20, say='array 1, from the box'),
       dict(to=(0, 2.5), v=0.6, tg=['T4', 'T5'], t=25, say='array 2, on the move'),
       dict(tg=['S1', 'S2'], t=20, say='steel, 7 m'),
-      dict(to=(4.15, 3.2), v=0.5, t=25, say='to the wall'),
+      dict(to=(4.15, 3.2), v=0.5 if a.sidestep else 1.2, run=not a.sidestep, t=25, say='to the wall'),
       dict(t=1.0, say='at the wall'),
       dict(lean=1.0, creep=1, tg=['T6', 'T7'], t=20, say='array 3, leaning out'),
       dict(t=0.6, say='back in'),
-      dict(to=(-3.8, 2.8), v=0.5, t=40, say='to the port'),
+      dict(to=(-3.8, 2.8), v=0.5 if a.sidestep else 1.2, run=not a.sidestep, t=40, say='to the port'),
       dict(depth=0.9, t=1.5, say='down at the port'),
       dict(depth=0.9, tg=['T8', 'T9', 'S3'], t=25, say='array 4, through the port'),
       dict(t=1.0, say='finished')]
@@ -107,17 +109,23 @@ def run(seed):
             _, yq = env._heading(); pos = env.qpos[0, [0, 2]].cpu().numpy()
             f = qrot(yq, torch.tensor([[0.0, 0, -1]], device=dv))[0].cpu().numpy(); r = qrot(yq, torch.tensor([[1.0, 0, 0]], device=dv))[0].cpu().numpy()
             gp = env.xpos[0, env.bid['gun']].cpu().numpy(); bore = qrot(env._gunq(), env.enz.expand(1, 3))[0].cpu().numpy()
-            # the aim: at the target from the gun; none: down the range
+            running = False
+            if p.get('run'):
+                dgo = np.array([p['to'][0], -p['to'][1]]) - pos; running = float(np.linalg.norm(dgo)) > 0.6
+            face = max(-1.4, min(1.4, math.atan2(dgo[0], -dgo[1]))) if running else p.get('face', 0.0)
+            carry = running or (bool(p.get('run')) and abs(math.atan2(f[0], -f[2])) > 0.6)  # (and turning back, until within 35 degrees of down the range: the gun told down the range from further round, 70 degrees to a side, both walk22 and walk23 turned right round)
+            if s['obs'] >= 299: env.ready[:] = not carry
+            # the aim: at the target from the gun; none: down the range (running: the way it faces)
             see = False
             if tg is not None:
                 dr = T3[tg] - gp; dist = float(np.linalg.norm(dr)); dr = dr / dist
                 env.tol[:] = max(0.02, math.atan(RAD[tg] / dist)); see = wall_at(gp, dr) > dist
             else:
-                dr = np.array([0.0, 0, -1])
+                dr = f.copy() if carry else np.array([0.0, 0, -1])
             v = qrot(qconj(yq), torch.tensor(dr[None], device=dv, dtype=torch.float32))[0]; ya = float(torch.atan2(v[0], -v[2])); pa = float(torch.asin(v[1].clamp(-1, 1)))
             yc = max(-1.22, min(1.22, ya))  # (the aim it is given: no further than 70 degrees off the way it faces)
             env.aimw[:] = qrot(yq, torch.tensor([[math.sin(yc) * math.cos(pa), math.sin(pa), -math.cos(yc) * math.cos(pa)]], device=dv))
-            yh = math.atan2(f[0], -f[2]); ye = (yh - p.get('face', 0.0) + math.pi) % (2 * math.pi) - math.pi
+            yh = math.atan2(f[0], -f[2]); ye = (yh - face + math.pi) % (2 * math.pi) - math.pi
             turn = 0.0 if abs(ye) < 0.05 else max(-1.5, min(1.5, 3.0 * ye))
             # the walk: to the point, or keeping to the spot it stopped on (which creeps sideways while a wall hides the target)
             if p.get('to') is not None: hold = np.array([p['to'][0], -p['to'][1]])
@@ -127,7 +135,7 @@ def run(seed):
             if dist_p > 0.06:
                 w3 = np.array([dp[0], 0.0, dp[1]]) / dist_p * (min(p['v'], 0.3 + 1.5 * dist_p) if p.get('to') is not None and not reached else min(0.5, 2.0 * dist_p))
                 cf, cs = float((w3 * f).sum()), float((w3 * r).sum())
-                sc = math.hypot(cf / (1.0 if cf > 0 else 0.6), cs / 0.5)
+                sc = math.hypot(cf / ((1.2 if running else 1.0) if cf > 0 else 0.6), cs / 0.5)
                 if sc > 1: cf, cs = cf / sc, cs / sc
             env.cmd[:] = torch.tensor([[cf, cs, turn]], device=dv); env.still[:] = float(cf == 0 and cs == 0 and turn == 0)
             env.freq[:] = 0.75 + 0.2 * math.hypot(cf, cs) + 0.1 * abs(turn); env.tcmd[:] = 10 ** 6
@@ -154,7 +162,7 @@ def run(seed):
             t += 1
             if bool(done[0]): return dict(frames=frames, how=f'fell at "{p["say"]}"', shots=shots, hits=hits, pts=pts, stats=stats, time=0, walls=wallhits)
             has_to = p.get('to') is not None
-            over = ((reached or not has_to) and (not left or el >= p['t'])) if p.get('tg') else reached if has_to else el >= p['t']
+            over = ((reached or not has_to) and (not left or el >= p['t'])) if p.get('tg') else (reached and (not p.get('run') or abs(ye) < 0.2)) if has_to else el >= p['t']
             if over or el >= p['t'] + 15:
                 if has_to and not reached: return dict(frames=frames, how=f'stuck at "{p["say"]}"', shots=shots, hits=hits, pts=pts, stats=stats, time=0, walls=wallhits)
                 if k == 0: t_start = t
