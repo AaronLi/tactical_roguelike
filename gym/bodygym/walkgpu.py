@@ -36,6 +36,8 @@ SUB = 4                 # physics steps per decision (60 Hz)
 DT = STEP * SUB
 G = 9.81
 EP_LEN = 1200           # decisions in an episode (20 s)
+LIFT = 0.7              # getting up: the most help, of the body's weight, upward at the chest
+GETUP_LEN = 590         # getting up (stage 13): 9.8 s, the first 1.3-1.8 limp
 FILT = 0.03             # the action's low-pass filter, its time constant (s)
 GROUPS = ['legL', 'legR', 'trunk', 'armL', 'armR']  # the stiffness groups
 ROT6 = (1, -1, -1, -1, 1, 1)  # a rotation's first two matrix columns under the mirror (mirror.py Layout.rot6)
@@ -141,7 +143,12 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
           # degrees down ahead of it: a low ready), told no aim and no kick to expect, and no shot is asked for; on, as before.
           # Off for 35% of the armed at a time, switching every 2-6 s
           dict(name='ready', vmin=0.03, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.2, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
-               armed=0.5, pose=True, stuck=True, shoulder=True, shoot=True, sights=True, lean=0.3, twist=True, arch=True, leave=True, dry=True, ready=0.35)]
+               armed=0.5, pose=True, stuck=True, shoulder=True, shoot=True, sights=True, lean=0.3, twist=True, arch=True, leave=True, dry=True, ready=0.35),
+          # 13: getting up, a model of its own (the game switches to it when the body is down and back to the walker once
+          # it stands): on the flat, unarmed, each start a limp body dropped any way up from 1.05-1.25 m and left 1.3-1.8 s to
+          # come to rest (one start in ten standing); no fall ends an episode (8 s); the reward: the head and the pelvis
+          # up, the chest and the pelvis upright, and once standing, still
+          dict(name='get up', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=True, terrain=False, getup=True, twist=True, pose=True, hip=True)]
 
 
 def node(js):
@@ -175,12 +182,12 @@ class WalkGpuEnv:
         dv = self.dev
         self.gen = torch.Generator(device=dv); self.gen.manual_seed(seed)
         # ---- the body, as the game makes it
-        J = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M.WALKER)))"))
+        J = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M." + ('WALKER_HIP' if STAGES[stage].get('hip') else 'WALKER') + ")))"))  # (hip: the hip three hinges, a person's ranges, not a ball)
         qa, da = 7, 6
         for j in J:
             j['qa'], j['da'] = qa, da; qa += j['nq']; da += j['nv']
         self.J = J
-        xml = open(os.path.join(GYM, 'mujoco', 'walker.xml')).read()
+        xml = open(os.path.join(GYM, 'mujoco', 'walker_hip.xml' if STAGES[stage].get('hip') else 'walker.xml')).read()
         if walls:  # (for tools: solid boxes in the world, (cx, cy, cz, hx, hy, hz) each, that the body touches as it does the floor. The gun has no
             # contacts and passes through them; the height scan does not see them; no walker has trained against one)
             xml = xml.replace('<worldbody>', '<worldbody>' + ''.join(f'<geom type="box" pos="{w[0]:.4f} {w[1]:.4f} {w[2]:.4f}" size="{w[3]:.4f} {w[4]:.4f} {w[5]:.4f}" contype="1" conaffinity="2"/>' for w in walls), 1)
@@ -210,7 +217,7 @@ class WalkGpuEnv:
         self.h0 = float(mjd.qpos[1] - low)
         self.qpos0 = torch.tensor(mjd.qpos, device=dv, dtype=torch.float32); self.qpos0[1] = self.h0
         self.m = mjw.put_model(mjm)
-        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=64 if walls else 32, njmax=320 if walls else 224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=64 if walls or STAGES[stage].get('getup') else 32, njmax=320 if walls or STAGES[stage].get('getup') else 224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
@@ -318,6 +325,7 @@ class WalkGpuEnv:
         self.cmd = z(3); self.still = z(); self.depth = z(); self.lean = z(); self.phase = z(); self.freq = z()
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
+        self.limp = torch.ones(n, device=dv); self.settle = torch.zeros(n, dtype=torch.long, device=dv); self.upt = torch.full((n,), -1.0, device=dv)  # (getting up: the body limp while it comes to rest; when it first stood)
         self.weak_h, self.weak_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv)  # (for tools: each joint's strength, 1 whole: its gain and its most torque both; see weaken)
         self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
         self.lat = torch.zeros(n, dtype=torch.bool, device=dv); self.lag = z(self.ACT)  # (the action delay: one decision late, or none)
@@ -492,6 +500,29 @@ class WalkGpuEnv:
         for i in self.Bo:
             qa = self.J[i]['qa']
             q[:, qa:qa + 4] = from_rotvec((self._rand(k, 3) * 2 - 1) * 0.05)
+        self.settle[idx] = 0; self.upt[idx] = -1.0
+        if self.st.get('getup'):  # (dropped: any way up, the joints anywhere within 0.7 rad of straight, limp until it has come to rest)
+            dn = self._rand(k) >= 0.1
+            rq = torch.randn(k, 4, device=dv, generator=self.gen); rq = rq / rq.norm(dim=-1, keepdim=True)
+            q[:, 3:7] = torch.where(dn[:, None], rq, q[:, 3:7]); q[:, 1] = torch.where(dn, 1.05 + 0.2 * self._rand(k), q[:, 1])  # (high enough that no limb starts in the floor: from 0.5 m some were thrown metres up)
+            for i in self.Ho:
+                j = self.J[i]
+                if not j.get('passive'): q[:, j['qa']] = torch.where(dn, ((self._rand(k) * 2 - 1) * 0.7).clamp(self.ho_lo[self.Ho.index(i)], self.ho_hi[self.Ho.index(i)]), q[:, j['qa']])
+            for i in self.Bo:
+                qa = self.J[i]['qa']
+                q[:, qa:qa + 4] = torch.where(dn[:, None], from_rotvec((self._rand(k, 3) * 2 - 1) * 0.5), q[:, qa:qa + 4])
+            self.settle[idx] = torch.where(dn, (80 + 30 * self._rand(k)).long(), torch.zeros(k, dtype=torch.long, device=dv))
+            # (three in ten: on its feet, tipped up to 45 degrees, limp 0.3-0.6 s: caught part way down. getup1, every drop
+            # left to come to rest, had not one more standing after 18 minutes)
+            part = dn & (self._rand(k) < 0.33)
+            ax = self._rand(k) * 2 * math.pi; tip = from_rotvec(torch.stack([ax.cos(), torch.zeros_like(ax), ax.sin()], -1) * (self._rand(k) * 0.8)[:, None])
+            q[:, 3:7] = torch.where(part[:, None], qmul(tip, yaw_quat((self._rand(k) * 2 - 1) * math.pi)), q[:, 3:7])
+            q[:, 1] = torch.where(part, self.qpos0[1] + 0.03, q[:, 1])
+            self.settle[idx] = torch.where(part, (18 + 18 * self._rand(k)).long(), self.settle[idx])
+            if not self.hold:  # (the legs and the trunk at 55-100% of their strength, the arms whole: getup3 stood on its legs alone, the hips at their most torque half the time, and at 70% strength 18% stood)
+                wk = (0.55 + 0.45 * self._rand(k))[:, None]
+                lt = lambda names: torch.tensor([any(nm.startswith(x) for x in ('thigh', 'shin', 'foot', 'toe', 'spine', 'chest')) for nm in names], device=dv)[None]
+                self.weak_h[idx] = torch.where(lt(self.jn_h), wk, torch.ones_like(wk)); self.weak_b[idx] = torch.where(lt(self.jn_b), wk, torch.ones_like(wk))
         self.qpos[idx] = q
         self.qvel[idx] = (self._rand(k, self.mjm.nv) * 2 - 1) * 0.05
         self.filt[idx] = 0; self.last[idx] = 0; self.prev_act[idx] = 0
@@ -682,8 +713,8 @@ class WalkGpuEnv:
             tb[:, self.sh_b] = torch.where(held[..., None], qmul(bq, from_rotvec(rv[:, self.sh_b] * torch.tensor([-1.0, 1.0, -1.0], device=self.dev))), tb[:, self.sh_b])
         S['th'].copy_(th); S['tb'].copy_(tb)
         s = 0.6 + 0.4 * f[:, self.NA:self.AJ]  # (stiffness 0.2 to 1 a group)
-        S['kh'].copy_(self.kp_h * s[:, self.g_h] * self.kps[:, None] * self.weak_h); S['kb'].copy_(self.kp_b * s[:, self.g_b] * self.kps[:, None] * self.weak_b)
-        S['fh'].copy_(self.f_h * self.fs[:, None] * self.weak_h); S['fb'].copy_(self.f_b * self.fs[:, None] * self.weak_b)
+        S['kh'].copy_(self.kp_h * s[:, self.g_h] * self.kps[:, None] * self.weak_h * self.limp[:, None]); S['kb'].copy_(self.kp_b * s[:, self.g_b] * self.kps[:, None] * self.weak_b * self.limp[:, None])
+        S['fh'].copy_(self.f_h * self.fs[:, None] * self.weak_h * self.limp[:, None]); S['fb'].copy_(self.f_b * self.fs[:, None] * self.weak_b * self.limp[:, None])
 
     # ------------------------------------------------------------------ what the walker knows
     def _heading(self):
@@ -828,6 +859,7 @@ class WalkGpuEnv:
         imp = (self.recoil * self.kick / DT * fire.float() * wet)[:, None]
         kick = torch.cat([qrot(gq0, -self.enz.expand(n, 3)) * imp * 0.9, qrot(gq0, torch.tensor([1.0, 0.0, 0.0], device=dv).expand(n, 3)) * imp * (KICK_UP if self.st.get('sights') else 0.12)], -1)
         self.S['rg'].copy_(kick * (~self.pistol)[:, None]); self.S['rp'].copy_(kick * self.pistol[:, None])
+        if self.st.get('getup'): self.limp = torch.where(self.settle > 0, 0.03, 1.0); self.settle = (self.settle - 1).clamp_min(0)
         self.filt.add_(self.alpha * (used - self.filt))
         self._targets(self.filt)
         yaw, yq = self._heading()
@@ -838,6 +870,8 @@ class WalkGpuEnv:
         S['vgoal'].copy_(fw)
         on = (self.push_left > 0)[:, None]
         S['fp'].copy_(self.push_f * (on & (self.push_b == 0)[:, None])); S['fc'].copy_(self.push_f * (on & (self.push_b == 1)[:, None]))
+        if self.st.get('getup'):  # (a lift at the chest, LIFT of its weight at most, less as it copes: each walker's own share, plevel 0 all of it, 1 none)
+            S['fc'][:, 1] = (1 - self.plevel) * LIFT * self.mass * self.mscale * G * (self.settle <= 0).float()
         if self.graphs:
             if self.graph is None: self._capture()
             self.graph.replay()
@@ -972,6 +1006,26 @@ class WalkGpuEnv:
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
                - W['legs'] * p_legs - W['pose'] * p_pose - W['twist'] * p_twist - W['arch'] * p_arch + r_gun + r_shot)
         self.fresh.zero_()
+        getup = bool(self.st.get('getup'))
+        if getup:  # (the head and the pelvis up, the chest and the pelvis upright; standing: a bonus, more of it still; nothing while it is limp)
+            pel_up = qrot(qp[:, 3:7], self.ey.expand(n, 3))[:, 1]
+            stood = (head > 1.3) & (chest_up > 0.9) & (qp[:, 1] > 0.78)
+            self.upt = torch.where(stood & (self.upt < 0), self.t.float() * DT, self.upt)
+            # (standing: the hands not behind the hips, and at ease. getup3 stood with both hands together 0.2 m behind the
+            # pelvis, through the torso, and its hips at their most torque half the time)
+            # (the hips: a thigh no more than 45 degrees out to the side of the pelvis, nor 30 back. The hip is a ball free 125
+            # degrees any way: getup3's thighs went 56 degrees out in the median get-up and past 110 in one of ten, the two
+            # up to 178 apart (the splits), the body turning on them as on an axle)
+            ipq = qconj(qp[:, 3:7]); p_hip = torch.zeros(n, device=dv)
+            for sd_, sg_ in (('L', -1.0), ('R', 1.0)):
+                tv = qrot(ipq, self.xpos[:, self.bid['shin' + sd_]] - self.xpos[:, self.bid['thigh' + sd_]]); tv = tv / tv.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+                p_hip = p_hip + (torch.asin((sg_ * tv[:, 0]).clamp(-1, 1)) - 0.79).clamp_min(0) ** 2 + (torch.asin(tv[:, 2].clamp(-1, 1)) - 0.52).clamp_min(0) ** 2
+            hands_back = sum((qrot(ipq, self.xpos[:, self.bid[h]] - qp[:, 0:3])[:, 2] + 0.02).clamp(0, 0.3) for h in ('handL', 'handR'))
+            rew = (3.0 * (head / 1.5).clamp(0, 1) + 1.0 * (qp[:, 1] / self.h0).clamp(0, 1) + 0.5 * (1 + chest_up) / 2 + 0.5 * (1 + pel_up) / 2
+                   + stood.float() * (2.0 + 1.5 * r_vel + 1.0 * r_height) - 0.5 * S['effort'] - W['smooth'] * p_smooth - W['limits'] * p_lim - W['twist'] * p_twist - W['legs'] * p_legs  # (the twist: without it getup1 stood with its upper arms turned round, the forearms pointing back)
+                   - 0.0005 * (qv[:, 6:] ** 2).sum(-1).clamp(max=2000.0)
+                   - W['pose'] * p_pose - 6.0 * p_hip - stood.float() * (3.0 * hands_back + 1.5 * S['effort'])) * (self.settle <= 0).float() * 0.25
+            down_now = ~stood; fell = torch.zeros_like(fell)
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
         prog = self.zstart - qp[:, 2]  # (across the tile: forward is -z)
         # stuck: on a tile with something on it, under a tenth of the way told since the last check covered (no push meanwhile)
@@ -984,7 +1038,7 @@ class WalkGpuEnv:
             rew = torch.where(stuck, torch.full_like(rew, -W['stuck']), rew)
         crossed = (prog >= 2 * START) if self.terrain else torch.zeros_like(fell)
         off = ((qp[:, 0] - self.T.origin[self.tile, 0]).abs() > HALF + 0.2) if self.terrain else torch.zeros_like(fell)
-        trunc = ((self.t >= EP_LEN) | crossed | off) & ~fell & ~stuck
+        trunc = ((self.t >= (GETUP_LEN if getup else EP_LEN)) | crossed | off) & ~fell & ~stuck
         done = fell | trunc | stuck
         # ---- episode metrics
         ms = self.ms
@@ -1003,7 +1057,7 @@ class WalkGpuEnv:
             idx = done.nonzero().squeeze(-1)
             info['final_obs'] = self._observe(noise=False)
             L = ms['len'][idx]
-            info['ep'] = dict(len=L, fell=fell[idx].float(), verr=ms['verr'][idx] / L, werr=ms['werr'][idx] / L, ret=ms['ret'][idx],
+            info['ep'] = dict(len=L, fell=(down_now if getup else fell)[idx].float(), upt=self.upt[idx], verr=ms['verr'][idx] / L, werr=ms['werr'][idx] / L, ret=ms['ret'][idx],
                               cot=ms['cot_w'][idx] / (self.mass * G * ms['cot_d'][idx].clamp_min(1e-3)), still=self.still[idx], vcmd=self.cmd[idx, 0],
                               effort=ms['effort'][idx] / L, ankle=ms['ankle'][idx] / L, heel=ms['heel'][idx] / ms['stance'][idx].clamp_min(1), head=ms['head'][idx] / L, angmom=ms['angmom'][idx] / L,
                               crossed=crossed[idx].float(), kind=self.kind[idx].float(), level=self.level[idx].float(), support=ms['support'][idx] / L, herr=ms['herr'][idx] / L, depth=ms['depth'][idx] / L,
@@ -1017,6 +1071,7 @@ class WalkGpuEnv:
                 lv = self.level[idx] + up.long() - dn.long()
                 lv = torch.where(lv >= LEVELS, (self._rand(idx.numel()) * LEVELS).long(), lv).clamp(0, LEVELS - 1)
                 self.level[idx] = torch.where(self.kind[idx] == 0, self.level[idx], lv)
+            if getup and not self.hold: self.plevel[idx] = (self.plevel[idx] + torch.where(down_now[idx], -0.05, 0.05)).clamp(0, 1)  # (stood at the end: less lift next time)
             if self.st.get('push') and not self.hold:
                 self.plevel[idx] = (self.plevel[idx] + torch.where(fell[idx], -0.1, 0.1)).clamp(0, 1)
             info['ep']['push'] = self.plevel[idx] * self.st.get('push', 0)

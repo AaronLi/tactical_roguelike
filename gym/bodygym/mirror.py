@@ -124,7 +124,7 @@ class JointMap:
             m = J[self.mate[i]]
             assert m['type'] == j['type'] and m.get('axis') == j.get('axis'), f'{j["name"]} and {m["name"]} differ'
             if j['type'] == 'hinge':
-                assert j['axis'] in 'xz', f'{j["name"]}: no mirror rule for a hinge about {j["axis"]}'
+                assert j['axis'] in 'xyz', f'{j["name"]}: no mirror rule for a hinge about {j["axis"]}'
 
     def _block(self, sizes, rule, use):
         """A signed permutation over the joints in use, each taking sizes(j) numbers, mirrored by rule(j)."""

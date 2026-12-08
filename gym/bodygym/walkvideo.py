@@ -79,18 +79,20 @@ if tiles:
 if a.retarget: env.aim_yaw, env.aim_pitch = (float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3])  # (and any aim the env draws itself: one gone more than 80 degrees round)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
+if env.st.get('getup'): env.plevel[:] = 1.0; env.hold = True  # (getting up: no lift)
 obs = env.reset()
 # (facing -z, the camera's right; told a fixed speed, no turning)
 YAWS = torch.tensor([float(x) * math.pi / 180 for x in a.yaws.split(',')] if a.yaws else [0.0] * K, device='cuda')
 def place(i):
     """Panels i (a mask) set facing their yaw, and at --start-z of their tile."""
+    if env.st.get('getup'): return  # (getting up: left as dropped, any way up)
     env.qpos[i, 3:7] = torch.stack([(YAWS / 2).cos(), torch.zeros_like(YAWS), (YAWS / 2).sin(), torch.zeros_like(YAWS)], -1)[i]
     if tiles and a.start_z is not None:
         g0 = env._ground(env.qpos[:, 0:1], env.qpos[:, 2:3])[:, 0]; z1 = env.T.origin[env.tile, 1] + a.start_z
         g1 = env._ground(env.qpos[:, 0:1], z1[:, None])[:, 0]
         env.qpos[i, 1] = (env.qpos[:, 1] + g1 - g0)[i]; env.qpos[i, 2] = z1[i]
 place(torch.ones(K, dtype=torch.bool, device='cuda'))
-if not tiles: env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
+if not tiles and not env.st.get('getup'): env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
 CM = torch.tensor(cmds if cmds else [[v, 0.0, 0.0] for v in speeds], device='cuda')
 def hold():
     env.cmd[:] = CM; env.still[:] = (CM.abs().sum(-1) == 0).float()
@@ -196,7 +198,7 @@ with torch.no_grad():
         if t % 2 == 0: LIVE.append((CMD_IN.cpu().numpy().copy(), DEP_IN.cpu().numpy().copy(), LEAN_IN.cpu().numpy().copy(), WANT_IN.cpu().numpy().copy(), list(STR), env.ready.cpu().numpy().copy())); qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
-xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker.xml')).read()
+xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.st.get('hip') else 'walker.xml')).read()
 if tiles: xml = env.T.xml(xml)
 xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builtin="checker" rgb1=".32 .34 .37" rgb2=".24 .25 .28" width="512" height="512"/>
 <material name="grid" texture="grid" texrepeat="60 60" reflectance="0"/></asset>
@@ -209,6 +211,8 @@ m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
 gun_g, pist_g = sub_of('gun'), sub_of('pistol')
+if not arms:  # (nothing carried: neither gun drawn)
+    m.geom_rgba[gun_g + pist_g, 3] = 0.0; m.site_rgba[:, 3] = 0.0
 out = a.out or os.path.join(os.path.dirname(a.ckpt), f'walk_{"alone" if assist == 0 else "assist"}.mp4')
 W = a.w * K
 # (the captions: ffmpeg's drawtext, a tile each)

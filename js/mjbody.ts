@@ -61,6 +61,12 @@ export const MjBody = (() => {
       thigh: { m: [[500, 35, 150]] }, shin: { m: [[500, 35, 150]] }, foot: { m: [[400, 20, 120], [200, 10, 60]] },
     },
   };
+  // (the walker with a person's hip: three hinges in place of the ball, which was free 125 degrees any way. Forward 120
+  // degrees and back 30 (x), out to the side 45 and in 20 (z), turned 35 either way (y); a motor each. With the ball, a
+  // get-up model put its thighs 56 degrees out to the side in the median get-up, past 110 in one of ten, the two up to 178
+  // apart, and turned the body on them as on an axle. The get-up model's body (the gym's stage 13); the walker's own is
+  // WALKER until it is trained on this one.)
+  const WALKER_HIP: any = { ...WALKER, bones: { ...WALKER.bones, thigh: { ball: 0, j: [['x', [-30, 120]], ['z', [-20, 45]], ['y', [-35, 35]]], m: [[500, 35, 150], [400, 30, 120], [200, 15, 60]] } } };
   // (legs: the left and right legs touch: thigh, shin and foot each against the other side's; without it they pass
   // through each other, and a walker turning or side-stepping crossed them 5-14 cm deep)
   // the toe: its hinge [lo, hi] (deg; up is positive), spring (N m/rad) and damping; where it bends (the ball of the
@@ -180,6 +186,6 @@ ${pi.support ? `
   // the bodies in the order MuJoCo numbers them (world 0, then depth-first as written)
   const BODIES = (gun?: boolean, toes?: boolean, pistol?: boolean) => ['world', 'pelvis', 'spine', 'chest', 'neck', 'uarmL', 'farmL', 'handL', 'uarmR', 'farmR', 'handR', ...(gun ? ['gun'] : []), ...(pistol ? ['pistol'] : []),
     'thighL', 'shinL', 'footL', ...(toes ? ['toeL'] : []), 'thighR', 'shinR', 'footR', ...(toes ? ['toeR'] : [])];
-  const api = { xml, joints, BODIES, ORDER, BONES, KG, THIGH, SHIN, UARM, FARM, HIP_H, WALKER, TOE };
+  const api = { xml, joints, BODIES, ORDER, BONES, KG, THIGH, SHIN, UARM, FARM, HIP_H, WALKER, WALKER_HIP, TOE };
   return api;
 })();
