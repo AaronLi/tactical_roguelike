@@ -62,11 +62,9 @@ PH = [dict(t=1.5, say='stand by'),
       dict(to=(0, 2.5), v=0.6, tg=['T4', 'T5'], t=25, say='array 2, on the move'),
       dict(tg=['S1', 'S2'], t=20, say='steel, 7 m'),
       dict(to=(4.15, 3.2), v=0.5 if a.sidestep else 1.2, run=not a.sidestep, t=25, say='to the wall'),
-      dict(t=1.0, say='at the wall'),
       dict(lean=1.0, creep=1, tg=['T6', 'T7'], t=20, say='array 3, leaning out'),
       dict(t=0.6, say='back in'),
-      dict(to=(-3.8, 2.8), v=0.5 if a.sidestep else 1.2, run=not a.sidestep, t=40, say='to the port'),
-      dict(depth=0.9, t=1.5, say='down at the port'),
+      dict(to=(-3.8, 2.8), v=0.5 if a.sidestep else 1.2, run=not a.sidestep, down=0.9, t=40, say='to the port'),
       dict(depth=0.9, tg=['T8', 'T9', 'S3'], t=25, say='array 4, through the port'),
       dict(t=1.0, say='finished')]
 
@@ -112,7 +110,9 @@ def run(seed):
             running = False
             if p.get('run'):
                 dgo = np.array([p['to'][0], -p['to'][1]]) - pos; running = float(np.linalg.norm(dgo)) > 0.6
-            face = max(-1.4, min(1.4, math.atan2(dgo[0], -dgo[1]))) if running else p.get('face', 0.0)
+            # (the last 1.6 m, as it slows, it turns back to face down the range, and goes down if a crouch waits there: one motion)
+            near = max(0.0, min(1.0, (float(np.linalg.norm(dgo)) - 0.4) / 1.2)) if p.get('run') else 0.0
+            face = max(-1.4, min(1.4, math.atan2(dgo[0], -dgo[1]))) * near if p.get('run') else p.get('face', 0.0)
             carry = running or (bool(p.get('run')) and abs(math.atan2(f[0], -f[2])) > 0.6)  # (and turning back, until within 35 degrees of down the range: the gun told down the range from further round, 70 degrees to a side, both walk22 and walk23 turned right round)
             if s['obs'] >= 299: env.ready[:] = not carry
             # the aim: at the target from the gun; none: down the range (running: the way it faces)
@@ -139,7 +139,7 @@ def run(seed):
                 if sc > 1: cf, cs = cf / sc, cs / sc
             env.cmd[:] = torch.tensor([[cf, cs, turn]], device=dv); env.still[:] = float(cf == 0 and cs == 0 and turn == 0)
             env.freq[:] = 0.75 + 0.2 * math.hypot(cf, cs) + 0.1 * abs(turn); env.tcmd[:] = 10 ** 6
-            env.depth[:] = p.get('depth', 0.0); env.lean[:] = p.get('lean', 0.0)
+            env.depth[:] = p.get('depth', 0.0) if not p.get('run') else p.get('down', 0.0) * (1 - near); env.lean[:] = p.get('lean', 0.0)
             env.want[:] = bool(tg is not None and see); env.taim[:] = 10 ** 6; env.twant[:] = 10 ** 6; env.t[:] = 300  # (no 20 s episode end)
             if os.environ.get('IPSC_TRACE') and t % 30 == 0: print(f'      {t * DT:5.1f} {p["say"][:12]:12s} facing {math.degrees(yh):+6.0f} told turn {turn:+.2f} fwd {cf:+.2f} side {cs:+.2f} aim fed {math.degrees(yc):+4.0f} bore {math.degrees(math.atan2(bore[0], -bore[2])):+5.0f}', flush=True)
             obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
