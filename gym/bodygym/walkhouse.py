@@ -36,7 +36,7 @@ s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 env = WalkGpuEnv(n=1, graphs=False, stage=3, terrain=True); env.set_stage(3, 0.0); env.like(s['stage']); env.hold = True
-env.kind[:] = KINDS.index('stairs'); env.level[:] = a.level
+env.kind[:] = KINDS.index('stairs'); env.level[:] = a.level; env.free_turn = True
 dv = 'cuda'
 # the stairs (terrain.py): the flight up from local z = 3, a 1.2 m landing, the flight down
 d_ = a.level / 9; RISE, TREAD = 0.08 + 0.12 * d_, 0.35 - 0.10 * d_
@@ -70,7 +70,7 @@ def run(seed):
     o = env.T.origin[env.tile][0]; L = lambda x, z: torch.tensor([float(o[0]) + x, float(o[1]) + z], device=dv)
     T3 = [torch.tensor([float(o[0]) + x, y, float(o[1]) + z], device=dv) for x, z, y in TG]
     up, hit = [False] * len(TG), [False] * len(TG)
-    frames, shots, k, t0, t, fired, log = [], 0, 0, 0, 0, False, []
+    frames, shots, k, t0, t, fired, log = [], 0, 0, 0, 0, False, []; stats = {}
     obs = env._observe(noise=False)
     with torch.no_grad():
         while k < len(PH):
@@ -89,7 +89,12 @@ def run(seed):
             yc = max(-1.22, min(1.22, ya))  # (the aim it is given: no further than 70 degrees off the way it faces)
             env.aimw[:] = qrot(yq, torch.tensor([[math.sin(yc) * math.cos(pa), math.sin(pa), -math.cos(yc) * math.cos(pa)]], device=dv))
             yh = float(torch.atan2(f[0], -f[2]))  # (it keeps facing down the course, -z: every target is within 45 degrees of that)
-            turn = 0.0 if abs(yh) < 0.05 else max(-1.5, min(1.5, 3.0 * yh))
+            # (it keeps facing down the course. env.free_turn: on a terrain tile the env's own steering otherwise takes the turn
+            # command over, turning each walker until the way it is told to walk points across its tile: told to side-step
+            # along the landing, that spun it right round)
+            yd = 0.0
+            ye = (yh - yd + math.pi) % (2 * math.pi) - math.pi
+            turn = 0.0 if abs(ye) < 0.05 else max(-1.5, min(1.5, 3.0 * ye))
             # the walk: toward the point, as the heading frame sees it, inside what training told (1 ahead, 0.6 back, 0.5 sideways)
             cf = cs = 0.0; reached = True
             if p.get('to') is not None:
@@ -103,22 +108,24 @@ def run(seed):
             env.freq[:] = 0.75 + 0.2 * math.hypot(cf, cs) + 0.1 * abs(turn); env.tcmd[:] = 10 ** 6
             env.depth[:] = p.get('depth', 0.0); env.lean[:] = p.get('lean', 0.0)
             env.want[:] = act_t; env.taim[:] = 10 ** 6; env.twant[:] = 10 ** 6; env.t[:] = 300  # (no 20 s episode end)
+            if os.environ.get('HOUSE_TRACE') and p['say'] in ('to cover', 'target 2') and t % 20 == 0: print(f'   t {t * DT:5.1f} {p["say"]:10s} facing off {math.degrees(yh):6.1f} cmd fwd {cf:+.2f} side {cs:+.2f} turn {turn:+.2f}  at x {float(pos[0] - o[0]):+.2f} z {float(pos[1] - o[1]):+.2f}  aim yaw fed {math.degrees(yc):+.0f}')
             obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
             env.taim[:] = 10 ** 6
             if bool(info['fire'][0]): fired = True; shots += 1
+            st = stats.setdefault(k, [p['say'], 0, 0, 0.0, 0.0]); st[1] += 1; st[2] += int(bool(info['fire'][0])); st[3] = max(st[3], abs(ye)); st[4] = max(st[4], float(info['e_shot'][0]) if bool(info['fire'][0]) else 0.0)
             if act_t and bool(info['hit'][0]): hit[tg] = True; log.append((p['say'], round(el, 2)))
             if t % 2 == 0:
                 frames.append((env.qpos[0].cpu().numpy().copy(), list(up), list(hit), fired, k)); fired = False
             t += 1
-            if bool(done[0]): return frames, f'fell or left at "{p["say"]}"', shots, hit, log
+            if bool(done[0]): return frames, f'fell or left at "{p["say"]}"', shots, hit, log, stats
             end = p.get('end', 'reach')
             if (end == 'reach' and reached) or (end == 'hit' and (tg is None or hit[tg])) or (end == 'time' and el >= p['t']) or (end == 'hit' and el >= p['t']):
                 k += 1; t0 = t
             elif end == 'reach' and el >= p['t'] and all(hit):
                 k += 1; t0 = t  # (every target down: on to the end)
             elif end == 'reach' and el >= p['t']:
-                return frames, f'stuck at "{p["say"]}"', shots, hit, log
-    return frames, 'done', shots, hit, log
+                return frames, f'stuck at "{p["say"]}"', shots, hit, log, stats
+    return frames, 'done', shots, hit, log, stats
 
 
 best = None
@@ -127,7 +134,9 @@ for i in range(a.tries):
     print(f'try {i + 1}: {res[1]}; {len(res[0]) / 30:.1f} s, {res[2]} shots, targets hit {sum(res[3])} of {len(TG)}; hit after (s): {res[4]}')
     if best is None or (res[1] == 'done', sum(res[3]), len(res[0])) > (best[1] == 'done', sum(best[3]), len(best[0])): best = res
     if res[1] == 'done' and all(res[3]): break
-frames, how, shots, hits, log = best
+frames, how, shots, hits, log, stats = best
+print('each part: seconds, shots, furthest off the facing told (deg), worst shot off the target (deg)')
+for k_ in sorted(stats): print(f'  {stats[k_][0]:28s} {stats[k_][1] * DT:5.1f} s {stats[k_][2]:3d} shots  turned {math.degrees(stats[k_][3]):5.1f}  worst shot {math.degrees(stats[k_][4]):5.1f}')
 o = env.T.origin[env.tile][0].cpu().numpy(); OX, OZ = float(o[0]), float(o[1])
 
 # ---- render: the walker's world (every tile's boxes), the walls and targets drawn in, three cameras
@@ -148,7 +157,7 @@ xml = xml.replace('<worldbody>', f'''<asset><texture name="grid" type="2d" built
 <worldbody><light pos="{OX} 6 {OZ}" dir="0 -1 -0.3" directional="true" castshadow="false"/>
 <camera name="cctv" fovy="62" {look((OX + 3.4, 3.6, OZ + 2.6), (OX - 0.3, 0.7, OZ - 0.9))}/>''', 1)
 xml = xml.replace('<geom name="floor"', '<geom name="floor" material="grid"', 1)
-xml = xml.replace('<body name="neck" pos="0 0.3 0">', '<body name="neck" pos="0 0.3 0"><camera name="helmet" fovy="80" pos="0 0.27 -0.13" xyaxes="1 0 0 0 1 0"/>', 1)
+xml = xml.replace('<body name="neck" pos="0 0.3 0">', '<body name="neck" pos="0 0.3 0"><camera name="helmet" fovy="105" pos="0 0.27 -0.13" xyaxes="1 0 0 0 1 0"/>', 1)
 gi = xml.index('<body name="gun"'); ge = xml.index('>', gi) + 1
 xml = xml[:ge] + '<camera name="gun" fovy="70" pos="0 0.085 0.06" xyaxes="1 0 0 0 1 0"/>' + xml[ge:]
 m = mujoco.MjModel.from_xml_string(xml); d = mujoco.MjData(m)

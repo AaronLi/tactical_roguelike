@@ -46,6 +46,7 @@ ap.add_argument('--follow-line', type=int, default=0, help="1: each panel's forw
 ap.add_argument('--carry', default='', help='S:M, with --arms and --cmds: each panel stands S seconds with shots asked for (a new random target every 2.5 s, --retarget its range), then moves as told for M seconds with none asked for and its aim straight ahead, and so on')
 ap.add_argument('--cmds', default='', help='fwd:side:turn a panel (m/s, m/s + right, rad/s), held; in place of --speeds')
 ap.add_argument('--pushes', default='', help='body:direction:m/s a panel (forward, back, left, right), every 3 s from 2 s')
+ap.add_argument('--weak', default='', help='part:PCT:AT[:OVER] a panel: that part (all, legs, legL, legR, armL, armR, arms, trunk; none) goes to PCT percent of its strength (gain and most torque) at AT seconds, over OVER seconds (0: at once); with --pushes, each push is given once, at 2 s')
 ap.add_argument('--face', type=int, default=0, help='1: with --arms, each panel is told to turn (its turn command, up to 1.5 rad/s) until it faces its aim; the aim it is given is kept within 70 degrees of its facing, the line drawn is the target')
 ap.add_argument('--then', type=int, default=0, help='1, with --face: each panel turns to its target with no shot asked for, crouches fully once it faces it (within 10 degrees), and is asked to shoot 1.5 s after that, to the end')
 ap.add_argument('--face-rate', type=float, default=1.5, help='--face: the most turn told, rad/s (training tells up to 1.5)')
@@ -66,13 +67,14 @@ depths = [float(x) for x in a.depths.split(',')] if a.depths else []
 pushes = [p.split(':') for p in a.pushes.split(',')] if a.pushes else []
 arms = [(x.split(':') + ['0', '0'])[:3] + x.split(':')[3:4] + [''] * (len(x.split(':')) < 4) for x in a.arms.split(',')] if a.arms else []
 leans = [float(x) for x in a.leans.split(',')] if a.leans else []
-K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans))
+weak = [(w.split(':') + ['0'])[:4] for w in a.weak.split(',')] if a.weak else []
+K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans), len(weak))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
 env.like(s['stage'])
 if tiles:
-    env.hold = True
+    env.hold = True; env.free_turn = bool(a.keep_facing or a.face or a.yaws)  # (those steer it themselves: not the env's turn across the tile)
     env.kind[:] = torch.tensor([k for k, _ in tiles], device='cuda'); env.level[:] = torch.tensor([l for _, l in tiles], device='cuda')
 if a.retarget: env.aim_yaw, env.aim_pitch = (float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3])  # (and any aim the env draws itself: one gone more than 80 degrees round)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
@@ -123,7 +125,7 @@ T = int(a.seconds / DT)
 qs, aws, falls, wants, fires = [], [], [0] * K, [], []
 shoot = bool(arms) and bool(env.st.get('shoot'))
 fired = torch.zeros(K, dtype=torch.bool, device='cuda')
-LIVE = []; MOVE = 1.0; RG = torch.Generator(device='cuda'); RG.manual_seed(3); DRIFT = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFL = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFI = [torch.zeros(K, 3, device='cuda'), torch.zeros(K, 3, device='cuda')]
+LIVE = []; STR = [1.0] * K; FELL = [None] * K; MOVE = 1.0; RG = torch.Generator(device='cuda'); RG.manual_seed(3); DRIFT = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFL = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFI = [torch.zeros(K, 3, device='cuda'), torch.zeros(K, 3, device='cuda')]
 with torch.no_grad():
     for t in range(T):
         if t == 0: print('crouch depth and lean each panel was left with from its reset (now set to 0 unless told):', [round(float(x), 2) for x in env.depth], [round(float(x), 2) for x in env.lean])
@@ -131,6 +133,8 @@ with torch.no_grad():
         if not leans: env.lean[:] = 0.0
         if leans: env.lean[:] = torch.tensor(leans, device='cuda') * (1.0 if not a.corner or 30 <= t % 300 < 258 else 0.0)
         T_NOW[0] = t
+        for i, (wp_, pc, at, ov) in enumerate(weak):
+            if wp_ != 'none': STR[i] = 1 - (1 - float(pc) / 100) * min(1.0, max(0.0, (t * DT - float(at)) / max(float(ov), 1e-6))); env.weaken(i, wp_, STR[i])
         if cmds and not tiles: hold()
         if a.carry:
             cs_, cm_ = (float(x) for x in a.carry.split(':')); ph = (t * DT) % (cs_ + cm_); MOVE = 1.0 if ph >= cs_ else 0.0
@@ -155,7 +159,7 @@ with torch.no_grad():
             fw = qrot(env._heading()[1], torch.tensor([0.0, 0.0, -1.0], device='cuda').expand(K, 3)); yh = torch.atan2(fw[:, 0], -fw[:, 2]) + YAWS
             yh = (yh + math.pi) % (2 * math.pi) - math.pi; DRIFT[0] = torch.maximum(DRIFT[0], yh.abs()); DRIFT[1] += yh.abs() / T
             if a.keep_facing: env.cmd[:, 2] = CM[:, 2] + torch.where(yh.abs() < 0.03, torch.zeros_like(yh), (3.0 * yh).clamp(-1.5, 1.5)); env.still[:] = (env.cmd.abs().sum(-1) == 0).float()
-        if pushes and t >= 120 and (t - 120) % 180 == 0:
+        if pushes and t >= 120 and (t - 120) % 180 == 0 and (not weak or t == 120):
             dv = torch.tensor([[float(m) * x for x in DIRS[dr]] for _, dr, m in pushes], device='cuda')
             env.shove(torch.arange(K, device='cuda'), dv, torch.tensor([BODIES.index(b) for b, _, _ in pushes], device='cuda'), torch.full((K,), 6, device='cuda'))
         if a.retarget and arms and t and t % int(float(a.retarget.split(':')[0]) / DT) == 0:
@@ -172,6 +176,7 @@ with torch.no_grad():
                 ya = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * ry; pa = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * rp
                 env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1))
             env.want[:] = env.armed & (not MOVE) & (ph >= 0.7); env.twant[:] = 10 ** 6; TGT[:] = env.aimw
+            if s['obs'] >= 299: env.ready[:] = not MOVE  # (a checkpoint with the ready input, stage 12: the gun lowered while it moves)
         if a.then and a.face:
             since = torch.where(FACED >= 0, t * DT - FACED, torch.full_like(FACED, -1.0))
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
@@ -180,13 +185,15 @@ with torch.no_grad():
         if shoot: fired |= info['fire']
         if done.any():
             for i in done.nonzero().squeeze(-1).tolist():
-                if bool(info['fell'][i]): falls[i] += 1
+                if bool(info['fell'][i]):
+                    falls[i] += 1
+                    if FELL[i] is None: FELL[i] = (round(t * DT, 1), round(STR[i] * 100))
             place(done); hold(); arm(done.nonzero().squeeze(-1).tolist())
             obs = env._observe(noise=False)
         env.taim[:] = 10 ** 6
         if a.face and arms: face(); obs = env._observe(noise=False)  # (the aim as fed from here on)
         if t % 2 == 1 or not shoot: wants.append(env.want.cpu().numpy().copy()); fires.append(fired.cpu().numpy().copy()); fired.zero_()
-        if t % 2 == 0: LIVE.append((CMD_IN.cpu().numpy().copy(), DEP_IN.cpu().numpy().copy(), LEAN_IN.cpu().numpy().copy(), WANT_IN.cpu().numpy().copy())); qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
+        if t % 2 == 0: LIVE.append((CMD_IN.cpu().numpy().copy(), DEP_IN.cpu().numpy().copy(), LEAN_IN.cpu().numpy().copy(), WANT_IN.cpu().numpy().copy(), list(STR), env.ready.cpu().numpy().copy())); qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
 xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker.xml')).read()
@@ -216,8 +223,8 @@ told = [f'told fwd {c[0]:g} side {c[1]:g} turn {c[2]:g}' for c in cmds] if cmds 
 # (the labels: what each panel's model is told as it goes, ten times a second: forward, sideways (+ its right), turn (rad/s), crouch, lean, a shot asked for)
 gunl = [(f'{w} {k} Ns' if k else w) if w != 'none' else 'unarmed' for w, y, p, k in arms] if arms else [''] * K
 def lab(f, i):
-    c, dp, ln, wn = LIVE[min(f, len(LIVE) - 1)]
-    return (f'fwd {c[i][0]:+.2f}  side {c[i][1]:+.2f}  turn {c[i][2]:+.2f}', f'{gunl[i]}  crouch {dp[i]:.1f}  lean {ln[i]:+.1f}' + ('  SHOT ASKED' if wn[i] else ''))
+    c, dp, ln, wn, sg_, rd_ = LIVE[min(f, len(LIVE) - 1)]
+    return (f'fwd {c[i][0]:+.2f}  side {c[i][1]:+.2f}  turn {c[i][2]:+.2f}', f'{gunl[i]}  crouch {dp[i]:.1f}  lean {ln[i]:+.1f}' + ('  SHOT ASKED' if wn[i] else '') + ('' if rd_[i] else '  NOT READY') + (f'  {weak[i][0]} {sg_[i] * 100:.0f} pct' if weak and weak[i][0] != 'none' else ''))
 cmdf = os.path.splitext(out)[0] + '_labels.txt'
 with open(cmdf, 'w') as fh:
     for f in range(0, len(qs), 3):
@@ -258,6 +265,7 @@ for f, q in enumerate(qs):
     ff.stdin.write(np.concatenate(row, 1).tobytes())
 ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
+if weak: print('first fall, a panel (seconds, percent of strength then):', FELL)
 _q = np.stack(qs); _d = np.hypot(np.diff(_q[:, :, 0], axis=0), np.diff(_q[:, :, 2], axis=0)); _d[_d > 0.5] = 0  # (a restart's jump left out)
 print('ground speed over the clip, m/s:', [round(float(x), 2) for x in _d.sum(0) / (len(qs) / 30)])
 if a.face and arms: print(f'told to turn up to {a.face_rate} rad/s; seconds until within 10 degrees of facing the target:', [round(float(x), 2) for x in FACED])

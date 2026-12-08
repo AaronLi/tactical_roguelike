@@ -136,7 +136,12 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
           # cost having outweighed the height reward: here the trunk's free room grows with the depth and the lean, and
           # the height reward with the depth)
           dict(name='leaning', vmin=0.03, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.2, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
-               armed=0.5, pose=True, stuck=True, shoulder=True, shoot=True, sights=True, lean=0.3, twist=True, arch=True, leave=True, dry=True)]
+               armed=0.5, pose=True, stuck=True, shoulder=True, shoot=True, sights=True, lean=0.3, twist=True, arch=True, leave=True, dry=True),
+          # the ready input (the game's word that shots may come): off, an armed walker carries its gun lowered (the bore 45
+          # degrees down ahead of it: a low ready), told no aim and no kick to expect, and no shot is asked for; on, as before.
+          # Off for 35% of the armed at a time, switching every 2-6 s
+          dict(name='ready', vmin=0.03, vmax=1.2, vback=0.8, vside=0.6, side=0.0, turn=1.5, spin=0.1, still=0.2, pull=0.0, dr=True, terrain=True, crouch=0.5, push=1.5, omni=True,
+               armed=0.5, pose=True, stuck=True, shoulder=True, shoot=True, sights=True, lean=0.3, twist=True, arch=True, leave=True, dry=True, ready=0.35)]
 
 
 def node(js):
@@ -163,7 +168,7 @@ def rot6(q):
 
 
 class WalkGpuEnv:
-    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False):
+    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False, walls=None):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
         self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
         self.T = Terrain(device)
@@ -176,6 +181,9 @@ class WalkGpuEnv:
             j['qa'], j['da'] = qa, da; qa += j['nq']; da += j['nv']
         self.J = J
         xml = open(os.path.join(GYM, 'mujoco', 'walker.xml')).read()
+        if walls:  # (for tools: solid boxes in the world, (cx, cy, cz, hx, hy, hz) each, that the body touches as it does the floor. The gun has no
+            # contacts and passes through them; the height scan does not see them; no walker has trained against one)
+            xml = xml.replace('<worldbody>', '<worldbody>' + ''.join(f'<geom type="box" pos="{w[0]:.4f} {w[1]:.4f} {w[2]:.4f}" size="{w[3]:.4f} {w[4]:.4f} {w[5]:.4f}" contype="1" conaffinity="2"/>' for w in walls), 1)
         if not leg_contacts: xml = re.sub(r'<contact>.*?</contact>', '', xml, flags=re.S)  # (the legs passing through each other, as before stage 7)
         if stock:  # (a trial: the rifle's butt as a ball that bears on the chest, placed to just touch it in the game's hold (the stickman's chest is 3 cm fatter than the hold's stock point))
             a = '<geom type="capsule" fromto="0 0.06 0 0 0.24 0" size="0.15" mass="14"/>'; b = '<site name="support" pos="-0.01 -0.028 -0.39"/>'
@@ -202,7 +210,7 @@ class WalkGpuEnv:
         self.h0 = float(mjd.qpos[1] - low)
         self.qpos0 = torch.tensor(mjd.qpos, device=dv, dtype=torch.float32); self.qpos0[1] = self.h0
         self.m = mjw.put_model(mjm)
-        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=32, njmax=224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=64 if walls else 32, njmax=320 if walls else 224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
@@ -223,6 +231,7 @@ class WalkGpuEnv:
         # ---- the actuated joints: hinges and balls, in J order (the action's order: mirror.py JointMap.act)
         act = [i for i, j in enumerate(J) if not j.get('passive')]
         self.H = [i for i in act if J[i]['type'] == 'hinge']; self.B = [i for i in act if J[i]['type'] == 'ball']
+        self.jn_h, self.jn_b = [J[i]['name'] for i in self.H], [J[i]['name'] for i in self.B]
         L = lambda xs: torch.tensor(xs, device=dv)
         self.H_qa, self.H_da = L([J[i]['qa'] for i in self.H]), L([J[i]['da'] for i in self.H])
         self.B_qa = L([[J[i]['qa'] + k for k in range(4)] for i in self.B]); self.B_da = L([[J[i]['da'] + k for k in range(3)] for i in self.B])
@@ -265,6 +274,7 @@ class WalkGpuEnv:
         mo.scalar(1)                                         # (sights: how unsure the aim it is told is, sigma x 10)
         mo.neg(1)                                            # (the lean told: -1 left to 1 right)
         mo.scalar(1)                                         # (the kick to expect: the gun's impulse a shot, N s / 10; 0 unarmed)
+        mo.scalar(1)                                         # (ready: shots may come, the gun up on the aim; 0: carried lowered, and unarmed)
         self.OBS = mo.size
         # (the shouldered hold's arms, for the rifle carriers' action (stage 8): which hinges and balls, and their values)
         jn = [j['name'] for j in self.J]
@@ -308,6 +318,7 @@ class WalkGpuEnv:
         self.cmd = z(3); self.still = z(); self.depth = z(); self.lean = z(); self.phase = z(); self.freq = z()
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
+        self.weak_h, self.weak_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv)  # (for tools: each joint's strength, 1 whole: its gain and its most torque both; see weaken)
         self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
         self.lat = torch.zeros(n, dtype=torch.bool, device=dv); self.lag = z(self.ACT)  # (the action delay: one decision late, or none)
         self.fric = torch.ones(n, device=dv); self.mscale = torch.ones(n, device=dv)
@@ -338,7 +349,7 @@ class WalkGpuEnv:
         self.blur = z(2); self.sigma = z()
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
         # shooting: a shot asked for, how close it must be (rad), the gun's cycle left (decisions), its recoil
-        self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False; self.dry_t = torch.zeros(n, dtype=torch.long, device=dv); self.aim_yaw, self.aim_pitch = 1.2, 0.6  # (the most a drawn aim is off the heading, rad: tools narrow it)  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
+        self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False; self.dry_t = torch.zeros(n, dtype=torch.long, device=dv); self.free_turn = False; self.ready = torch.ones(n, dtype=torch.bool, device=dv); self.tready = torch.zeros(n, dtype=torch.long, device=dv); self.aim_yaw, self.aim_pitch = 1.2, 0.6  # (the most a drawn aim is off the heading, rad: tools narrow it)  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
         self.want = torch.zeros(n, dtype=torch.bool, device=dv); self.tol = z() + TOL[1]; self.cool = torch.zeros(n, dtype=L_, device=dv); self.recoil = z(); self.r_gun = z(); self.latch = z(); self.since_shot = torch.full((n,), 10 ** 6, dtype=L_, device=dv)
         # stuck: where it was, and how far it had been told, at the last check
         self.pmark = z(); self.dmark = z()
@@ -443,6 +454,11 @@ class WalkGpuEnv:
         _, yq = self._heading()
         return qrot(qconj(yq), self.aimw if aim is None else aim) * self.armed[:, None].float()
 
+    def _aim_eff(self):
+        """The direction the gun is to point (the world's frame): the aim, or carried (not ready) 45 degrees down ahead."""
+        low = qrot(self._heading()[1], torch.tensor([0.0, -0.7071, -0.7071], device=self.dev).expand(self.n, 3))
+        return torch.where(self.ready[:, None], self.aimw, low)
+
     def _aim_seen(self):
         """The aim's direction as the walker is told it (the world's frame): from stage 10 off the true one by the
         drifting error, less the nearer the eye is to the sight line. Sets self.sigma (rad; 0 before stage 10)."""
@@ -450,7 +466,7 @@ class WalkGpuEnv:
             self.sigma.zero_(); return self.aimw
         e, _ = self._sight_err()
         self.sigma = (BLUR[0] + (BLUR[1] - BLUR[0]) * (1 - torch.exp(-(e / BLUR_D) ** 2))) * self.armed.float()
-        a = self.aimw
+        a = self._aim_eff()
         u = torch.linalg.cross(a, self.ey.expand_as(a)); u = u / u.norm(dim=-1, keepdim=True).clamp_min(1e-6); v = torch.linalg.cross(a, u)
         s = a + (self.sigma * self.blur[:, 0])[:, None] * u + (self.sigma * self.blur[:, 1])[:, None] * v
         return s / s.norm(dim=-1, keepdim=True).clamp_min(1e-6)
@@ -556,6 +572,15 @@ class WalkGpuEnv:
         self.push_big[idx] = big; self.had_push[idx] = self.had_push[idx] | big
         self.push_b[idx] = body.long(); self.push_left[idx] = dur.long()
 
+    def weaken(self, i, part, k):
+        """For tools: walker i's joints of a part at k of their strength (1 whole). part: all, legs, legL, legR, armL,
+        armR, arms, trunk."""
+        ends = dict(legL=('thighL', 'shinL', 'footL', 'toeL'), legR=('thighR', 'shinR', 'footR', 'toeR'), armL=('uarmL', 'farmL', 'handL'), armR=('uarmR', 'farmR', 'handR'), trunk=('spine', 'chest', 'neck'))
+        ends['legs'] = ends['legL'] + ends['legR']; ends['arms'] = ends['armL'] + ends['armR']; ends['all'] = ('',)
+        for w, names in ((self.weak_h, self.jn_h), (self.weak_b, self.jn_b)):
+            for c, nm in enumerate(names):
+                if any(nm.startswith(e) for e in ends[part]): w[i, c] = k
+
     def _random_pushes(self):
         idx = (self.push_next <= 0).nonzero().squeeze(-1)
         if idx.numel() == 0: return
@@ -657,8 +682,8 @@ class WalkGpuEnv:
             tb[:, self.sh_b] = torch.where(held[..., None], qmul(bq, from_rotvec(rv[:, self.sh_b] * torch.tensor([-1.0, 1.0, -1.0], device=self.dev))), tb[:, self.sh_b])
         S['th'].copy_(th); S['tb'].copy_(tb)
         s = 0.6 + 0.4 * f[:, self.NA:self.AJ]  # (stiffness 0.2 to 1 a group)
-        S['kh'].copy_(self.kp_h * s[:, self.g_h] * self.kps[:, None]); S['kb'].copy_(self.kp_b * s[:, self.g_b] * self.kps[:, None])
-        S['fh'].copy_(self.f_h * self.fs[:, None]); S['fb'].copy_(self.f_b * self.fs[:, None])
+        S['kh'].copy_(self.kp_h * s[:, self.g_h] * self.kps[:, None] * self.weak_h); S['kb'].copy_(self.kp_b * s[:, self.g_b] * self.kps[:, None] * self.weak_b)
+        S['fh'].copy_(self.f_h * self.fs[:, None] * self.weak_h); S['fb'].copy_(self.f_b * self.fs[:, None] * self.weak_b)
 
     # ------------------------------------------------------------------ what the walker knows
     def _heading(self):
@@ -670,6 +695,7 @@ class WalkGpuEnv:
     def _steer(self):
         """On the terrain, the turn command keeps each walker heading across its tile and back toward its middle (as the
         game's path follower turns a waypoint into a turn rate)."""
+        if self.free_turn: return  # (a tool steering itself)
         yaw, _ = self._heading()
         dx = self.qpos[:, 0] - self.T.origin[self.tile, 0]
         err = torch.remainder((0.3 * dx).clamp(-0.4, 0.4) + self._facing() - yaw + math.pi, 2 * math.pi) - math.pi
@@ -720,11 +746,12 @@ class WalkGpuEnv:
             scan = scan + (self._rand(n, scan.shape[1]) * 2 - 1) * 0.02 + (self._rand(n, 1) * 2 - 1) * 0.03
         armed = self.armed.float()[:, None]
         seen = self._aim_seen()
-        aim_g = qrot(qconj(self._gunq()), seen) * armed  # (the aim as the gun sees it: the game has the gun's pose)
+        rdy = self.ready.float()[:, None]
+        aim_g = qrot(qconj(self._gunq()), seen) * armed * rdy  # (the aim as the gun sees it: the game has the gun's pose; none when it is not ready)
         gap = torch.where(self.pistol, GAP['pistol'], GAP['rifle']).float()
         return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), self.depth[:, None],
-                          self._aim_h(seen), self.pistol.float()[:, None], armed,
-                          aim_g, self.want.float()[:, None], (self.tol * 5)[:, None] * armed, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], (self.recoil * self.kick / 10)[:, None] * armed * float(bool(self.st.get('shoot')))], -1)
+                          self._aim_h(seen) * rdy, self.pistol.float()[:, None], armed,
+                          aim_g, self.want.float()[:, None], (self.tol * 5)[:, None] * armed, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], (self.recoil * self.kick / 10)[:, None] * armed * rdy * float(bool(self.st.get('shoot'))), rdy * armed], -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
@@ -901,7 +928,7 @@ class WalkGpuEnv:
         p_pose = p_pose * float(bool(self.st.get('pose')))
         # the aim: the gun's bore (its -z: the rifle's or the pistol's) against the target's direction
         bore = qrot(self._gunq(), self.enz.expand(n, 3))
-        e_aim = torch.acos((bore * self.aimw).sum(-1).clamp(-1, 1))
+        e_aim = torch.acos((bore * self._aim_eff()).sum(-1).clamp(-1, 1))
         # (three widths: about 1 rad, 18 and 6 degrees; the wide one so a gun pointing well off still has a way to climb)
         r_aim = armed * (W['aim_wide'] * torch.exp(-e_aim ** 2 / 1.0) + W['aim'] * torch.exp(-e_aim ** 2 / 0.1) + W['aim_fine'] * torch.exp(-e_aim ** 2 / 0.01))
         # the rifle shouldered: the stock in the shoulder's pocket (widths 50, 15 and 5 cm: walker-m8a carried it 50-65 cm
@@ -915,7 +942,7 @@ class WalkGpuEnv:
             e_sight, gaze = self._sight_err(); wa = (self.armed & self.want).float()
             r_shoulder = r_shoulder + wa * (W['sight_far'] * (1 - e_sight / 0.3).clamp_min(0) + W['sight_wide'] * torch.exp(-e_sight ** 2 / 0.0225) + W['sight'] * torch.exp(-e_sight ** 2 / 0.0016) + W['gaze'] * torch.exp(-gaze ** 2 / 0.09))
         # the shots: a hit asked for, a miss, a shot nobody asked for
-        r_shot = W['hit'] * hit.float() - W['miss'] * (fire & self.want & ~hit).float() - W['unasked'] * (pull & ~self.want).float()
+        r_shot = W['hit'] * hit.float() - W['miss'] * (fire & self.want & ~hit).float() * (1 + 2 * ((e_shot - self.tol) / 0.2).clamp(0, 1) * float(bool(self.st.get('ready')))) - W['unasked'] * (pull & ~self.want).float()  # (stage 12: a miss costs up to three times as much the wider it is: walk22 fired with the bore 11-25 degrees off)
         # (and the bore held inside the tolerance while a shot is asked for)
         r_gun = r_aim + r_shoulder + W['on_target'] * (self.want & (e_aim < self.tol)).float() * float(shoot)
         # (a shot's kick: for RECOVER decisions these are paid no lower than they stood before the shot)
@@ -1007,8 +1034,13 @@ class WalkGpuEnv:
             flip = self.twant <= 0
             self.want = torch.where(flip, self.armed & (self._rand(n) < 0.7), self.want)
             self.twant = torch.where(flip, (50 + 150 * self._rand(n)).long(), self.twant)
+        if self.st.get('ready'):
+            self.tready -= 1; fl = self.tready <= 0
+            self.ready = torch.where(fl, self._rand(n) >= self.st['ready'], self.ready); self.tready = torch.where(fl, (120 + 240 * self._rand(n)).long(), self.tready)
+            self.want = self.want & self.ready
         ah = self._aim_h()
         self._aims(((self.taim <= 0) | (self.armed & (torch.atan2(ah[:, 0], -ah[:, 2]).abs() > 1.4))).nonzero().squeeze(-1))
+        if self.st.get('ready'): self.want = self.want & self.ready  # (a new aim's request too)
         if self.terrain: self._steer()
         obs = self._observe()
         return obs, rew, done, info
