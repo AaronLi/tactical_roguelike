@@ -249,7 +249,7 @@ class WalkGpuEnv:
         self.H = [i for i in act if J[i]['type'] == 'hinge']; self.B = [i for i in act if J[i]['type'] == 'ball']
         self.jn_h, self.jn_b = [J[i]['name'] for i in self.H], [J[i]['name'] for i in self.B]
         mk = lambda names, pre: torch.tensor([float(any(nm.startswith(x) for x in pre)) for nm in names], device=dv)[None]
-        self.m_lt = [mk(nms, ('thigh', 'shin', 'foot', 'spine', 'chest')) for nms in (self.jn_h, self.jn_b)]; self.m_arm = [mk(nms, ('uarm', 'farm', 'hand')) for nms in (self.jn_h, self.jn_b)]  # (the legs' and trunk's joints; the arms')
+        self.m_part = {g: [mk(nms, pre) for nms in (self.jn_h, self.jn_b)] for g, pre in (('trunk', ('spine', 'chest', 'neck')), ('legL', ('thighL', 'shinL', 'footL')), ('legR', ('thighR', 'shinR', 'footR')), ('armL', ('uarmL', 'farmL', 'handL')), ('armR', ('uarmR', 'farmR', 'handR')))}  # (each part's joints)
         L = lambda xs: torch.tensor(xs, device=dv)
         self.H_qa, self.H_da = L([J[i]['qa'] for i in self.H]), L([J[i]['da'] for i in self.H])
         self.B_qa = L([[J[i]['qa'] + k for k in range(4)] for i in self.B]); self.B_da = L([[J[i]['da'] + k for k in range(3)] for i in self.B])
@@ -284,16 +284,18 @@ class WalkGpuEnv:
         mo.scalar(1).neg(2).swap(2).scalar(1)                # (the command: forward, side, turn; the clock; standing still)
         mo.grid(len(SCAN_F), len(SCAN_X)).swap(3)            # (the height scan; the ground under each foot's heel, sole and forefoot)
         mo.scalar(1)                                         # (the stance: crouch depth)
-        mo.vec(1).scalar(2)                                  # (the aim: the target's direction in the heading frame, 0 unarmed; a pistol; armed)
+        gu = bool(STAGES[stage].get('getup'))  # (getting up: the pistol and armed flags carry the left and right leg's strength, the shot asked for and its tolerance the arms': pairs that swap)
+        mo.vec(1); mo.swap(1) if gu else mo.scalar(2)        # (the aim: the target's direction in the heading frame, 0 unarmed; a pistol; armed)
         self.ARMED = mo.size - 1  # (the armed flag)
         # (shooting: the aim in the gun's frame (x its right, y its up, -z along the bore; 0 unarmed), a shot asked for,
         # how close it must be (rad x 5), the gun's cycle left (of its gap), the last trigger)
-        mo.vec(1).scalar(4)
+        mo.vec(1); mo.swap(1).scalar(2) if gu else mo.scalar(4)
         mo.scalar(1)                                         # (sights: how unsure the aim it is told is, sigma x 10)
         mo.neg(1)                                            # (the lean told: -1 left to 1 right)
         mo.scalar(1)                                         # (the kick to expect: the gun's impulse a shot, N s / 10; 0 unarmed)
         mo.scalar(1)                                         # (ready: shots may come, the gun up on the aim; 0: carried lowered, and unarmed)
         self.OBS = mo.size
+        if gu: self.ARMED = mo.size - 1  # (the trainer's armed test: the ready input, 0 for the unarmed)
         # (the shouldered hold's arms, for the rifle carriers' action (stage 8): which hinges and balls, and their values)
         jn = [j['name'] for j in self.J]
         self.sh_h = [self.H.index(jn.index(nm)) for nm in ('farmL_x', 'farmR_x')]
@@ -536,10 +538,16 @@ class WalkGpuEnv:
             q[:, 1] = torch.where(part, self.qpos0[1] + 0.03, q[:, 1])
             self.settle[idx] = torch.where(part, (18 + 18 * self._rand(k)).long(), self.settle[idx])
             if not self.hold:  # (the legs and the trunk at 55-100% of their strength, the arms whole: getup3 stood on its legs alone, the hips at their most torque half the time, and at 70% strength 18% stood)
-                # (from getup10: from 50%, and the arms too, a share of their own: at 50% in every joint getup9 stood 7% of the time, the lower back at its limit)
-                lo = self.st.get('weak', 0.55); wk = (lo + (1 - lo) * self._rand(k))[:, None]; wa = (lo + (1 - lo) * self._rand(k))[:, None] if self.st.get('weak') else torch.ones_like(wk)
-                lt = lambda names: torch.tensor([any(nm.startswith(x) for x in ('thigh', 'shin', 'foot', 'toe', 'spine', 'chest')) for nm in names], device=dv)[None]
-                self.weak_h[idx] = torch.where(lt(self.jn_h), wk, wa.expand(-1, 1)); self.weak_b[idx] = torch.where(lt(self.jn_b), wk, wa.expand(-1, 1))
+                # (from getup10: each part a strength of its own, 50-100% (the trunk, each leg, each arm), and one walker in four
+                # a damaged limb, one of the four at 25-50%. At 50% in every joint getup9 stood 7% of the time)
+                lo = self.st.get('weak', 0.55); G5 = ('trunk', 'legL', 'legR', 'armL', 'armR')
+                ws = lo + (1 - lo) * self._rand(k, 5)
+                hurt = (self._rand(k) < 0.25)[:, None] & (torch.arange(5, device=dv)[None] == 1 + (self._rand(k) * 4).long().clamp(max=3)[:, None])
+                ws = torch.where(hurt, 0.25 + 0.25 * self._rand(k, 5), ws)
+                wh = torch.ones(k, len(self.jn_h), device=dv); wb = torch.ones(k, len(self.jn_b), device=dv)
+                for c, g in enumerate(G5):
+                    wh = torch.where(self.m_part[g][0] > 0, ws[:, c:c + 1], wh); wb = torch.where(self.m_part[g][1] > 0, ws[:, c:c + 1], wb)
+                self.weak_h[idx] = wh; self.weak_b[idx] = wb
         self.qpos[idx] = q
         self.qvel[idx] = (self._rand(k, self.mjm.nv) * 2 - 1) * 0.05
         self.filt[idx] = 0; self.last[idx] = 0; self.prev_act[idx] = 0
@@ -815,15 +823,17 @@ class WalkGpuEnv:
         aim_g = qrot(qconj(self._gunq()), seen) * armed * rdy  # (the aim as the gun sees it: the game has the gun's pose; none when it is not ready)
         gap = torch.where(self.pistol, GAP['pistol'], GAP['rifle']).float()
         dep = self.depth[:, None]; kin = (self.recoil * self.kick / 10)[:, None] * armed * rdy * float(bool(self.st.get('shoot')))
+        p_in, a_in, w_in, t_in = self.pistol.float()[:, None], armed, self.want.float()[:, None], (self.tol * 5)[:, None] * armed
         if self.st.get('getup'):
-            # (getting up: two inputs the walker has and this model has no use for tell it its strength: the crouch's, the legs' and
-            # trunk's; the kick's, the arms'. 0 whole, 1 at half strength: (1 - strength) x 2. So it can rise fast when strong and
-            # carefully when weak, and at full strength sees what getup9 saw)
-            tell = lambda mh, mb: (1 - (self.weak_h * mh).sum(-1, keepdim=True).add((self.weak_b * mb).sum(-1, keepdim=True)) / (mh.sum() + mb.sum())) * 2
-            dep = tell(self.m_lt[0], self.m_lt[1]); kin = tell(self.m_arm[0], self.m_arm[1])
+            # (getting up: five inputs the walker has and this model has no use for tell it each part's strength, 0 whole, 1 at
+            # half strength ((1 - strength) x 2): the crouch's, the trunk's; the pistol's and the armed flag's, the left and
+            # right leg's; the shot asked for and its tolerance, the left and right arm's. The pairs swap under the mirror. So it
+            # can rise fast when strong and carefully when weak, round a damaged limb; at full strength it sees what getup9 saw)
+            tell = lambda g: (1 - ((self.weak_h * self.m_part[g][0]).sum(-1, keepdim=True) + (self.weak_b * self.m_part[g][1]).sum(-1, keepdim=True)) / (self.m_part[g][0].sum() + self.m_part[g][1].sum())) * 2
+            dep, p_in, a_in, w_in, t_in = tell('trunk'), tell('legL'), tell('legR'), tell('armL'), tell('armR')
         return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), dep,
-                          self._aim_h(seen) * rdy, self.pistol.float()[:, None], armed,
-                          aim_g, self.want.float()[:, None], (self.tol * 5)[:, None] * armed, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed], -1)
+                          self._aim_h(seen) * rdy, p_in, a_in,
+                          aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed], -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
