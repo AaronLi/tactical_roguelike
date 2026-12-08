@@ -595,7 +595,9 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     (1.0 s against 0.65). Tools: `walkgetup` (standing share and time by lay, torque use), `getupvideo` (drops in
     turn, the centre of mass and every motor's torque graphed), `walkhip` (the ball hip's range by motion);
     `WALK_BODY=compat` for tools built on other stages. Open: the rise is strained (trunk, hips and knees at their
-    caps over half of it); the arms pass through the body; the handover from getting up to walking is untested.
+    caps over half of it); the arms pass through the body. The handover (`walkhandover`: the walker takes the
+    state once the get-up model has stood it up, stands 2 s, walks off at 0.8 m/s): handed over the moment it stands 5%
+    fall, after 0.3 s standing 2%, after 1 s 0.2%; all that stay up walk off at 0.79-0.80 m/s.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
