@@ -382,7 +382,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
     }
-    if (!grid_on) { pbr_input.diffuse_occlusion *= lgg; }
+    pbr_input.diffuse_occlusion *= lgg; // (the fill takes a gun's own occlusion too, grid or none: three's irradiance *= lgg, and indirectDiffuse *= lgg2 without one)
     // The studio's reflection (js/render.ts _envMap: the hands', the gunsmith's, the icons' scene.environment; src/probe.rs STUDIO):
     // three's image-based light as a standard material has it, unprojected: the reflection (its single scattering) and the light
     // off the studio's roughest picture by the normal, as its multiple scattering and the diffuse (three's computeMultiscattering)
