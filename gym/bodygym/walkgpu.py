@@ -159,8 +159,11 @@ STAGES.append(dict(STAGES[14], name='new body, stops', stops=True))
 # passed through), and a tiredness told (0-1; the expected-recoil input, unused here): tired, the work its motors do costs
 # (TIRED_W a joule of positive work) and holding torque costs twice as much again, so a slower rise that spends less pays.
 # getup10 spent 4,500 J on a rise that needs about 590.
-STAGES.append(dict(STAGES[15], name='get up, tired', armtouch=True, tired=True))
+STAGES.append(dict(STAGES[15], name='get up, tired', armtouch=True, tired=True, armstops=True))
 TIRED_W = 0.4
+# (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
+# about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
+ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
 # The stops, degrees: a ball joint turns as far any way (the back 45 and 50 degrees, the shoulder 175), a person's does
 # not: the lower back bends 25 back and the chest 20 (the two balls allowed 95), and the upper arm goes 50 behind the
 # body. [x: forward (-), back (+)], [y: twist], [z: to a side]; a spring past each (N m/rad) and its damping.
@@ -408,13 +411,14 @@ class WalkGpuEnv:
         self.stop_lo = torch.tensor([rad(0, c, 0) for c in range(3)], device=dv).T.contiguous(); self.stop_hi = torch.tensor([rad(0, c, 1) for c in range(3)], device=dv).T.contiguous()
         self.stop_k = torch.tensor([STOPS[nm][3] if nm in STOPS else 0.0 for nm in self.jn_b], device=dv)[:, None]; self.stop_c = torch.tensor([STOPS[nm][4] if nm in STOPS else 0.0 for nm in self.jn_b], device=dv)[:, None]
         self.sh = torch.tensor([self.jn_b.index('uarmL'), self.jn_b.index('uarmR')], device=dv)
+        self.inw = torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]], device=dv)  # (toward the body's middle: the left arm's, the right's)
         self.down = torch.tensor([0.0, -1.0, 0.0], device=dv); self.fwd = torch.tensor([0.0, 0.0, -1.0], device=dv)
         self.S = dict(th=z(len(self.H)), tb=z(len(self.B), 4), kh=z(len(self.H)), kb=z(len(self.B)), fh=z(len(self.H)), fb=z(len(self.B)),
-                      assist=z(), pull=z(), stop=z(), fp=z(3), fc=z(3), rg=z(6), rp=z(6), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
+                      assist=z(), pull=z(), stop=z(), stop2=z(), fp=z(3), fc=z(3), rg=z(6), rp=z(6), vgoal=z(3), yq=z(4), work=z(), effort=z(), ankle=z())
 
     def set_stage(self, stage, assist=None):
         self.stage = stage; self.st = STAGES[stage]
-        if hasattr(self, 'S'): self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0
+        if hasattr(self, 'S'): self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if assist is not None: self.assist = float(assist)
         elif not hasattr(self, 'assist'): self.assist = 1.0
 
@@ -624,8 +628,8 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops') if k in STAGES[stage]})
-        self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops') if k in STAGES[stage]})
+        self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
 
     def arm(self, idx, weapon, kg=None, recoil=None):
@@ -709,7 +713,13 @@ class WalkGpuEnv:
             ax = torch.cross(dn, self.fwd.expand(n, 2, 3), dim=-1); ax = ax / ax.norm(dim=-1, keepdim=True).clamp_min(1e-6)
             axc = qrot(qconj(qs), ax); wa = (wb[:, self.sh] * axc).sum(-1, keepdim=True)  # (damped about the stop's axis only: the arm's twist is too light for it)
             ta = axc * (ARM_K * exa - ARM_C * wa * (exa > 0).float()).clamp(-0.15 * ARM_K, 0.15 * ARM_K)
-            tb = tb + (ts + torch.zeros_like(ts).index_add(1, self.sh, ta)) * S['stop'][:, None, None]
+            exi = (torch.asin((dn * self.inw).sum(-1).clamp(-1, 1)) - math.radians(ARM_IN)).clamp_min(0)[..., None]  # (across the middle)
+            ai = torch.cross(dn, -self.inw.expand(n, 2, 3), dim=-1); ai = qrot(qconj(qs), ai / ai.norm(dim=-1, keepdim=True).clamp_min(1e-6))
+            ti = ai * (ARM_K * exi - ARM_C * (wb[:, self.sh] * ai).sum(-1, keepdim=True) * (exi > 0).float()).clamp(-0.15 * ARM_K, 0.15 * ARM_K)
+            qsn = qs * torch.where(qs[..., :1] < 0, -1.0, 1.0); tw = 2 * torch.atan2(qsn[..., 2], qsn[..., 0])  # (the turn about its own length)
+            ext = (tw - math.radians(ARM_TW)).clamp_min(0) + (tw + math.radians(ARM_TW)).clamp_max(0)
+            tt = torch.zeros_like(ta); tt[..., 1] = (-(TW_K * ext + TW_C * wb[:, self.sh][..., 1] * (ext != 0).float())).clamp(-90.0, 90.0)
+            tb = tb + (ts + torch.zeros_like(ts).index_add(1, self.sh, ta)) * S['stop'][:, None, None] + torch.zeros_like(ts).index_add(1, self.sh, ti + tt) * S['stop2'][:, None, None]
             qf[:, self.B_da.reshape(-1)] = tb.reshape(n, -1)
             # effort: each joint's torque against its limit, squared, averaged (the energy term's activation part); the ankles' own
             S['effort'].add_(torch.cat([(th / S['fh']) ** 2, (tl.squeeze(-1).clamp(max=1e9) / S['fb']).clamp(max=1) ** 2], -1).mean(-1) / SUB)
