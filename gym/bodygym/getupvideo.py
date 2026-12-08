@@ -108,7 +108,7 @@ def graph(i):
 
 
 # ---- the picture
-xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.st.get('hip') else 'walker.xml')).read()
+xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.hip else 'walker.xml')).read()
 xml = xml.replace('<worldbody>', f'''<asset><texture name="grid" type="2d" builtin="checker" rgb1=".32 .34 .37" rgb2=".24 .25 .28" width="512" height="512"/>
 <material name="grid" texture="grid" texrepeat="60 60" reflectance="0"/></asset>
 <visual><headlight ambient=".45 .45 .45" diffuse=".6 .6 .6"/><global offwidth="{a.w}" offheight="{a.hv}"/></visual>

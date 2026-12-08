@@ -149,6 +149,9 @@ STAGES = [dict(name='stand', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, 
           # come to rest (one start in ten standing); no fall ends an episode (8 s); the reward: the head and the pelvis
           # up, the chest and the pelvis upright, and once standing, still
           dict(name='get up', vmin=0.0, vmax=0.0, side=0.0, turn=0.0, still=1.0, pull=0.0, dr=True, terrain=False, getup=True, twist=True, pose=True, hip=True)]
+# 14: the walker on the hip body (js/mjbody.ts WALKER_HIP: the hip three hinges with a person's ranges, the ankle 20
+# degrees up), as stage 12, seen and driven as the ball-hip walker was (hipcompat), so walk24 carries over
+STAGES.append(dict(STAGES[12], name='new body', hip=True, hipcompat=True))
 
 
 def node(js):
@@ -181,13 +184,19 @@ class WalkGpuEnv:
         self.T = Terrain(device)
         dv = self.dev
         self.gen = torch.Generator(device=dv); self.gen.manual_seed(seed)
+        body = os.environ.get('WALK_BODY', '')  # (for tools on a checkpoint of the hip body: WALK_BODY=compat (a walker of stage 14 on) or hip (a get-up model))
+        self.compat = bool(STAGES[stage].get('hipcompat')) or body == 'compat'; self.hip = bool(STAGES[stage].get('hip')) or self.compat or body == 'hip'
         # ---- the body, as the game makes it
-        J = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M." + ('WALKER_HIP' if STAGES[stage].get('hip') else 'WALKER') + ")))"))  # (hip: the hip three hinges, a person's ranges, not a ball)
+        J = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M." + ('WALKER_HIP' if self.hip else 'WALKER') + ")))"))  # (hip: the hip three hinges, a person's ranges, not a ball)
+        # (compat: the hip body driven and seen as the ball-hip walker was: each hip's three hinges shown as the ball's
+        # rotation and turn rate, its three action numbers read as the ball's and turned into the hinges' targets. A
+        # ball-hip checkpoint (walk24) then moves this body from its first step, and trains on from there)
+        Jl = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M.WALKER)))")) if self.compat else J
         qa, da = 7, 6
         for j in J:
             j['qa'], j['da'] = qa, da; qa += j['nq']; da += j['nv']
         self.J = J
-        xml = open(os.path.join(GYM, 'mujoco', 'walker_hip.xml' if STAGES[stage].get('hip') else 'walker.xml')).read()
+        xml = open(os.path.join(GYM, 'mujoco', 'walker_hip.xml' if self.hip else 'walker.xml')).read()
         if walls:  # (for tools: solid boxes in the world, (cx, cy, cz, hx, hy, hz) each, that the body touches as it does the floor. The gun has no
             # contacts and passes through them; the height scan does not see them; no walker has trained against one)
             xml = xml.replace('<worldbody>', '<worldbody>' + ''.join(f'<geom type="box" pos="{w[0]:.4f} {w[1]:.4f} {w[2]:.4f}" size="{w[3]:.4f} {w[4]:.4f} {w[5]:.4f}" contype="1" conaffinity="2"/>' for w in walls), 1)
@@ -264,7 +273,7 @@ class WalkGpuEnv:
         self.ho_lo, self.ho_hi = L([J[i]['lo'] * D2R for i in self.Ho]).float(), L([J[i]['hi'] * D2R for i in self.Ho]).float()
         self.Bo = [i for i, j in enumerate(J) if j['type'] == 'ball']
         # ---- the mirror maps (bodygym/mirror.py): the observation, the action, the critic's extras
-        jm = JointMap(J); self.jm = jm
+        jm = JointMap(Jl); self.jm = jm
         maj = Layout().piece(*jm.act()).piece([1, 0, 2, 4, 3], [1] * 5)
         ma = Layout().piece(maj.perm, maj.sign).scalar(1)   # (the trigger)
         jq = jm._block(lambda j: 6 if j['type'] == 'ball' else 1, lambda j: ROT6 if j['type'] == 'ball' else jm._hinge(j), lambda j: True)
@@ -304,9 +313,14 @@ class WalkGpuEnv:
         bn = [J[i]['name'] for i in self.B]
         # (the signs of the shoulders' part of the observation seen half a turn about the arm's length: the first column of its rotation; its x and z rates)
         rq, o_ = [], 0
-        for j in self.J:
+        for j in Jl:
             k = 6 if j['type'] == 'ball' else 1
             rq += ([-1.0] * 3 + [1.0] * 3) if j['name'] in ('uarmL', 'uarmR') else [1.0] * k
+        if self.compat:  # (each hip's hinges: where their angles and rates are, which of the hinges they are, their action numbers)
+            hp = [[next(i for i, j in enumerate(J) if j['name'] == f'thigh{sd}_{ax}') for ax in 'xzy'] for sd in 'LR']
+            self.hip_qa = L([[J[i]['qa'] for i in t3] for t3 in hp]); self.hip_da = L([[J[i]['da'] - 6 for i in t3] for t3 in hp])
+            self.hip_h = L([[self.H.index(i) for i in t3] for t3 in hp]); self.hip_a = L([[slots[i][0] for i in t3] for t3 in hp]); self.hip_rng = 125 * D2R
+            self.hip_first = {t3[0]: k for k, t3 in enumerate(hp)}; self.hip_rest = {i for t3 in hp for i in t3[1:]}
         self.roll_q = torch.tensor(rq, device=dv); self.roll_v = torch.ones(self.mjm.nv - 6, device=dv)
         for nm in ('uarmL', 'uarmR'):
             da = next(j['da'] for j in self.J if j['name'] == nm) - 6; self.roll_v[da] = -1.0; self.roll_v[da + 2] = -1.0
@@ -711,6 +725,14 @@ class WalkGpuEnv:
             th[:, self.sh_h] = torch.where(held, c + torch.where(ahs > 0, ahs * (self.h_hi[self.sh_h] - c), -ahs * (self.h_lo[self.sh_h] - c)), th[:, self.sh_h])
             # (the turn from the hold told in the rig's shoulder frame, half a turn about the arm's length from the walker's: as trained)
             tb[:, self.sh_b] = torch.where(held[..., None], qmul(bq, from_rotvec(rv[:, self.sh_b] * torch.tensor([-1.0, 1.0, -1.0], device=self.dev))), tb[:, self.sh_b])
+        if self.compat:  # (each hip's three numbers as the ball's target turn (up to 125 degrees), then the hinges' angles that make it: R = Rx(a) Rz(b) Ry(c))
+            hv = f[:, self.hip_a] * self.hip_rng; hn = hv.norm(dim=-1, keepdim=True)
+            hq = from_rotvec(hv * torch.where(hn > self.hip_rng, self.hip_rng / hn.clamp_min(1e-9), torch.ones_like(hn)))
+            w_, x_, y_, z_ = hq.unbind(-1)
+            r00, r01, r02 = 1 - 2 * (y_ * y_ + z_ * z_), 2 * (x_ * y_ - w_ * z_), 2 * (x_ * z_ + w_ * y_)
+            r11, r21 = 1 - 2 * (x_ * x_ + z_ * z_), 2 * (y_ * z_ + w_ * x_)
+            eul = torch.stack([torch.atan2(r21, r11), -torch.asin(r01.clamp(-1, 1)), torch.atan2(r02, r00)], -1)   # [n, 2, 3]: x, z, y
+            th[:, self.hip_h.reshape(-1)] = torch.maximum(torch.minimum(eul.reshape(self.n, -1), self.h_hi[self.hip_h.reshape(-1)]), self.h_lo[self.hip_h.reshape(-1)])
         S['th'].copy_(th); S['tb'].copy_(tb)
         s = 0.6 + 0.4 * f[:, self.NA:self.AJ]  # (stiffness 0.2 to 1 a group)
         S['kh'].copy_(self.kp_h * s[:, self.g_h] * self.kps[:, None] * self.weak_h * self.limp[:, None]); S['kb'].copy_(self.kp_b * s[:, self.g_b] * self.kps[:, None] * self.weak_b * self.limp[:, None])
@@ -760,10 +782,19 @@ class WalkGpuEnv:
         # (joint positions in J order: a ball's 6, a hinge's 1)
         parts = []
         bi = hi = 0
-        for j in self.J:
-            if j['type'] == 'ball': parts.append(jb[:, bi]); bi += 1
+        if self.compat:  # (each hip as the ball it stands for: R = Rx Rz Ry; its turn rate in the thigh's own frame)
+            ang = qp[:, self.hip_qa]; rate = qv[:, 6:][:, self.hip_da]
+            ex, ey_, ez = (torch.tensor(v, device=self.dev) for v in ([1.0, 0, 0], [0.0, 1, 0], [0.0, 0, 1]))
+            qx, qz, qy = from_rotvec(ang[..., 0:1] * ex), from_rotvec(ang[..., 1:2] * ez), from_rotvec(ang[..., 2:3] * ey_)
+            hipq = rot6(qmul(qmul(qx, qz), qy))
+            hipw = qrot(qconj(qy), qrot(qconj(qz), rate[..., 0:1] * ex) + rate[..., 1:2] * ez) + rate[..., 2:3] * ey_
+        for i, j in enumerate(self.J):
+            if self.compat and i in self.hip_rest: continue
+            if self.compat and i in self.hip_first: parts.append(hipq[:, self.hip_first[i]])
+            elif j['type'] == 'ball': parts.append(jb[:, bi]); bi += 1
             else: parts.append(qp[:, j['qa']:j['qa'] + 1])
         jq = torch.cat(parts, -1); jv = qv[:, 6:]
+        if self.compat: jv = jv.clone(); jv[:, self.hip_da.reshape(-1)] = hipw.reshape(n, -1)
         if self.st.get('shoulder'):  # (an arm in a hold: its shoulder seen in the rig's frame, as its action is told, _apply: half a turn about the arm's length)
             held = ((self.armed & ~self.pistol) | (self.armed & self.pistol & bool(self.st.get('shoot'))))[:, None]
             jq = torch.where(held, jq * self.roll_q, jq); jv = torch.where(held, jv * self.roll_v, jv)

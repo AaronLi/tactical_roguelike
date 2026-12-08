@@ -66,7 +66,11 @@ export const MjBody = (() => {
   // get-up model put its thighs 56 degrees out to the side in the median get-up, past 110 in one of ten, the two up to 178
   // apart, and turned the body on them as on an axle. The get-up model's body (the gym's stage 13); the walker's own is
   // WALKER until it is trained on this one.)
-  const WALKER_HIP: any = { ...WALKER, bones: { ...WALKER.bones, thigh: { ball: 0, j: [['x', [-30, 120]], ['z', [-20, 45]], ['y', [-35, 35]]], m: [[500, 35, 150], [400, 30, 120], [200, 15, 60]] } } };
+  // (and a person's ankle: the toes up 20 degrees, not 45 (the foot and the shin a little under a right angle), pointed 45
+  // as before. With 45 up, walk24 walked with the ankle past 20 degrees 70-80% of the time and crouched at 37-47; getup7
+  // rose with it past 20 half the time.)
+  const WALKER_HIP: any = { ...WALKER, bones: { ...WALKER.bones, thigh: { ball: 0, j: [['x', [-30, 120]], ['z', [-20, 45]], ['y', [-35, 35]]], m: [[500, 35, 150], [400, 30, 120], [200, 15, 60]] },
+    foot: { j: [['x', [-45, 20]], ['z', [-20, 20]]], m: [[400, 20, 120], [200, 10, 60]] } } };
   // (legs: the left and right legs touch: thigh, shin and foot each against the other side's; without it they pass
   // through each other, and a walker turning or side-stepping crossed them 5-14 cm deep)
   // the toe: its hinge [lo, hi] (deg; up is positive), spring (N m/rad) and damping; where it bends (the ball of the
