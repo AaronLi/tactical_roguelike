@@ -155,6 +155,12 @@ STAGES.append(dict(STAGES[12], name='new body', hip=True, hipcompat=True))
 # 15, 16: the same two on a body whose back, neck and shoulders stop where a person's do (STOPS): getting up, walking
 STAGES.append(dict(STAGES[13], name='get up, stops', stops=True))
 STAGES.append(dict(STAGES[14], name='new body, stops', stops=True))
+# 17: getting up tired. The forearms and hands touch the body and the legs (a hand on a knee, an elbow on a thigh: they
+# passed through), and a tiredness told (0-1; the expected-recoil input, unused here): tired, the work its motors do costs
+# (TIRED_W a joule of positive work) and holding torque costs twice as much again, so a slower rise that spends less pays.
+# getup10 spent 4,500 J on a rise that needs about 590.
+STAGES.append(dict(STAGES[15], name='get up, tired', armtouch=True, tired=True))
+TIRED_W = 0.4
 # The stops, degrees: a ball joint turns as far any way (the back 45 and 50 degrees, the shoulder 175), a person's does
 # not: the lower back bends 25 back and the chest 20 (the two balls allowed 95), and the upper arm goes 50 behind the
 # body. [x: forward (-), back (+)], [y: twist], [z: to a side]; a spring past each (N m/rad) and its damping.
@@ -208,6 +214,15 @@ class WalkGpuEnv:
         if walls:  # (for tools: solid boxes in the world, (cx, cy, cz, hx, hy, hz) each, that the body touches as it does the floor. The gun has no
             # contacts and passes through them; the height scan does not see them; no walker has trained against one)
             xml = xml.replace('<worldbody>', '<worldbody>' + ''.join(f'<geom type="box" pos="{w[0]:.4f} {w[1]:.4f} {w[2]:.4f}" size="{w[3]:.4f} {w[4]:.4f} {w[5]:.4f}" contype="1" conaffinity="2"/>' for w in walls), 1)
+        if STAGES[stage].get('armtouch'):  # (the forearms and hands against the trunk, the head, the legs and each other; the upper arms against the legs)
+            for nms, g in ((('gpelvis',), 'fromto="-0.1 0 0 0.1 0 0" size="0.1" mass="11"'), (('gspine',), 'fromto="0 0 0 0 0.17 0" size="0.12" mass="6"'), (('gchest',), 'fromto="0 0.06 0 0 0.24 0" size="0.15" mass="14"'), (('ghead',), 'pos="0 0.19 0" size="0.11" mass="5"'),
+                           (('guarmL', 'guarmR'), 'fromto="0 0 0 0 -0.29 0" size="0.05" mass="2.2"'), (('gfarmL', 'gfarmR'), 'fromto="0 0 0 0 -0.27 0" size="0.042" mass="1.3"'), (('ghandL', 'ghandR'), 'pos="0 -0.05 0" size="0.034 0.05 0.018" mass="0.5"')):
+                parts = xml.split(' ' + g); assert len(parts) == len(nms) + 1, nms  # (the left side's comes first in the file)
+                xml = parts[0] + ''.join(f' name="{nm}" {g}' + parts[c + 1] for c, nm in enumerate(nms))
+            prs = [(a + sd, b) for sd in 'LR' for a in ('gfarm', 'ghand') for b in ('gpelvis', 'gspine', 'gchest', 'ghead', 'gthighL', 'gthighR', 'gshinL', 'gshinR')]
+            prs += [('guarm' + sd, b) for sd in 'LR' for b in ('gthighL', 'gthighR')] + [(a + 'L', b + 'R') for a in ('gfarm', 'ghand') for b in ('gfarm', 'ghand')]
+            ptxt = ''.join(f'<pair geom1="{a}" geom2="{b}"/>' for a, b in prs)
+            xml = xml.replace('</contact>', ptxt + '</contact>') if '</contact>' in xml else xml.replace('</mujoco>', '<contact>' + ptxt + '</contact></mujoco>')
         if not leg_contacts: xml = re.sub(r'<contact>.*?</contact>', '', xml, flags=re.S)  # (the legs passing through each other, as before stage 7)
         if stock:  # (a trial: the rifle's butt as a ball that bears on the chest, placed to just touch it in the game's hold (the stickman's chest is 3 cm fatter than the hold's stock point))
             a = '<geom type="capsule" fromto="0 0.06 0 0 0.24 0" size="0.15" mass="14"/>'; b = '<site name="support" pos="-0.01 -0.028 -0.39"/>'
@@ -234,7 +249,7 @@ class WalkGpuEnv:
         self.h0 = float(mjd.qpos[1] - low)
         self.qpos0 = torch.tensor(mjd.qpos, device=dv, dtype=torch.float32); self.qpos0[1] = self.h0
         self.m = mjw.put_model(mjm)
-        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=64 if walls or STAGES[stage].get('getup') else 32, njmax=320 if walls or STAGES[stage].get('getup') else 224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=96 if STAGES[stage].get('armtouch') else 64 if walls or STAGES[stage].get('getup') else 32, njmax=448 if STAGES[stage].get('armtouch') else 320 if walls or STAGES[stage].get('getup') else 224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
@@ -351,7 +366,7 @@ class WalkGpuEnv:
         self.cmd = z(3); self.still = z(); self.depth = z(); self.lean = z(); self.phase = z(); self.freq = z()
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
-        self.cq_prev = torch.zeros(n, 4, device=dv); self.limp = torch.ones(n, device=dv); self.settle = torch.zeros(n, dtype=torch.long, device=dv); self.upt = torch.full((n,), -1.0, device=dv)  # (getting up: the body limp while it comes to rest; when it first stood)
+        self.cq_prev = torch.zeros(n, 4, device=dv); self.limp = torch.ones(n, device=dv); self.settle = torch.zeros(n, dtype=torch.long, device=dv); self.upt = torch.full((n,), -1.0, device=dv); self.tired = torch.zeros(n, device=dv)  # (getting up: the body limp while it comes to rest; when it first stood)
         self.weak_h, self.weak_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv)  # (for tools: each joint's strength, 1 whole: its gain and its most torque both; see weaken)
         self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
         self.lat = torch.zeros(n, dtype=torch.bool, device=dv); self.lag = z(self.ACT)  # (the action delay: one decision late, or none)
@@ -562,6 +577,7 @@ class WalkGpuEnv:
                 for c, g in enumerate(G5):
                     wh = torch.where(self.m_part[g][0] > 0, ws[:, c:c + 1], wh); wb = torch.where(self.m_part[g][1] > 0, ws[:, c:c + 1], wb)
                 self.weak_h[idx] = wh; self.weak_b[idx] = wb
+                if self.st.get('tired'): self.tired[idx] = torch.where(self._rand(k) < 0.4, torch.zeros(k, device=dv), self._rand(k))  # (four in ten fresh, the rest anywhere up to worn out)
         self.qpos[idx] = q
         self.qvel[idx] = (self._rand(k, self.mjm.nv) * 2 - 1) * 0.05
         self.filt[idx] = 0; self.last[idx] = 0; self.prev_act[idx] = 0
@@ -856,6 +872,7 @@ class WalkGpuEnv:
             # can rise fast when strong and carefully when weak, round a damaged limb; at full strength it sees what getup9 saw)
             tell = lambda g: (1 - ((self.weak_h * self.m_part[g][0]).sum(-1, keepdim=True) + (self.weak_b * self.m_part[g][1]).sum(-1, keepdim=True)) / (self.m_part[g][0].sum() + self.m_part[g][1].sum())) * 2
             dep, p_in, a_in, w_in, t_in = tell('trunk'), tell('legL'), tell('legR'), tell('armL'), tell('armR')
+            if self.st.get('tired'): kin = self.tired[:, None]
         return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), dep,
                           self._aim_h(seen) * rdy, p_in, a_in,
                           aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed], -1)
@@ -1104,7 +1121,7 @@ class WalkGpuEnv:
             rew = (3.0 * (head / 1.5).clamp(0, 1) + 1.0 * (qp[:, 1] / self.h0).clamp(0, 1) + 0.5 * (1 + chest_up) / 2 + 0.5 * (1 + pel_up) / 2
                    + stood.float() * (2.0 + 1.5 * r_vel + 1.0 * r_height) - 2.0 * S['effort'] - 0.15 * (cw - 2.5).clamp(0, 6) ** 2 - W['smooth'] * p_smooth - W['limits'] * p_lim - W['twist'] * p_twist - W['legs'] * p_legs  # (the twist: without it getup1 stood with its upper arms turned round, the forearms pointing back)
                    - 0.0005 * (qv[:, 6:] ** 2).sum(-1).clamp(max=2000.0)
-                   - W['pose'] * p_pose - 6.0 * p_hip - stood.float() * (3.0 * hands_back + 1.5 * S['effort'])) * (self.settle <= 0).float() * 0.25
+                   - W['pose'] * p_pose - 6.0 * p_hip - self.tired * (TIRED_W * S['work'] + 2.0 * S['effort']) - stood.float() * (3.0 * hands_back + 1.5 * S['effort'])) * (self.settle <= 0).float() * 0.25
             down_now = ~stood; fell = torch.zeros_like(fell)
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
         prog = self.zstart - qp[:, 2]  # (across the tile: forward is -z)

@@ -26,6 +26,7 @@ from .ppo_mj import TorchNorm
 ap = argparse.ArgumentParser()
 ap.add_argument('ckpt')
 ap.add_argument('--stage', type=int, default=-1, help="the stage's body, in place of the checkpoint's (15: the back's, neck's and shoulders' stops)")
+ap.add_argument('--tired', type=float, default=0.0, help='the tiredness told (0-1; a model of stage 17 on)')
 ap.add_argument('--drops', default='back:1,front:1,side:1,back:0.7')
 ap.add_argument('--seed', type=int, default=3)
 ap.add_argument('--out', default=None)
@@ -43,7 +44,7 @@ N = 96 * len(strengths)
 env = WalkGpuEnv(n=N, graphs=False, stage=s['stage'], seed=a.seed); env.set_stage(s['stage'], 0.0); env.hold = True; env.plevel[:] = 1.0
 Kn = np.array([i % len(strengths) for i in range(N)]); PARTS = {'all': 'every joint', 'legs': 'the legs', 'legL': 'the left leg', 'legR': 'the right leg', 'armL': 'the left arm', 'armR': 'the right arm', 'arms': 'the arms', 'trunk': 'the trunk'}
 for c, (k, part) in enumerate(strengths): env.weaken(torch.tensor(np.nonzero(Kn == c)[0], device='cuda'), part, k)
-obs = env.reset(); obs = env._observe(noise=False)
+obs = env.reset(); env.tired[:] = a.tired; obs = env._observe(noise=False)
 bm = torch.tensor(env.mjm.body_mass, device='cuda', dtype=torch.float32)
 Q, COM, TQ, LIMP = [], [], [], []
 lay = torch.full((N,), -1, device='cuda'); T = GETUP_LEN - 2
