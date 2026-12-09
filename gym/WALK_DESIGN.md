@@ -629,6 +629,18 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     and the trunk's and that arm's posture costs are off, the palm's distance costs, and picking up pays; the fall
     rule gives way (the head down to 0.4 m, the chest past level) while asked and 1.5 s after. `env.ask_pick` for
     tools. Not yet: the armed (the left hand is held to the gun), the arms touching the body.
+    What it took (runs walk26 to walk26f, about 6 hours from walk25, each from the last): the palm's distance at 6 a
+    metre and 20 for the item (at 2 and 6 it closed 14 cm and stopped); a cost on the pelvis leaving where it was asked
+    by more than 15 cm (told only to stand, it walked to the item and bent until the hand hanging at its side was near,
+    the arm never lifted); a crouch told with the item, from its height (none from 0.75 m up, the deepest on the
+    ground), the stance's height kept but lower allowed, down to 0.25 m; the trunk free only as far as the item is low
+    (free for all, it reached an item at 1 m by tilting the body at it, the upper arm 21 degrees from hanging); the
+    other arm past 0.6 rad a cost (it swung as far as the one asked). walk26f, 1,024 unarmed walkers, `walkpick`:
+    picked up 53% at 15-50 cm, 79% at 50-80, 58% at 80-110, in 1.5-2.0 s, the misses 7-8 cm off (6 needed); none on
+    the ground (the palm 14 cm off: the pelvis no lower than 0.47 m, the chest tilted 46 degrees); 1 fall in 3,072;
+    stood again after. The arm asked turns 34-47 degrees, the other 25-36, the chest still tilts 28 for a high item.
+    Speeds as walk25 (0.75 of 0.8, 1.12 of 1.2 m/s with the pistol). Open: the ground; above 1.1 m (untrained: it
+    does not raise the arm overhead); the last centimetres; the armed.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

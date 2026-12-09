@@ -690,7 +690,8 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick') if k in STAGES[stage]})
+        if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
 
@@ -784,7 +785,7 @@ class WalkGpuEnv:
             tb = tb + (ts + torch.zeros_like(ts).index_add(1, self.sh, ta)) * S['stop'][:, None, None] + torch.zeros_like(ts).index_add(1, self.sh, ti + tt) * S['stop2'][:, None, None]
             qf[:, self.B_da.reshape(-1)] = tb.reshape(n, -1)
             # effort: each joint's torque against its limit, squared, averaged (the energy term's activation part); the ankles' own
-            S['effort'].add_(torch.cat([(th / S['fh']) ** 2, (tl.squeeze(-1).clamp(max=1e9) / S['fb']).clamp(max=1) ** 2], -1).mean(-1) / SUB)
+            S['effort'].add_(torch.cat([(th / S['fh'].clamp_min(1e-6)) ** 2, (tl.squeeze(-1).clamp(max=1e9) / S['fb'].clamp_min(1e-6)).clamp(max=1) ** 2], -1).mean(-1) / SUB)  # (a dead limb's motors: no torque, none of its limit used)
             S['ankle'].add_((th[:, self.foot_x].abs() / S['fh'][:, self.foot_x]).mean(-1) / SUB)
             # positive mechanical work (for the cost of transport)
             S['work'].add_((th * qv[:, self.H_da]).clamp_min(0).sum(-1) * STEP + (tb * qv[:, self.B_da]).sum(-1).clamp_min(0).sum(-1) * STEP)
