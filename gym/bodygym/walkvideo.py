@@ -52,6 +52,7 @@ ap.add_argument('--then', type=int, default=0, help='1, with --face: each panel 
 ap.add_argument('--face-rate', type=float, default=1.5, help='--face: the most turn told, rad/s (training tells up to 1.5)')
 ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears on the chest (WalkGpuEnv stock, a trial)")
 ap.add_argument('--picks', default='', help='hand:right:up:ahead a panel (L or R; metres from the pelvis, above the ground): told to pick up from there (a yellow ball) at 1 s and every 7 s after, 5 s to do it (a checkpoint of stage 19 on)')
+ap.add_argument('--pick-every', type=float, default=7.0, help='--picks: seconds between requests (each has that less half a second, 5 at most); a panel may list several places, / between, asked in turn')
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
@@ -69,7 +70,7 @@ pushes = [p.split(':') for p in a.pushes.split(',')] if a.pushes else []
 arms = [(x.split(':') + ['0', '0'])[:3] + x.split(':')[3:4] + [''] * (len(x.split(':')) < 4) for x in a.arms.split(',')] if a.arms else []
 leans = [float(x) for x in a.leans.split(',')] if a.leans else []
 weak = [(w.split(':') + ['0'])[:4] for w in a.weak.split(',')] if a.weak else []
-picks = [x.split(':') for x in a.picks.split(',')] if a.picks else []
+picks = [[y.split(':') for y in x.split('/')] for x in a.picks.split(',')] if a.picks else []
 K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans), len(weak), len(picks))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
@@ -186,8 +187,9 @@ with torch.no_grad():
         if a.then and a.face:
             since = torch.where(FACED >= 0, t * DT - FACED, torch.full_like(FACED, -1.0))
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
-        if picks and t % 420 == 60:
-            env.ask_pick(torch.ones(K, dtype=torch.bool, device='cuda'), torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in picks], device='cuda'), torch.tensor([[float(h[1]), float(h[2]), -float(h[3])] for h in picks], device='cuda'), secs=5)
+        if picks and t >= 60 and (t - 60) % int(a.pick_every / DT) == 0:
+            pn = [h[((t - 60) // int(a.pick_every / DT)) % len(h)] for h in picks]
+            env.ask_pick(torch.ones(K, dtype=torch.bool, device='cuda'), torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in pn], device='cuda'), torch.tensor([[float(h[1]), float(h[2]), -float(h[3])] for h in pn], device='cuda'), secs=min(5.0, a.pick_every - 0.5))
             obs = env._observe(noise=False)
         CMD_IN, DEP_IN, LEAN_IN, WANT_IN = env.cmd.clone(), env.depth.clone(), env.lean.clone(), env.want.clone()  # (what it is told this decision: the labels)
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
