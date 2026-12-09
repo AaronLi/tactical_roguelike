@@ -1164,7 +1164,10 @@ class WalkGpuEnv:
         if self.st.get('pick'):  # (asked: the stance, the upright chest, the level head free, the palm's distance a cost that ends when it is picked up)
             d = (self._palm()[torch.arange(n, device=dv), (self.pick_hand > 0).long()] - self.pick_p).norm(dim=-1); self.pick_d = d
             r_height = r_height * (1 - pk) + 1.5 * pk; r_up = r_up * (1 - pk) + pk; p_level = p_level * (1 - pk); p_arch = p_arch * (1 - pk)
-            r_pick = 6.0 * self.pick_got - pk * (2.0 * d.clamp(max=1.0) + 1.0 * (1 - torch.exp(-d ** 2 / 0.01)))
+            # (walk26, at 2 a metre and 6 for the item: the palm 14 cm nearer in 38 minutes and no nearer in the next 20; three times that here,
+            # and the pelvis free to move while asked: the fine speed term took 0.86 of its 1 at 0.2 m/s)
+            r_fine = r_fine * (1 - pk) + pk
+            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)))
             self.pick_got = torch.zeros(n, device=dv)
         # the lean: the chest's up, seen in the heading frame, tilted sideways as told (0: upright); a slope from 0.5 rad off and a width of 8 degrees
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))
