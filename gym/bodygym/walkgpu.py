@@ -532,7 +532,7 @@ class WalkGpuEnv:
             self.low_n = self.low_ok = 0
         self.pick = self.pick & ~end; self.pick_grace = torch.where(end, 90, self.pick_grace)
         self.depth = torch.where(end, torch.zeros_like(self.depth), torch.where(self.pick, self.pick_depth, self.depth))  # (the crouch held while asked; told to stand after)
-        self.tpick = torch.where(end, (120 + 360 * self._rand(n)).long(), self.tpick)  # (2-8 s to the next)
+        self.tpick = torch.where(end, (300 + 420 * self._rand(n)).long(), self.tpick)  # (5-12 s to the next)
         self.tcmd = torch.where(end, self.tcmd.clamp_max(90), self.tcmd)
         if not self.pick_auto: return
         m = ~self.pick & ~end & (self.tpick <= 0) & ~self.armed & (self.pick_grace <= 0)
@@ -733,7 +733,10 @@ class WalkGpuEnv:
         self.fresh[idx] = True
         for kk in self.MS: self.ms[kk][idx] = 0
         self._aims(idx)
-        self.pick[idx] = False; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.tpick[idx] = (60 + 300 * self._rand(k)).long(); self.draw[idx] = False
+        self.pick[idx] = False; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.draw[idx] = False
+        # (walk31 on: four in ten of the unarmed are asked nothing all episode, the others every 5-12 s, not 2-8: asked that often, and
+        # told to stand each time, the unarmed all but stopped walking: told 0.8 m/s on the flat, walk28 went 0.46 and walk30 0.16)
+        self.tpick[idx] = torch.where(self._rand(k) < 0.4, torch.full((k,), 10 ** 9, device=dv), (60 + 300 * self._rand(k)).long())
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
