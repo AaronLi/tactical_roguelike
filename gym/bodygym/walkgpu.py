@@ -1179,6 +1179,11 @@ class WalkGpuEnv:
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
                - W['legs'] * p_legs - W['pose'] * p_pose - W['twist'] * p_twist - W['arch'] * p_arch + r_gun + r_shot + r_pick)
+        if getattr(self, 'debug', False):  # (for tools: each term as it enters the reward)
+            self.dbg = dict(height=(1 + 3.0 * self.depth * float(leans)) * W['height'] * r_height, lean=r_lean, vel=W['vel'] * r_vel, fine=W['vel_fine'] * r_fine, turn=W['turn'] * r_turn, upright=W['upright'] * r_up, clock=W['clock'] * r_clock,
+                            slip=-W['slip'] * p_slip, clear=-W['clear'] * p_clear, smooth=-W['smooth'] * p_smooth, limits=-W['limits'] * p_lim, energy=-W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy,
+                            head=-W['head'] * p_head, angmom=-W['angmom'] * p_angmom, support=-W['support'] * p_support, level=-W['level'] * p_level, legs=-W['legs'] * p_legs, pose=-W['pose'] * p_pose, twist=-W['twist'] * p_twist,
+                            arch=-W['arch'] * p_arch, gun=r_gun + r_shot, pick=r_pick, total=rew)
         self.fresh.zero_()
         getup = bool(self.st.get('getup'))
         if getup:  # (the head and the pelvis up, the chest and the pelvis upright; standing: a bonus, more of it still; nothing while it is limp)

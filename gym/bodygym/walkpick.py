@@ -16,7 +16,7 @@ agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 N = 1024; dv = 'cuda'
 env = WalkGpuEnv(n=N, graphs=False, stage=s['stage'], terrain=False); env.set_stage(s['stage'], 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False
-torch.manual_seed(5); obs = env.reset()
+torch.manual_seed(5); obs = env.reset(); env.arm(list(range(N)), 'none'); obs = env._observe(noise=False)
 BANDS = ((0.04, 0.15, 'on the ground (4-15 cm)'), (0.15, 0.5, '15-50 cm'), (0.5, 0.8, '50-80 cm'), (0.8, 1.1, '80-110 cm'))
 band = torch.arange(N, device=dv) % len(BANDS)
 lo = torch.tensor([b[0] for b in BANDS], device=dv)[band]; hi = torch.tensor([b[1] for b in BANDS], device=dv)[band]
@@ -44,6 +44,7 @@ with torch.no_grad():
                 m = live & (band == b); closest[b].append(best[m].cpu())
         live = live & ~g
         if ph == 60 + ASK + 100: after_h.append(env.qpos[:, 1].cpu())
+        if done.any(): env.arm(done.nonzero().squeeze(-1).tolist(), 'none')
         if done.any():
             f = int(info['fell'].sum())
             if 60 <= ph < 60 + ASK: falls_ask += f
