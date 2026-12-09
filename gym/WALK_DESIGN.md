@@ -614,6 +614,21 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     but the neck. Tiredness changed nothing (1,185 J and 1.6 s fresh, 1,177 J and 1.7 s tired): the rise has little
     energy left to save, so tired has to mean something else (less force, as a weak body's slower rise shows).
     Open: the walker on these stops (stage 16); tiredness; the route up is still the crab's, inside the limits.
+6m. **A rise by the front** (stage 18; run `getup13`, 150 min from getup12). The pelvis off the floor while the chest's
+    front points up or the hands are behind the hips costs (`FRONT`); tired, a hand at its own knee while part way up
+    pays (`KNEE`). getup13: 100% at full strength in 1.6-2.0 s, the back 11 degrees back in the rise from the back (26
+    before), the arm still 53 behind at some moment; 95% with the left leg at 30%. Worse when weak all over: 81% at 60%
+    strength (92%), 7% at 50% (41%): the crab was the weak body's way up. Tiredness still changes little (1,126 J
+    fresh, 1,033 J tired from the back, 1.6 s both).
+6n. **Picking up** (stage 19; run `walk26`, from walk25). A command of the walker's, on the body with the stops (the
+    back's, the neck's, the shoulders', the arm's): an unarmed walker is told to stand and given a point and a hand
+    (four inputs at the end of the observation: the point from the pelvis in the heading frame, the hand -1 left, 1
+    right; 303 in all). The point: an item on the ground 6 times in 10, else up to 1.1 m above it, 0.25-0.6 m off,
+    from 17 degrees across the body to 80 out to the hand's side. The palm within 6 cm for 0.2 s picks it up (the game
+    takes the item into the hand); 4-6 s to do it. While asked, the stance's height, the upright chest, the level head
+    and the trunk's and that arm's posture costs are off, the palm's distance costs, and picking up pays; the fall
+    rule gives way (the head down to 0.4 m, the chest past level) while asked and 1.5 s after. `env.ask_pick` for
+    tools. Not yet: the armed (the left hand is held to the gun), the arms touching the body.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
