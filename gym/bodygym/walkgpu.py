@@ -513,8 +513,12 @@ class WalkGpuEnv:
         self.tpick = torch.where(~self.pick & ~m & (self.tpick <= 0), 120, self.tpick)  # (the armed: asked nothing)
         if not bool(m.any()): return
         hand = torch.where(self._rand(n) < 0.5, -1.0, 1.0)
-        th = (self._rand(n) * 1.7 - 0.3) * hand; r = 0.25 + 0.35 * self._rand(n)   # (from straight ahead, + to the right: 17 degrees across to 80 out to the hand's side)
-        low = self._rand(n) < 0.6; hgt = torch.where(low, self.pick_low + 0.11 * self._rand(n), 0.15 + 0.95 * self._rand(n))
+        # (walk27 on: wider. walk26f got 1 of 9 at the ends of its reach and by the chest: from 46 degrees across the body to 80 out to
+        # the hand's side; 0.25-0.65 m off, three in ten of them in the far 15 cm; half of the others up to 1.35 m, and from chest
+        # height (0.9 m up) as near as 0.2 m, 5 cm off the chest)
+        th = (self._rand(n) * 2.2 - 0.8) * hand; r = torch.where(self._rand(n) < 0.3, 0.5 + 0.15 * self._rand(n), 0.25 + 0.4 * self._rand(n))   # (from straight ahead, + to the right)
+        low = self._rand(n) < 0.5; hgt = torch.where(low, self.pick_low + 0.11 * self._rand(n), 0.15 + 1.2 * self._rand(n))
+        r = torch.where((hgt > 0.9) & (self._rand(n) < 0.35), 0.2 + 0.1 * self._rand(n), r)
         self.pick_islow = torch.where(m, low, self.pick_islow)
         self.ask_pick(m, hand, torch.stack([r * th.sin(), hgt, -r * th.cos()], -1))
 

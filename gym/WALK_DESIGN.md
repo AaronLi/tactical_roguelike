@@ -641,6 +641,10 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     stood again after. The arm asked turns 34-47 degrees, the other 25-36, the chest still tilts 28 for a high item.
     Speeds as walk25 (0.75 of 0.8, 1.12 of 1.2 m/s with the pistol). Open: the ground; above 1.1 m (untrained: it
     does not raise the arm overhead); the last centimetres; the armed.
+    walk27 (from walk26f): the low items come down from 22 cm as they are picked up (2 cm each time 4 in 10 of the
+    last 2,000 are got); the places wider (46 degrees across the body to 80 out, to 0.65 m off with three in ten in
+    the far 15 cm, up to 1.35 m, by the chest as near as 0.2 m): walk26f picked up 6 of 9 in a tour of ordinary
+    places and 1 of 9 at the ends of its reach and by the chest.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
