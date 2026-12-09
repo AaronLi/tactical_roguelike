@@ -1163,6 +1163,9 @@ class WalkGpuEnv:
         fell = (head < torch.where(loose, 0.4, 0.75)) | (chest_up < torch.where(loose, -0.3, 0.3))
         # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
         herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND).clamp_min(0)
+        # (asked to pick up: lower than told is as good, down to 0.25 m. At the deepest crouch told, the pelvis at 0.52 m, the shoulder is
+        # still 0.69 m above an item on the ground with the trunk bent 60 degrees, the arm 0.66 m: walk26d stayed 24 cm short of every one)
+        if self.st.get('pick'): herr = torch.where(self.pick & (qp[:, 1] - gpel > 0.25), (qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth) - H_BAND).clamp_min(0), herr)
         r_height = 0.5 * torch.exp(-herr ** 2 / 0.01) + (1 - herr / 0.4).clamp_min(0)
         r_pick = torch.zeros(n, device=dv)
         if self.st.get('pick'):  # (asked: the stance, the upright chest, the level head free, the palm's distance a cost that ends when it is picked up)
