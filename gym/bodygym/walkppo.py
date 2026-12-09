@@ -185,7 +185,7 @@ def main():
             with torch.no_grad(): agent.actor[-1].weight[env.AJ:].mul_(6.8); agent.actor[-1].bias[env.AJ:].mul_(6.8)
         print(f'from {a.init}: update {s["update"]}, {s["total"]:,} steps, stage {stage}; observation {o0} -> {env.OBS}, extras {p0} -> {env.PRIV}', flush=True)
     if stage >= 2: assist = 0.0
-    agent.bern = 1 if STAGES[stage].get('trigp') else 0
+    agent.bern = 1 if STAGES[stage].get('trigp') else 0; env.trig_draw = False  # (drawn here)
     e_start = None
     if stage >= 2:  # (the energy term's ramp starts with the walking alone; a run from another's checkpoint carries on its ramp)
         if a.resume and os.path.exists(ck): e_start = s.get('e_start', total)

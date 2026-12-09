@@ -437,7 +437,7 @@ class WalkGpuEnv:
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
         self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
-        self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0; self.look_deg = 0.0  # (asked and picked up, counted since the trainer last read them)
+        self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0; self.look_deg = 0.0; self.trig_draw = True  # (asked and picked up, counted since the trainer last read them)
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
         # shooting: a shot asked for, how close it must be (rad), the gun's cycle left (decisions), its recoil
         self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False; self.dry_t = torch.zeros(n, dtype=torch.long, device=dv); self.free_turn = False; self.ready = torch.ones(n, dtype=torch.bool, device=dv); self.tready = torch.zeros(n, dtype=torch.long, device=dv); self.aim_yaw, self.aim_pitch = 1.2, 0.6  # (the most a drawn aim is off the heading, rad: tools narrow it)  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
@@ -1048,6 +1048,15 @@ class WalkGpuEnv:
     # ------------------------------------------------------------------ a decision
     def step(self, act):
         n, dv = self.n, self.dev
+        # (the trigger drawn, as training draws it, unless the trainer has (trig_draw False): a decision 60 times a second for a gun
+        # that cycles in 6-8 of them, so a pull 3 times in 10 fires nearly every cycle and training never asks for more than that.
+        # Taken only when more likely than not, walk27 fired 1.53 shots a second standing with the rifle at 11.5 degrees and
+        # hit 68% of the targets; drawn, 3.70 and 99%. The game draws it the same: the logit's sigmoid from stage 21, before it
+        # the output plus noise of 0.25, over 0)
+        if self.trig_draw and act.shape[1] == self.ACT:
+            tg = act[:, self.AJ]
+            tg = torch.where(torch.rand_like(tg) < torch.sigmoid(tg), 1.0, -1.0) if self.st.get('trigp') else tg + 0.25 * torch.randn_like(tg)
+            act = torch.cat([act[:, :self.AJ], tg[:, None]], -1)
         a = act.clamp(-1, 1)
         if self.st.get('trigp') and a.shape[1] == self.ACT: a = torch.cat([a[:, :self.AJ], torch.where(a[:, self.AJ:] > 0, 1.0, -1.0)], -1)
         if a.shape[1] < self.ACT: a = torch.cat([a, -torch.ones(n, self.ACT - a.shape[1], device=dv)], -1)  # (a policy from before the trigger: never fires)
