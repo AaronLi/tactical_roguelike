@@ -477,6 +477,7 @@ python -m bodygym.getupvideo runs/getup9/latest.pt --drops back:1,front:1,side:1
 python -m bodygym.walkhandover runs/getup10/latest.pt runs/walk25_m14a/model.pt   # the get-up model stands it up, the walker takes over: falls, the speed walked off at
 python -m bodygym.getupwork runs/getup12/latest.pt --tired 0,1   # a rise costed: the motors' work by muscle group and by the group's size, the time, how far the back and arms go
 python -m bodygym.walkpick runs/walk26/latest.pt   # picking up (stage 19): how many items picked up and how fast by height, falls, standing again
+python -m bodygym.demovideo runs/getup13/latest.pt runs/walk26f/latest.pt   # one clip of the lot: gets up, is handed to the walker, walks to a table, picks a pistol up off it, shoots; how many of 32 get through
 python -m bodygym.walkvideo runs/walk26/latest.pt --speeds 0,0,0 --picks L:-0.2:0.06:0.4,R:0.3:0.06:0.3,R:0.2:0.9:0.45 --seconds 15   # a clip: the item a yellow ball
 WALK_BODY=compat python -m bodygym.walkpose runs/walk25_m14a/model.pt   # a walker of stage 14 on (hinge hips) in tools built on other stages
 python -m bodygym.walkipsc runs/walk24_m12a/model.pt         # an IPSC-style stage, three cameras, scored
