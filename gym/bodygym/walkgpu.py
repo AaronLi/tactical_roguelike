@@ -1114,7 +1114,9 @@ class WalkGpuEnv:
         free_arm = torch.stack([1 - two, 1 - armed], -1)  # (left, right)
         pkf = self.pick.float(); free_arm = free_arm * torch.stack([1 - pkf * (self.pick_hand < 0).float(), 1 - pkf * (self.pick_hand > 0).float()], -1)  # (not the arm reaching for an item)
         p_pose = ((free_arm * (ang[:, self.pose_arm] - POSE_FREE['uarm']).clamp_min(0) ** 2).sum(-1)
-                  + ((ang[:, self.pose_trunk] - (torch.where(self.armed, POSE_FREE['trunk_armed'], POSE_FREE['trunk']) + (0.4 * self.depth + 0.4 * self.lean.abs()) * float(bool(self.st.get('lean'))))[:, None]).clamp_min(0) ** 2).sum(-1) * (1 - pkf))
+                  + ((ang[:, self.pose_trunk] - (torch.where(self.armed, POSE_FREE['trunk_armed'], POSE_FREE['trunk']) + (0.4 * self.depth + 0.4 * self.lean.abs()) * float(bool(self.st.get('lean'))))[:, None]).clamp_min(0) ** 2).sum(-1) * (1 - pkf * self.pick_depth))
+        # (the arm not asked to reach: past 0.6 rad from hanging, the excess squared, a cost of its own while asked (r_pick))
+        p_other = (ang[:, self.pose_arm][torch.arange(n, device=dv), (self.pick_hand < 0).long()] - 0.6).clamp_min(0) ** 2
         # (and either upper arm turned about its own length more than a quarter turn either way: a shoulder's reach)
         uq = qp[:, self.B_qa][:, self.pose_arm]; uq = torch.where(uq[..., :1] < 0, -uq, uq)
         twist = 2 * torch.atan2(uq[..., 2], uq[..., 0])
@@ -1170,22 +1172,25 @@ class WalkGpuEnv:
         r_pick = torch.zeros(n, device=dv)
         if self.st.get('pick'):  # (asked: the stance, the upright chest, the level head free, the palm's distance a cost that ends when it is picked up)
             d = (self._palm()[torch.arange(n, device=dv), (self.pick_hand > 0).long()] - self.pick_p).norm(dim=-1); self.pick_d = d
-            r_up = r_up * (1 - pk) + pk;  # (the stance's height stays: a low item comes with a crouch told, pick_depth)
-            p_level = p_level * (1 - pk); p_arch = p_arch * (1 - pk)
+            # (the trunk free only as far as the item is low (the crouch told with it): walk26e reached an item at 0.8-1.1 m by tilting the
+            # body at it, the upper arm 21 degrees from hanging, and its other arm swung as far as the one asked, 55 degrees)
+            fr = pk * self.pick_depth
+            r_up = r_up * (1 - fr) + fr;  # (the stance's height stays: a low item comes with a crouch told, pick_depth)
+            p_level = p_level * (1 - fr); p_arch = p_arch * (1 - fr)
             # (walk26, at 2 a metre and 6 for the item: the palm 14 cm nearer in 38 minutes and no nearer in the next 20; three times that here,
             # and the pelvis free to move while asked: the fine speed term took 0.86 of its 1 at 0.2 m/s)
             r_fine = r_fine * (1 - pk) + pk
             # (walk26b walked to the item and bent until the hand, hanging at its side, was near it, the arm never lifted: 16-56 cm short.
             # It is told to stand: the pelvis more than PICK_STAY from where it was when asked, over the ground, costs)
             moved = ((qp[:, [0, 2]] - self.pick_x0).norm(dim=-1) - PICK_STAY).clamp(0, 0.5)
-            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved)
+            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved + 3.0 * p_other)
             self.pick_got = torch.zeros(n, device=dv)
         # the lean: the chest's up, seen in the heading frame, tilted sideways as told (0: upright); a slope from 0.5 rad off and a width of 8 degrees
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))
         e_lean = (torch.atan2(cu[:, 0], cu[:, 1]) - LEAN * self.lean).abs()
         leans = bool(self.st.get('lean'))
         r_lean = W['lean'] * (0.5 * (1 - e_lean / 0.5).clamp_min(0) + torch.exp(-e_lean ** 2 / 0.02)) * float(leans)
-        r_lean = r_lean * (1 - pk) + W['lean'] * 1.5 * float(leans) * pk
+        fr_ = pk * self.pick_depth; r_lean = r_lean * (1 - fr_) + W['lean'] * 1.5 * float(leans) * fr_
         rew = ((1 + 3.0 * self.depth * float(leans)) * W['height'] * r_height + r_lean + W['vel'] * r_vel + W['vel_fine'] * r_fine + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
