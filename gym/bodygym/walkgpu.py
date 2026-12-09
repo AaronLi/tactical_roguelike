@@ -176,6 +176,10 @@ FRONT, KNEE = 4.0, 0.5
 # the chest past level) while asked and 1.5 s after, to stand again
 STAGES.append(dict(STAGES[16], name='pick up', armstops=True, pick=True))
 PICK_R, PICK_T = 0.06, 12
+# 20: getting up with a dead limb (as stage 18; four drops in ten have a hurt limb, and half of those limbs have no
+# strength at all: told as 2 on that limb's input). getup13, trained down to 25%, stood 78% of the time with an arm dead
+# and never with a leg dead. Up is still up: on one leg, the dead one hanging
+STAGES.append(dict(STAGES[18], name='get up, dead limb', dead=True))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -627,8 +631,9 @@ class WalkGpuEnv:
                 # a damaged limb, one of the four at 25-50%. At 50% in every joint getup9 stood 7% of the time)
                 lo = self.st.get('weak', 0.55); G5 = ('trunk', 'legL', 'legR', 'armL', 'armR')
                 ws = lo + (1 - lo) * self._rand(k, 5)
-                hurt = (self._rand(k) < 0.25)[:, None] & (torch.arange(5, device=dv)[None] == 1 + (self._rand(k) * 4).long().clamp(max=3)[:, None])
+                hurt = (self._rand(k) < (0.4 if self.st.get('dead') else 0.25))[:, None] & (torch.arange(5, device=dv)[None] == 1 + (self._rand(k) * 4).long().clamp(max=3)[:, None])
                 ws = torch.where(hurt, 0.25 + 0.25 * self._rand(k, 5), ws)
+                if self.st.get('dead'): ws = torch.where(hurt & (self._rand(k) < 0.5)[:, None], torch.zeros_like(ws), ws)  # (half of the hurt limbs dead: no strength at all)
                 wh = torch.ones(k, len(self.jn_h), device=dv); wb = torch.ones(k, len(self.jn_b), device=dv)
                 for c, g in enumerate(G5):
                     wh = torch.where(self.m_part[g][0] > 0, ws[:, c:c + 1], wh); wb = torch.where(self.m_part[g][1] > 0, ws[:, c:c + 1], wb)
