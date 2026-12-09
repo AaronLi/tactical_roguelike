@@ -49,6 +49,26 @@ class Agent(nn.Module):
     def dist(self, o):
         return torch.distributions.Normal(self.actor(o), self.log_std.exp().expand(o.shape[0], -1))
 
+    # (stage 21 on, self.bern = 1: the last output, the trigger, is a choice: the logit of pulling, drawn as a coin of that
+    # weight in training and sent as +1 or -1; the others a mean with the noise as before. Without the noise a tool's
+    # walker pulls when the logit is over 0: more likely than not)
+    bern = 0
+    def _split(self, mu):
+        k = self.act - self.bern
+        return torch.distributions.Normal(mu[:, :k], self.log_std[:k].exp().expand(mu.shape[0], -1)), mu[:, k:]
+
+    def sample(self, mu):
+        nd, lg = self._split(mu); a = nd.sample(); lp = nd.log_prob(a).sum(-1)
+        if self.bern:
+            b = (torch.rand_like(lg) < torch.sigmoid(lg)).float()
+            lp = lp - nn.functional.binary_cross_entropy_with_logits(lg, b, reduction='none').sum(-1); a = torch.cat([a, 2 * b - 1], -1)
+        return a, lp
+
+    def logp(self, mu, a):
+        nd, lg = self._split(mu); k = self.act - self.bern; lp = nd.log_prob(a[:, :k]).sum(-1)
+        if self.bern: lp = lp - nn.functional.binary_cross_entropy_with_logits(lg, (a[:, k:] > 0).float(), reduction='none').sum(-1)
+        return lp
+
 
 class Episodes:
     """The last episodes' outcomes (from env info['ep']), for the gates and the log."""
@@ -160,8 +180,12 @@ def main():
                 c0 = float(np.max(tn['count'])); nm_.count = torch.full_like(nm_.mean, 1e6); nm_.count[:k0] = max(c0, 1e8)
             else: nm_.count = torch.as_tensor(tn['count'], device=dev, dtype=torch.float64) if np.ndim(tn['count']) else tn['count']
         stage = s['stage'] if a.stage < 0 else a.stage; assist = s['assist']; lr = s['lr']
+        if STAGES[stage].get('trigp') and not STAGES[s['stage']].get('trigp'):
+            # (the trigger from a mean with noise 0.25 to a logit: as likely to pull as it was, P(mean + 0.25 z > 0) ~ sigmoid(6.8 mean))
+            with torch.no_grad(): agent.actor[-1].weight[env.AJ:].mul_(6.8); agent.actor[-1].bias[env.AJ:].mul_(6.8)
         print(f'from {a.init}: update {s["update"]}, {s["total"]:,} steps, stage {stage}; observation {o0} -> {env.OBS}, extras {p0} -> {env.PRIV}', flush=True)
     if stage >= 2: assist = 0.0
+    agent.bern = 1 if STAGES[stage].get('trigp') else 0
     e_start = None
     if stage >= 2:  # (the energy term's ramp starts with the walking alone; a run from another's checkpoint carries on its ramp)
         if a.resume and os.path.exists(ck): e_start = s.get('e_start', total)
@@ -204,10 +228,9 @@ def main():
         with torch.no_grad():
             for t in range(S):
                 on = norm(obs)
-                dist = agent.dist(on)
-                act = dist.sample()
+                act, lp_ = agent.sample(agent.actor(on))
                 v = agent.critic(torch.cat([on, pnorm(priv)], -1)).squeeze(-1)
-                obs_b[t] = obs; priv_b[t] = priv; act_b[t] = act; logp_b[t] = dist.log_prob(act).sum(-1); val_b[t] = v
+                obs_b[t] = obs; priv_b[t] = priv; act_b[t] = act; logp_b[t] = lp_; val_b[t] = v
                 obs2, rew, done, info = env.step(act)
                 priv2 = env.priv
                 r = rew.clone()
@@ -250,8 +273,8 @@ def main():
                 ix = perm[k * mb:(k + 1) * mb]
                 o, p = fo[ix], fp[ix]
                 on = norm(o)
-                dist = agent.dist(on)
-                lp = dist.log_prob(fa[ix]).sum(-1)
+                mu_all = agent.actor(on)
+                lp = agent.logp(mu_all, fa[ix])
                 ratio = (lp - flp[ix]).exp()
                 pg = -torch.min(ratio * fadv[ix], ratio.clamp(1 - a.clip, 1 + a.clip) * fadv[ix]).mean()
                 # the critic on the data and on its mirror image (the same returns: the mirrored world goes the same). Not
@@ -263,12 +286,13 @@ def main():
                 # the mirror-symmetry loss (§5): the action for the mirrored state, mirrored back, is the action
                 sl = torch.zeros((), device=dev)
                 if a.sym > 0:
-                    mu = dist.mean[sym_ok]
+                    mu = mu_all[sym_ok]
                     mu_m = agent.actor(norm(env.obs_mirror(om)))
                     sl = ((mu - env.act_mirror(mu_m)) ** 2).mean() if om.shape[0] else torch.zeros((), device=dev)
                 # the trigger's mean held within 0.5 of its threshold, so its noise still tries both sides (a mean far
                 # past it never tries the other, and never learns when not to fire)
-                tl = (dist.mean[:, env.AJ:].abs() - 0.5).clamp_min(0).pow(2).mean() if env.ACT > env.AJ else torch.zeros((), device=dev)
+                # (a choice, stage 21: the logit within 4 either side, a pull never surer than 98 in 100)
+                tl = (mu_all[:, env.AJ:].abs() - (4.0 if agent.bern else 0.5)).clamp_min(0).pow(2).mean() if env.ACT > env.AJ else torch.zeros((), device=dev)
                 loss = pg + a.vf * vl + a.sym * sl + a.trig * tl
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
@@ -327,7 +351,7 @@ def main():
                   (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
-                  (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') + (f' | lift {(1 - float(env.plevel.mean())) * 0.7:.2f} of its weight' if STAGES[stage].get('getup') else '') + (f' | picked up {env.pick_ok}/{env.pick_n} low items from {env.pick_low:.2f} m ({env.low_ok}/{env.low_n}) pistols brought to both hands {env.draw_ok}/{env.draw_n}' if STAGES[stage].get('pick') else '') +
+                  (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') + (f' | lift {(1 - float(env.plevel.mean())) * 0.7:.2f} of its weight' if STAGES[stage].get('getup') else '') + (f' | picked up {env.pick_ok}/{env.pick_n} low items from {env.pick_low:.2f} m ({env.low_ok}/{env.low_n}) pistols brought to both hands {env.draw_ok}/{env.draw_n} head off {env.look_deg:.0f}d' if STAGES[stage].get('pick') else '') +
                   (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' + (f' | eye off sights {sm["sight"]:.1f}cm kick {env.kick:.2f}' if STAGES[stage].get("sights") else '') + (f' | lean off {sm["lean"]:.1f}d' if STAGES[stage].get("lean") else '') if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
         if update % a.save == 0: save(ck)
     save(ck)

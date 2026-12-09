@@ -660,6 +660,18 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     asked; and half of what the right hand picks up is a pistol in that hand from then on, the left hand fixed to it
     only once the walker has brought the palm within 5 cm of the pistol's support point (4 a metre of that gap, 5 when
     they meet).
+    walk28, stopped at 50 min: the low items at 4 cm, 77% of them picked up; 77% of the pistols picked up brought to
+    both hands (training's own counts).
+    walk29 (from walk28, 13 min): the head turned to what the walker is about (LOOK): the item, else the aim's target,
+    else the way it is told to move; 46 degrees off at the start.
+    Shooting, walkshoot (armed from the start): walk27 against walk26f fired 1.53 against 4.29 shots a second standing
+    with the rifle at 11.5 degrees (97% hits; 68% of the targets hit against 100%), 1.45 against 2.15 walking with the
+    pistol, 3.99 against 2.80 standing with it; training's own totals the same (2.6 a second, 44%). The trigger was a
+    mean held within 0.5 of its threshold with noise of 0.25: in training the noise fires (0.36 unasked shots a second;
+    none in the tools, which have none). Others' agents make such a button a choice with its own probability (Unity's
+    DodgeBall, OpenAI's hide and seek, hybrid PPO).
+    walk30 (stage 21, from walk29): the trigger a choice: its output the logit of pulling, drawn in training, over 0 in
+    the tools; the old output times 6.8 to start, as likely to pull as it was.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
