@@ -135,6 +135,7 @@ with torch.no_grad():
     for t in range(T):
         if t == 0: print('crouch depth and lean each panel was left with from its reset (now set to 0 unless told):', [round(float(x), 2) for x in env.depth], [round(float(x), 2) for x in env.lean])
         env.depth[:] = torch.tensor(depths, device='cuda') if depths else 0.0
+        if picks: env.depth[:] = torch.where(env.pick, env.pick_depth, env.depth)  # (the crouch told with a low item)
         if not leans: env.lean[:] = 0.0
         if leans: env.lean[:] = torch.tensor(leans, device='cuda') * (1.0 if not a.corner or 30 <= t % 300 < 258 else 0.0)
         T_NOW[0] = t

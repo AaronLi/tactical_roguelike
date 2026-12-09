@@ -26,7 +26,7 @@ t0 = torch.zeros(N, device=dv); best = torch.full((N,), 9.0, device=dv); live = 
 with torch.no_grad():
     for t in range(3 * ROUND):
         ph = t % ROUND
-        env.cmd[:] = 0; env.still[:] = 1; env.tcmd[:] = 10 ** 6; env.depth[:] = 0; env.lean[:] = 0; env.push_next[:] = 10 ** 9
+        env.cmd[:] = 0; env.still[:] = 1; env.tcmd[:] = 10 ** 6; env.depth[:] = torch.where(env.pick, env.pick_depth, torch.zeros_like(env.depth)); env.lean[:] = 0; env.push_next[:] = 10 ** 9
         if ph == 60:
             hand = torch.where(torch.rand(N, device=dv) < 0.5, -1.0, 1.0); th = (torch.rand(N, device=dv) * 1.7 - 0.3) * hand; r = 0.25 + 0.35 * torch.rand(N, device=dv)
             hgt = lo + (hi - lo) * torch.rand(N, device=dv)
