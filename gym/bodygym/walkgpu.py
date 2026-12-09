@@ -186,7 +186,12 @@ ARM_REACH, DRAW_R, PSUP = 0.6, 0.05, (-0.032, -0.065, -0.03)
 # (walk29 on) the head turned to what the walker is about: the item while asked to pick up; else the aim's target, armed; else
 # the way it is told to move (over 0.2 m/s). A bonus, LOOK at most: the direction is kept within LOOK_YAW either side of the
 # heading and LOOK_PITCH up or down (a neck's reach: walking backwards it looks over its shoulder, not behind it).
-LOOK, LOOK_YAW, LOOK_PITCH = 0.4, 1.0, 0.9
+LOOK, LOOK_YAW, LOOK_PITCH = 1.5, 1.0, 0.9  # (0.4 to walk32: the head stayed 40 degrees off, the unarmed walking ahead looked 17 degrees up)
+# The unarmed, each decision, where a pick-up can hand them a pistol: about what the armed get for holding one (the gun's terms, 6.5 a
+# decision with no shot asked, 10.7 with). Without it being armed was worth 7 a decision more for the rest of the run, so a pick-up
+# was worth far more than its 20, and the unarmed walked crouched and slow, ready for one: told 0.8 m/s, 0.65 before pistols were
+# handed out (walk27), 0.46 after (walk28), and 0.44-0.47 at every speed told from 0.8 up through walk31 and walk32.
+UNARMED = 7.0
 # 20: getting up with a dead limb (as stage 18; four drops in ten have a hurt limb, and half of those limbs have no
 # strength at all: told as 2 on that limb's input). getup13, trained down to 25%, stood 78% of the time with an arm dead
 # and never with a leg dead. Up is still up: on one leg, the dead one hanging
@@ -1302,6 +1307,7 @@ class WalkGpuEnv:
             la = torch.acos((qrot(self.xquat[:, nk], self.enz.expand(n, 3)) * tw).sum(-1).clamp(-1, 1))
             r_pick = r_pick + LOOK * on * (0.7 * torch.exp(-la ** 2 / 0.09) + 0.3 * (1 - la / 1.5).clamp_min(0))
             self.look_deg = float((la * on).sum() / on.sum().clamp_min(1)) * 57.3
+            if self.st.get('shoot'): r_pick = r_pick + UNARMED * (~self.armed).float()
             self.pick_got = torch.zeros(n, device=dv)
         # the lean: the chest's up, seen in the heading frame, tilted sideways as told (0: upright); a slope from 0.5 rad off and a width of 8 degrees
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))
