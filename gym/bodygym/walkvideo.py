@@ -256,8 +256,8 @@ for f, q in enumerate(qs):
         d.qpos[:] = q[i]; mujoco.mj_forward(m, d)
         if arms:
             w = arms[i][0]
-            for g, b in ((gun_g, "gun"), (pist_g, "pistol")):
-                m.geom_rgba[g] = [0.12, 0.12, 0.14, 1.0 if w == b else 0.0]; m.site_rgba[m.site_bodyid == m.body(b).id, 3] = 0.0
+            for g, b in ((gun_g, "rifle"), (pist_g, "pistol")):
+                m.geom_rgba[g] = [0.12, 0.12, 0.14, 1.0 if w == b else 0.0]; m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
         r.update_scene(d, camera='back' if a.corner else 'side')
         if picks and PK[min(f, len(PK) - 1)][0][i]:  # (the item asked for)
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
