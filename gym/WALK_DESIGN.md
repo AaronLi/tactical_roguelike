@@ -620,6 +620,9 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     before), the arm still 53 behind at some moment; 95% with the left leg at 30%. Worse when weak all over: 81% at 60%
     strength (92%), 7% at 50% (41%): the crab was the weak body's way up. Tiredness still changes little (1,126 J
     fresh, 1,033 J tired from the back, 1.6 s both).
+    Stage 20 (`getup14`, 150 min from getup13): four drops in ten with a hurt limb, half of those limbs dead (no
+    strength). An arm dead: 97% standing in 2.2-2.3 s (getup13: 78%); a leg dead: still none (up is on both feet at
+    full height; on one leg it was not found); 100% whole, 72% at 60% strength (getup13: 81%), the left leg at 30%: 93%.
 6n. **Picking up** (stage 19; run `walk26`, from walk25). A command of the walker's, on the body with the stops (the
     back's, the neck's, the shoulders', the arm's): an unarmed walker is told to stand and given a point and a hand
     (four inputs at the end of the observation: the point from the pelvis in the heading frame, the hand -1 left, 1
