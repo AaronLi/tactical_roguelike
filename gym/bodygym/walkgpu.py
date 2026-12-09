@@ -175,7 +175,7 @@ FRONT, KNEE = 4.0, 0.5
 # trunk's and that arm's posture are free and the palm's distance costs; the fall rule gives way (the head down to 0.4 m,
 # the chest past level) while asked and 1.5 s after, to stand again
 STAGES.append(dict(STAGES[16], name='pick up', armstops=True, pick=True))
-PICK_R, PICK_T, PICK_STAY, PICK_HIGH = 0.06, 12, 0.15, 0.75
+PICK_R, PICK_T, PICK_STAY, PICK_HIGH, PICK_LOW0 = 0.06, 12, 0.15, 0.75, 0.22
 # 20: getting up with a dead limb (as stage 18; four drops in ten have a hurt limb, and half of those limbs have no
 # strength at all: told as 2 on that limb's input). getup13, trained down to 25%, stood 78% of the time with an arm dead
 # and never with a leg dead. Up is still up: on one leg, the dead one hanging
@@ -420,7 +420,7 @@ class WalkGpuEnv:
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
-        self.pick_x0 = z(2); self.pick_depth = z(); self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0  # (asked and picked up, counted since the trainer last read them)
+        self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0  # (asked and picked up, counted since the trainer last read them)
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
         # shooting: a shot asked for, how close it must be (rad), the gun's cycle left (decisions), its recoil
         self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False; self.dry_t = torch.zeros(n, dtype=torch.long, device=dv); self.free_turn = False; self.ready = torch.ones(n, dtype=torch.bool, device=dv); self.tready = torch.zeros(n, dtype=torch.long, device=dv); self.aim_yaw, self.aim_pitch = 1.2, 0.6  # (the most a drawn aim is off the heading, rad: tools narrow it)  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
@@ -498,6 +498,12 @@ class WalkGpuEnv:
         self.pick_near = torch.where(self.pick & (self.pick_d < PICK_R), self.pick_near + 1, torch.zeros_like(self.pick_near))
         got = self.pick & (self.pick_near >= PICK_T); end = got | (self.pick & (self.tpick <= 0))
         self.pick_got = got.float(); self.pick_ok += int(got.sum())
+        # (the low items come down as they are picked up: walk26f, given them on the ground from the start, picked up none, the palm 14 cm
+        # off, and learned nothing from them but the way toward: from PICK_LOW0 up, 2 cm lower each time 4 in 10 of the last 2,000 are got)
+        self.low_ok += int((got & self.pick_islow).sum()); self.low_n += int((end & self.pick_islow).sum())
+        if self.low_n >= 2000 and not self.hold:
+            if self.low_ok > 0.4 * self.low_n: self.pick_low = max(0.04, self.pick_low - 0.02)
+            self.low_n = self.low_ok = 0
         self.pick = self.pick & ~end; self.pick_grace = torch.where(end, 90, self.pick_grace)
         self.depth = torch.where(end, torch.zeros_like(self.depth), torch.where(self.pick, self.pick_depth, self.depth))  # (the crouch held while asked; told to stand after)
         self.tpick = torch.where(end, (120 + 360 * self._rand(n)).long(), self.tpick)  # (2-8 s to the next)
@@ -508,7 +514,8 @@ class WalkGpuEnv:
         if not bool(m.any()): return
         hand = torch.where(self._rand(n) < 0.5, -1.0, 1.0)
         th = (self._rand(n) * 1.7 - 0.3) * hand; r = 0.25 + 0.35 * self._rand(n)   # (from straight ahead, + to the right: 17 degrees across to 80 out to the hand's side)
-        hgt = torch.where(self._rand(n) < 0.6, 0.04 + 0.11 * self._rand(n), 0.15 + 0.95 * self._rand(n))
+        low = self._rand(n) < 0.6; hgt = torch.where(low, self.pick_low + 0.11 * self._rand(n), 0.15 + 0.95 * self._rand(n))
+        self.pick_islow = torch.where(m, low, self.pick_islow)
         self.ask_pick(m, hand, torch.stack([r * th.sin(), hgt, -r * th.cos()], -1))
 
     def _aims(self, idx):
