@@ -175,7 +175,7 @@ FRONT, KNEE = 4.0, 0.5
 # trunk's and that arm's posture are free and the palm's distance costs; the fall rule gives way (the head down to 0.4 m,
 # the chest past level) while asked and 1.5 s after, to stand again
 STAGES.append(dict(STAGES[16], name='pick up', armstops=True, pick=True))
-PICK_R, PICK_T = 0.06, 12
+PICK_R, PICK_T, PICK_STAY = 0.06, 12, 0.15
 # 20: getting up with a dead limb (as stage 18; four drops in ten have a hurt limb, and half of those limbs have no
 # strength at all: told as 2 on that limb's input). getup13, trained down to 25%, stood 78% of the time with an arm dead
 # and never with a leg dead. Up is still up: on one leg, the dead one hanging
@@ -420,7 +420,7 @@ class WalkGpuEnv:
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
-        self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0  # (asked and picked up, counted since the trainer last read them)
+        self.pick_x0 = z(2); self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0  # (asked and picked up, counted since the trainer last read them)
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
         # shooting: a shot asked for, how close it must be (rad), the gun's cycle left (decisions), its recoil
         self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False; self.dry_t = torch.zeros(n, dtype=torch.long, device=dv); self.free_turn = False; self.ready = torch.ones(n, dtype=torch.bool, device=dv); self.tready = torch.zeros(n, dtype=torch.long, device=dv); self.aim_yaw, self.aim_pitch = 1.2, 0.6  # (the most a drawn aim is off the heading, rad: tools narrow it)  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
@@ -484,6 +484,7 @@ class WalkGpuEnv:
         n = self.n; _, yq = self._heading()
         w = self.qpos[:, 0:3] + qrot(yq, loc * torch.tensor([1.0, 0.0, 1.0], device=self.dev))
         w[:, 1] = self._ground(w[:, 0:1], w[:, 2:3])[:, 0] + loc[:, 1]
+        self.pick_x0 = torch.where(m[:, None], self.qpos[:, [0, 2]], self.pick_x0)
         self.pick_p = torch.where(m[:, None], w, self.pick_p); self.pick_hand = torch.where(m, hand, self.pick_hand); self.pick = self.pick | m; self.pick_near = torch.where(m, 0, self.pick_near)
         self.tpick = torch.where(m, (240 + 120 * self._rand(n)).long() if secs is None else torch.full_like(self.tpick, int(secs / DT)), self.tpick)
         self.cmd = torch.where(m[:, None], torch.zeros_like(self.cmd), self.cmd); self.still = torch.where(m, 1.0, self.still); self.lean = torch.where(m, 0.0, self.lean); self.tcmd = torch.where(m, self.tcmd.clamp_min(420), self.tcmd)
@@ -1167,7 +1168,10 @@ class WalkGpuEnv:
             # (walk26, at 2 a metre and 6 for the item: the palm 14 cm nearer in 38 minutes and no nearer in the next 20; three times that here,
             # and the pelvis free to move while asked: the fine speed term took 0.86 of its 1 at 0.2 m/s)
             r_fine = r_fine * (1 - pk) + pk
-            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)))
+            # (walk26b walked to the item and bent until the hand, hanging at its side, was near it, the arm never lifted: 16-56 cm short.
+            # It is told to stand: the pelvis more than PICK_STAY from where it was when asked, over the ground, costs)
+            moved = ((qp[:, [0, 2]] - self.pick_x0).norm(dim=-1) - PICK_STAY).clamp(0, 0.5)
+            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved)
             self.pick_got = torch.zeros(n, device=dv)
         # the lean: the chest's up, seen in the heading frame, tilted sideways as told (0: upright); a slope from 0.5 rad off and a width of 8 degrees
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))
