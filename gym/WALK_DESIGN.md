@@ -672,6 +672,21 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     DodgeBall, OpenAI's hide and seek, hybrid PPO).
     walk30 (stage 21, from walk29): the trigger a choice: its output the logit of pulling, drawn in training, over 0 in
     the tools; the old output times 6.8 to start, as likely to pull as it was.
+    The trigger in the tools (and in the game): drawn as training draws it (`env.trig_draw`), not pulled only when over
+    a half. Decisions come at 60 Hz and the gun cycles every 6-8 of them, so a pull 30% likely each step fires nearly
+    every cycle; the 50% rule had hidden a third of walk27's shots (rifle standing 1.53 shots/s by the rule, 3.70 drawn).
+    walk31 (74 min, stopped): fewer requests to pick up (40% of the unarmed never asked, the next 5-12 s after one ends).
+    It did not bring unarmed walking back: told 0.8 m/s, walk27 0.65, walk28 0.46, walk30 0.16, walk31 0.18. The armed,
+    never asked, walked at 98% of the speed told. The cause found: the cost of leaving the place asked from (PICK_STAY)
+    was measured from where the pelvis was the instant of asking, so a walker asked mid-stride paid for its stopping
+    distance; the unarmed learned not to move.
+    walk32 (stage 22, 90 min from walk31): the place to stay is where the walker comes to rest (`pick_wait`), and the
+    jog stage (to 2.5 m/s, the cap raised as 80% of the speed told is held). Measured at the end: unarmed told 0.8 m/s
+    0.46 (told 1.2: 0.50), so half back; armed 0.80 of 0.8 and 1.12-1.15 of 1.2. The jog cap never left 1.33 m/s (0.52
+    of the speed told at the end): told 2.0 the armed make 1.0-1.25 and fall 4-5 times in 12 s, the unarmed 0.44.
+    Pick-ups by height 74/95/91/93% (walk28 51/65/84/90), no falls. Shooting (drawn trigger) rifle standing within 5.7
+    degrees 5.37 shots/s 82% hit, pistol 3.54 and 70%. The sequence (get up, walk, pick up from a table, shoot) 60 of
+    64; hands together in 0.4 s; 23 shots in 5 s, 6 within 3 degrees. Not jogging, and the unarmed still slow: open.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
