@@ -191,7 +191,7 @@ LOOK, LOOK_YAW, LOOK_PITCH = 1.5, 1.0, 0.9  # (0.4 to walk32: the head stayed 40
 # decision with no shot asked, 10.7 with). Without it being armed was worth 7 a decision more for the rest of the run, so a pick-up
 # was worth far more than its 20, and the unarmed walked crouched and slow, ready for one: told 0.8 m/s, 0.65 before pistols were
 # handed out (walk27), 0.46 after (walk28), and 0.44-0.47 at every speed told from 0.8 up through walk31 and walk32.
-UNARMED = 7.0
+UNARMED = 0.0  # (7 in walk33: the unarmed no faster, 0.50 m/s told 0.8, and with nothing to gain they stopped picking up from low down: the ground 74% to 5%, 15-50 cm 95% to 49%)
 # 20: getting up with a dead limb (as stage 18; four drops in ten have a hurt limb, and half of those limbs have no
 # strength at all: told as 2 on that limb's input). getup13, trained down to 25%, stood 78% of the time with an arm dead
 # and never with a leg dead. Up is still up: on one leg, the dead one hanging
@@ -209,6 +209,14 @@ STAGES.append(dict(STAGES[19], name='pick up, the trigger a choice', trigp=True)
 # shot asked for.
 JOG0 = 1.2
 STAGES.append(dict(STAGES[21], name='jog', jog=2.5))
+# 23: reaching nearby, in place of picking up from anywhere (the low items, which need the crouch, are another model's): a hand
+# told to a point within the arm's reach with no crouch, of two kinds. On the body (pick_body): fixed to the pelvis or the chest
+# and carried with it (a holster on the hip or the thigh, a pouch on the belt or the chest, the small of the back); nothing else
+# told changes, so it is done at a walk, 2-4 s for it. In the world, as before but 0.5 m up or more: told to stand. The unarmed
+# are asked either, with either hand; a pistol's holder a point on the body with the left hand, which is let go of the gun
+# when asked and brought back to it after (the hands joined as after a pick-up). A point reached by an unarmed right hand is a
+# pistol in it half the time, as before: the draw from a holster.
+STAGES.append(dict(STAGES[22], name='reach nearby', near=True))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -449,6 +457,7 @@ class WalkGpuEnv:
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
+        self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0
         self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
         self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0; self.look_deg = 0.0; self.trig_draw = True; self.pick_wait = torch.zeros(n, dtype=torch.bool, device=dv); self.jog_level = 0.0; self.jog_e = 0.0; self.jog_c = 0; self.jog_ratio = 0.0  # (asked and picked up, counted since the trainer last read them)
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
@@ -519,7 +528,7 @@ class WalkGpuEnv:
         n = self.n; _, yq = self._heading()
         w = self.qpos[:, 0:3] + qrot(yq, loc * torch.tensor([1.0, 0.0, 1.0], device=self.dev))
         w[:, 1] = self._ground(w[:, 0:1], w[:, 2:3])[:, 0] + loc[:, 1]
-        self.pick_x0 = torch.where(m[:, None], self.qpos[:, [0, 2]], self.pick_x0); self.pick_wait = self.pick_wait | m
+        self.pick_x0 = torch.where(m[:, None], self.qpos[:, [0, 2]], self.pick_x0); self.pick_wait = self.pick_wait | m; self.pick_body = self.pick_body & ~m
         # (a crouch told with it, as the game does: none for an item PICK_HIGH up or more, the deepest for one on the ground)
         self.pick_depth = torch.where(m, ((PICK_HIGH - loc[:, 1]) / (PICK_HIGH - 0.15)).clamp(0, 1), self.pick_depth); self.depth = torch.where(m, self.pick_depth, self.depth)
         self.pick_p = torch.where(m[:, None], w, self.pick_p); self.pick_hand = torch.where(m, hand, self.pick_hand); self.pick = self.pick | m; self.pick_near = torch.where(m, 0, self.pick_near)
@@ -527,12 +536,35 @@ class WalkGpuEnv:
         self.cmd = torch.where(m[:, None], torch.zeros_like(self.cmd), self.cmd); self.still = torch.where(m, 1.0, self.still); self.lean = torch.where(m, 0.0, self.lean); self.tcmd = torch.where(m, self.tcmd.clamp_min(420), self.tcmd)
         self.pick_n += int(m.sum())
 
+    def _body_pts(self):
+        """The points on the body asked for, where they are now."""
+        ar = torch.arange(self.n, device=self.dev); b = torch.where(self.pick_anchor > 0, self.bid['chest'], self.bid['pelvis'])
+        self.pick_p = torch.where((self.pick & self.pick_body)[:, None], self.xpos[ar, b] + qrot(self.xquat[ar, b], self.pick_off), self.pick_p)
+
+    def ask_reach(self, m, hand, anchor, off, secs=None):
+        """These walkers (a mask) told to put a hand (-1 left, 1 right) on a point of their own body: anchor 0 the pelvis, 1 the
+        chest; off the point in that body's frame (x right, y up, -z ahead). Nothing else they are told changes. A pistol's
+        holder's left hand is let go of the gun (and is to come back to it when the request ends, _picks)."""
+        n = self.n
+        self.pick_body = self.pick_body | m; self.pick_wait = self.pick_wait & ~m; self.pick_islow = self.pick_islow & ~m
+        self.pick_off = torch.where(m[:, None], off, self.pick_off); self.pick_anchor = torch.where(m, anchor, self.pick_anchor)
+        self.pick_depth = torch.where(m, torch.zeros_like(self.pick_depth), self.pick_depth)
+        self.pick_hand = torch.where(m, hand, self.pick_hand); self.pick = self.pick | m; self.pick_near = torch.where(m, 0, self.pick_near)
+        self.tpick = torch.where(m, (120 + 120 * self._rand(n)).long() if secs is None else torch.full_like(self.tpick, int(secs / DT)), self.tpick)
+        let = m & self.armed
+        if bool(let.any()):
+            e = self.eq.clone(); e[let, 1] = 0; self.eq[:] = e; self.draw = self.draw & ~let
+        self.pick_n += int(m.sum()); self.reach_n += int(m.sum()); self._body_pts()
+
     def _picks(self):
         """Picking up: the item taken when the palm has been on it PICK_T decisions, the request dropped when its time is out; new requests."""
         n = self.n; self.tpick -= 1; self.pick_grace = (self.pick_grace - 1).clamp_min(0)
         self.pick_near = torch.where(self.pick & (self.pick_d < PICK_R), self.pick_near + 1, torch.zeros_like(self.pick_near))
         got = self.pick & (self.pick_near >= PICK_T); end = got | (self.pick & (self.tpick <= 0))
-        self.pick_got = got.float(); self.pick_ok += int(got.sum())
+        self.pick_got = got.float(); self.pick_ok += int(got.sum()); self.reach_ok += int((got & self.pick_body).sum())
+        back = end & self.pick_body & self.armed & self.pistol  # (the hand that left the pistol: back to it)
+        if bool(back.any()): self.draw = self.draw | back; self.draw_n += int(back.sum())
+        wend = end & ~self.pick_body
         if self.pick_auto and self.pick_arms and self.st.get('shoot'):  # (a pistol picked up)
             take = got & (self.pick_hand > 0) & ~self.armed & (self._rand(n) < 0.5)
             if bool(take.any()): self._take(take.nonzero().squeeze(-1))
@@ -548,20 +580,31 @@ class WalkGpuEnv:
         if self.low_n >= 2000 and not self.hold:
             if self.low_ok > 0.4 * self.low_n: self.pick_low = max(0.04, self.pick_low - 0.02)
             self.low_n = self.low_ok = 0
-        self.pick = self.pick & ~end; self.pick_grace = torch.where(end, 90, self.pick_grace)
-        self.depth = torch.where(end, torch.zeros_like(self.depth), torch.where(self.pick, self.pick_depth, self.depth))  # (the crouch held while asked; told to stand after)
+        self.pick = self.pick & ~end; self.pick_grace = torch.where(wend, 90, self.pick_grace); wp = self.pick & ~self.pick_body
+        self.depth = torch.where(wend, torch.zeros_like(self.depth), torch.where(wp, self.pick_depth, self.depth))  # (the crouch held while asked; told to stand after)
         self.tpick = torch.where(end, (300 + 420 * self._rand(n)).long(), self.tpick)  # (5-12 s to the next)
-        self.tcmd = torch.where(end, self.tcmd.clamp_max(90), self.tcmd)
+        self.tcmd = torch.where(wend, self.tcmd.clamp_max(90), self.tcmd)
         if not self.pick_auto: return
-        m = ~self.pick & ~end & (self.tpick <= 0) & ~self.armed & (self.pick_grace <= 0)
+        near = bool(self.st.get('near'))
+        can = ~self.armed | ((self.pistol & (self.eq[:, 1] > 0) & ~self.draw) if near else False)
+        m = ~self.pick & ~end & (self.tpick <= 0) & can & (self.pick_grace <= 0)
         self.tpick = torch.where(~self.pick & ~m & (self.tpick <= 0), 120, self.tpick)  # (the armed: asked nothing)
         if not bool(m.any()): return
-        hand = torch.where(self._rand(n) < 0.5, -1.0, 1.0)
+        hand = torch.where((self._rand(n) < 0.5) | self.armed, -1.0, 1.0)
+        if near:
+            body = m & (self.armed | (self._rand(n) < 0.5)); anchor = (self._rand(n) < 0.5).long()
+            # (round the body from 30 degrees across the front to the hand's side and behind: to 170 degrees at the pelvis, 100 at the
+            # chest; 16-24 cm from its axis; from mid thigh to the belt, or the chest's height)
+            a = (self._rand(n) * torch.where(anchor > 0, 130.0, 200.0) - 30.0) * (math.pi / 180) * hand; rr = 0.16 + 0.08 * self._rand(n)
+            y = torch.where(anchor > 0, -0.05 + 0.3 * self._rand(n), -0.22 + 0.34 * self._rand(n))
+            if bool(body.any()): self.ask_reach(body, hand, anchor, torch.stack([rr * a.sin(), y, -rr * a.cos()], -1))
+            m = m & ~body
+            if not bool(m.any()): return
         # (walk27 on: wider. walk26f got 1 of 9 at the ends of its reach and by the chest: from 46 degrees across the body to 80 out to
         # the hand's side; 0.25-0.65 m off, three in ten of them in the far 15 cm; half of the others up to 1.35 m, and from chest
         # height (0.9 m up) as near as 0.2 m, 5 cm off the chest)
         th = (self._rand(n) * 2.2 - 0.8) * hand; r = torch.where(self._rand(n) < 0.3, 0.5 + 0.15 * self._rand(n), 0.25 + 0.4 * self._rand(n))   # (from straight ahead, + to the right)
-        low = self._rand(n) < 0.5; hgt = torch.where(low, self.pick_low + 0.11 * self._rand(n), 0.15 + 1.2 * self._rand(n))
+        low = (self._rand(n) < 0.5) & (not near); hgt = torch.where(low, self.pick_low + 0.11 * self._rand(n), (0.5 + 0.85 * self._rand(n)) if near else (0.15 + 1.2 * self._rand(n)))
         r = torch.where((hgt > 0.9) & (self._rand(n) < 0.35), 0.2 + 0.1 * self._rand(n), r)
         self.pick_islow = torch.where(m, low, self.pick_islow)
         self.ask_pick(m, hand, torch.stack([r * th.sin(), hgt, -r * th.cos()], -1))
@@ -751,14 +794,14 @@ class WalkGpuEnv:
         self.fresh[idx] = True
         for kk in self.MS: self.ms[kk][idx] = 0
         self._aims(idx)
-        self.pick[idx] = False; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.draw[idx] = False
+        self.pick[idx] = False; self.pick_body[idx] = False; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.draw[idx] = False
         # (walk31 on: four in ten of the unarmed are asked nothing all episode, the others every 5-12 s, not 2-8: asked that often, and
         # told to stand each time, the unarmed all but stopped walking: told 0.8 m/s on the flat, walk28 went 0.46 and walk30 0.16)
         self.tpick[idx] = torch.where(self._rand(k) < 0.4, torch.full((k,), 10 ** 9, device=dv), (60 + 300 * self._rand(k)).long())
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1255,7 +1298,7 @@ class WalkGpuEnv:
         r_shot = r_shot + W['trig'] * used[:, self.AJ] * torch.where(self.want & (e_shot < self.tol), 1.0, -1.0) * armed * float(shoot)
         _, gpel = self._scan_ground() if self.terrain else (None, torch.zeros(n, device=dv))
         head = self.xpos[:, self.bid['neck'], 1] + 0.19 - gpel  # (above the ground under the pelvis)
-        pk = self.pick.float(); loose = self.pick | (self.pick_grace > 0)
+        pk = self.pick.float(); pw = self.pick & ~self.pick_body; pkw = pw.float(); loose = pw | (self.pick_grace > 0)
         fell = (head < torch.where(loose, 0.4, 0.75)) | (chest_up < torch.where(loose, -0.3, 0.3))
         # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
         herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND - 0.04 * self._jog()).clamp_min(0)
@@ -1268,10 +1311,11 @@ class WalkGpuEnv:
                 self.jog_e = 0.0; self.jog_c = 0
         # (asked to pick up: lower than told is as good, down to 0.25 m. At the deepest crouch told, the pelvis at 0.52 m, the shoulder is
         # still 0.69 m above an item on the ground with the trunk bent 60 degrees, the arm 0.66 m: walk26d stayed 24 cm short of every one)
-        if self.st.get('pick'): herr = torch.where(self.pick & (qp[:, 1] - gpel > 0.25), (qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth) - H_BAND).clamp_min(0), herr)
+        if self.st.get('pick'): herr = torch.where(pw & (qp[:, 1] - gpel > 0.25), (qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth) - H_BAND).clamp_min(0), herr)
         r_height = 0.5 * torch.exp(-herr ** 2 / 0.01) + (1 - herr / 0.4).clamp_min(0)
         r_pick = torch.zeros(n, device=dv)
         if self.st.get('pick'):  # (asked: the stance, the upright chest, the level head free, the palm's distance a cost that ends when it is picked up)
+            self._body_pts()
             d = (self._palm()[torch.arange(n, device=dv), (self.pick_hand > 0).long()] - self.pick_p).norm(dim=-1); self.pick_d = d
             # (the trunk free only as far as the item is low (the crouch told with it): walk26e reached an item at 0.8-1.1 m by tilting the
             # body at it, the upper arm 21 degrees from hanging, and its other arm swung as far as the one asked, 55 degrees)
@@ -1280,7 +1324,7 @@ class WalkGpuEnv:
             p_level = p_level * (1 - fr); p_arch = p_arch * (1 - fr)
             # (walk26, at 2 a metre and 6 for the item: the palm 14 cm nearer in 38 minutes and no nearer in the next 20; three times that here,
             # and the pelvis free to move while asked: the fine speed term took 0.86 of its 1 at 0.2 m/s)
-            r_fine = r_fine * (1 - pk) + pk
+            r_fine = r_fine * (1 - pkw) + pkw  # (a point on the body: the speed told still counts)
             # (walk26b walked to the item and bent until the hand, hanging at its side, was near it, the arm never lifted: 16-56 cm short.
             # It is told to stand: the pelvis more than PICK_STAY from where it was when asked, over the ground, costs)
             # (walk32 on: the place it is to stay is where it has come to rest, under 0.15 m/s, the item carried along with it. Before,
@@ -1293,15 +1337,15 @@ class WalkGpuEnv:
                 pp = self.pick_p.clone(); pp[:, 0] += dxz[:, 0]; pp[:, 2] += dxz[:, 1]; self.pick_p = pp; self.pick_x0 = self.pick_x0 + dxz
             self.pick_wait = wt & ~rest
             moved = ((qp[:, [0, 2]] - self.pick_x0).norm(dim=-1) - PICK_STAY).clamp(0, 0.5) * (~self.pick_wait).float()
-            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved + 3.0 * p_other)
+            r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
             sh = self.xpos[:, [self.bid['uarmL'], self.bid['uarmR']]][torch.arange(n, device=dv), (self.pick_hand > 0).long()]
             r_pick = r_pick - pk * 10.0 * ((sh - self.pick_p).norm(dim=-1) - ARM_REACH).clamp(0, 0.6)
             r_pick = r_pick + 5.0 * self.draw_join - self.draw.float() * 4.0 * self.draw_gap.clamp(max=1.0)
             nk = self.bid['neck']; _, yq = self._heading(); iy = qconj(yq)
             eye = self.xpos[:, nk] + 0.19 * qrot(self.xquat[:, nk], self.ey.expand(n, 3))
             sp = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]); mv = torch.stack([self.cmd[:, 1], torch.zeros_like(sp), -self.cmd[:, 0]], -1)
-            th = torch.where(self.pick[:, None], qrot(iy, self.pick_p - eye), torch.where(self.armed[:, None], qrot(iy, self.aimw), mv))  # (in the heading frame)
-            on = (self.pick | self.armed | ((sp > 0.2) & (self.still < 0.5))).float()
+            th = torch.where(pw[:, None], qrot(iy, self.pick_p - eye), torch.where(self.armed[:, None], qrot(iy, self.aimw), mv))  # (in the heading frame)
+            on = (pw | self.armed | ((sp > 0.2) & (self.still < 0.5))).float()
             ya = torch.atan2(th[:, 0], -th[:, 2]).clamp(-LOOK_YAW, LOOK_YAW); pi_ = torch.atan2(th[:, 1], torch.hypot(th[:, 0], th[:, 2]).clamp_min(1e-6)).clamp(-LOOK_PITCH, LOOK_PITCH)
             tw = qrot(yq, torch.stack([ya.sin() * pi_.cos(), pi_.sin(), -ya.cos() * pi_.cos()], -1))
             la = torch.acos((qrot(self.xquat[:, nk], self.enz.expand(n, 3)) * tw).sum(-1).clamp(-1, 1))
