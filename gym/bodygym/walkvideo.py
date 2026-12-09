@@ -100,7 +100,7 @@ if not tiles and not env.st.get('getup'): env.qpos[:, 0] = 0; env.qpos[:, 2] = 0
 CM = torch.tensor(cmds if cmds else [[v, 0.0, 0.0] for v in speeds], device='cuda')
 def hold():
     env.cmd[:] = CM; env.still[:] = (CM.abs().sum(-1) == 0).float()
-    env.freq[:] = 0.75 + 0.2 * torch.hypot(CM[:, 0], CM[:, 1]) + 0.1 * CM[:, 2].abs(); env.tcmd[:] = 10 ** 6
+    env.freq[:] = env.stride(CM); env.tcmd[:] = 10 ** 6
 TGT = torch.zeros(K, 3, device='cuda'); FACED = torch.full((K,), -1.0, device='cuda'); T_NOW = [0]
 def face():
     """The turn command that brings the heading round to the aim (as the game would turn a suspect to its target)."""
@@ -113,7 +113,7 @@ def face():
     tr = torch.where(err.abs() < 0.05, torch.zeros_like(err), (2.0 * a.face_rate / 1.5 * err).clamp(-a.face_rate, a.face_rate)) * env.armed.float()
     FACED[:] = torch.where((FACED < 0) & (err.abs() < 0.17), torch.full_like(FACED, float(T_NOW[0]) * DT), FACED)
     env.cmd[:, 2] = CM[:, 2] + tr; env.still[:] = (env.cmd.abs().sum(-1) == 0).float()
-    env.freq[:] = 0.75 + 0.2 * torch.hypot(CM[:, 0], CM[:, 1]) + 0.1 * env.cmd[:, 2].abs()
+    env.freq[:] = env.stride(torch.cat([CM[:, :2], env.cmd[:, 2:3]], -1))
 def arm(idx):
     """Each panel's weapon and aim (the aim set off the way it faces now)."""
     if not arms: return

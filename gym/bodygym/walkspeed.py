@@ -12,7 +12,7 @@ rep = lambda xs: torch.tensor(xs, device='cuda').repeat_interleave(n, 0)
 c = rep([[v, sd, 0.0] for _, v, sd, _ in CELLS]); wt = rep([w for *_, w in CELLS]).bool()
 gen = torch.Generator(device='cuda'); gen.manual_seed(5)
 def hold():
-    env.cmd[:] = c; env.still[:] = (c.abs().sum(-1) == 0).float(); env.depth[:] = 0; env.lean[:] = 0; env.tcmd[:] = 10 ** 6; env.freq[:] = 0.75 + 0.2 * c[:, :2].norm(dim=-1); env.taim[:] = 10 ** 6; env.twant[:] = 10 ** 6; env.want[:] = wt & env.armed; env.tol[:] = 0.06
+    env.cmd[:] = c; env.still[:] = (c.abs().sum(-1) == 0).float(); env.depth[:] = 0; env.lean[:] = 0; env.tcmd[:] = 10 ** 6; env.freq[:] = env.stride(c * torch.tensor([1.0, 1.0, 0.0], device=c.device)); env.taim[:] = 10 ** 6; env.twant[:] = 10 ** 6; env.want[:] = wt & env.armed; env.tol[:] = 0.06
 def aims():
     N = env.n; ya = (torch.rand(N, device='cuda', generator=gen) * 2 - 1) * 0.7; pa = (torch.rand(N, device='cuda', generator=gen) * 2 - 1) * 0.17
     env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1))
