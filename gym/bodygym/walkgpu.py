@@ -176,6 +176,13 @@ FRONT, KNEE = 4.0, 0.5
 # the chest past level) while asked and 1.5 s after, to stand again
 STAGES.append(dict(STAGES[16], name='pick up', armstops=True, pick=True))
 PICK_R, PICK_T, PICK_STAY, PICK_HIGH, PICK_LOW0 = 0.06, 12, 0.15, 0.75, 0.22
+# (walk28 on) the shoulder kept within the arm's reach of the item, ARM_REACH m: walk27 stopped at its deepest crouch told (the pelvis
+# at 0.47 m, the trunk upright) with the palm 16 cm above every item under 20 cm, however near. And a pistol picked up: half of
+# the items the right hand picks up are a pistol in that hand from then on, the arms where they were; the left hand is fixed
+# to it (the two-hand hold) once the walker has brought the palm within DRAW_R of the pistol's support point (PSUP, in the
+# pistol's frame: walker_hip.xml psupport). Before, an armed walker always began in the hold, and one handed a pistol at a
+# table held its left arm out and never brought the gun up (demovideo: 0 shots).
+ARM_REACH, DRAW_R, PSUP = 0.6, 0.05, (-0.032, -0.065, -0.03)
 # 20: getting up with a dead limb (as stage 18; four drops in ten have a hurt limb, and half of those limbs have no
 # strength at all: told as 2 on that limb's input). getup13, trained down to 25%, stood 78% of the time with an arm dead
 # and never with a leg dead. Up is still up: on one leg, the dead one hanging
@@ -420,7 +427,8 @@ class WalkGpuEnv:
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
-        self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0  # (asked and picked up, counted since the trainer last read them)
+        self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
+        self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0  # (asked and picked up, counted since the trainer last read them)
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
         # shooting: a shot asked for, how close it must be (rad), the gun's cycle left (decisions), its recoil
         self.tlevel = z(); self.hit_aim = torch.zeros(n, dtype=torch.bool, device=dv); self.hold_tol = False; self.dry_t = torch.zeros(n, dtype=torch.long, device=dv); self.free_turn = False; self.ready = torch.ones(n, dtype=torch.bool, device=dv); self.tready = torch.zeros(n, dtype=torch.long, device=dv); self.aim_yaw, self.aim_pitch = 1.2, 0.6  # (the most a drawn aim is off the heading, rad: tools narrow it)  # (hold_tol: the levels stay put and the tolerance is the one drawn, for tools)
@@ -498,6 +506,15 @@ class WalkGpuEnv:
         self.pick_near = torch.where(self.pick & (self.pick_d < PICK_R), self.pick_near + 1, torch.zeros_like(self.pick_near))
         got = self.pick & (self.pick_near >= PICK_T); end = got | (self.pick & (self.tpick <= 0))
         self.pick_got = got.float(); self.pick_ok += int(got.sum())
+        if self.pick_auto and self.pick_arms and self.st.get('shoot'):  # (a pistol picked up)
+            take = got & (self.pick_hand > 0) & ~self.armed & (self._rand(n) < 0.5)
+            if bool(take.any()): self._take(take.nonzero().squeeze(-1))
+        hl = self.bid['handL']; sup = self.xpos[:, self.pist] + qrot(self.xquat[:, self.pist], torch.tensor(PSUP, device=self.dev).expand(n, 3))
+        gap = (self.xpos[:, hl] + qrot(self.xquat[:, hl], torch.tensor([0.0, -0.035, 0.0], device=self.dev).expand(n, 3)) - sup).norm(dim=-1)
+        join = self.draw & (gap < DRAW_R)
+        if bool(join.any()):
+            e = self.eq.clone(); e[join, 1] = 1; self.eq[:] = e; self.draw_ok += int(join.sum())
+        self.draw = self.draw & ~join; self.draw_join = join.float(); self.draw_gap = torch.where(self.draw, gap, torch.zeros_like(gap))
         # (the low items come down as they are picked up: walk26f, given them on the ground from the start, picked up none, the palm 14 cm
         # off, and learned nothing from them but the way toward: from PICK_LOW0 up, 2 cm lower each time 4 in 10 of the last 2,000 are got)
         self.low_ok += int((got & self.pick_islow).sum()); self.low_n += int((end & self.pick_islow).sum())
@@ -521,6 +538,16 @@ class WalkGpuEnv:
         r = torch.where((hgt > 0.9) & (self._rand(n) < 0.35), 0.2 + 0.1 * self._rand(n), r)
         self.pick_islow = torch.where(m, low, self.pick_islow)
         self.ask_pick(m, hand, torch.stack([r * th.sin(), hgt, -r * th.cos()], -1))
+
+    def _take(self, idx):
+        """These walkers have picked a pistol up: in the right hand from now, the arms where they are, the left hand free (draw)."""
+        k = idx.numel(); kpi = 0.7 + 0.8 * self._rand(k)
+        self.armed[idx] = True; self.pistol[idx] = True; self.gunkg[idx] = kpi
+        bm = self.bmass[idx]; bm[:, self.pist] = kpi; self.bmass[idx] = bm
+        bi = self.binert[idx]; bi[:, self.pist] = self.binert0[self.pist] * (kpi / self.pist_kg0)[:, None]; self.binert[idx] = bi
+        lo, hi = math.log(RECOIL['pistol'][0]), math.log(RECOIL['pistol'][1]); self.recoil[idx] = torch.exp(lo + (hi - lo) * self._rand(k))
+        self.cool[idx] = 0; self.since_shot[idx] = 10 ** 6; self.r_gun[idx] = 0; self.want[idx] = False; self.hit_aim[idx] = False; self.asked[idx] = 0
+        self.draw[idx] = True; self.draw_n += k; self._aims(idx)
 
     def _aims(self, idx):
         """New aim targets for these walkers: a direction in the world, within 70 degrees either side of where the walker
@@ -697,7 +724,7 @@ class WalkGpuEnv:
         self.fresh[idx] = True
         for kk in self.MS: self.ms[kk][idx] = 0
         self._aims(idx)
-        self.pick[idx] = False; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.tpick[idx] = (60 + 300 * self._rand(k)).long()
+        self.pick[idx] = False; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.tpick[idx] = (60 + 300 * self._rand(k)).long(); self.draw[idx] = False
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
@@ -706,15 +733,18 @@ class WalkGpuEnv:
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
 
-    def arm(self, idx, weapon, kg=None, recoil=None):
-        """For tools: these walkers carry 'rifle', 'pistol' or 'none' (its mass; its recoil, the class's own by default)."""
+    def arm(self, idx, weapon, kg=None, recoil=None, hold=True):
+        """For tools: these walkers carry 'rifle', 'pistol' or 'none' (its mass; its recoil, the class's own by default).
+        hold: the arms are put in the gun's hold and the other hand fixed to it, as a reset does; False leaves the arms
+        where they are and the other hand free (a pistol picked up: the hand is fixed to it once the walker brings it there, _picks)."""
         rif, pis = weapon == 'rifle', weapon == 'pistol'
         self.armed[idx] = rif or pis; self.pistol[idx] = pis
         m_ = self.bmass.clone(); m_[idx, self.gun] = (kg or 3.5) if rif else 0.0; m_[idx, self.pist] = (kg or 1.0) if pis else 0.0; self.bmass[:] = m_
-        e = self.eq.clone(); e[idx, 0] = rif; e[idx, 1] = pis and bool(self.st.get('shoot')); self.eq[:] = e
+        e = self.eq.clone(); e[idx, 0] = rif and hold; e[idx, 1] = pis and hold and bool(self.st.get('shoot')); self.eq[:] = e
         self.gunkg[idx] = float(m_[idx, self.gun].max() + m_[idx, self.pist].max()) if (rif or pis) else 0.0
         self.recoil[idx] = (recoil if recoil is not None else dict(rifle=1.8, pistol=1.5).get(weapon, 0.0)) * float(bool(self.st.get('shoot')))
-        if rif or pis:  # (in the hold, where the stage has one)
+        self.draw[idx] = bool(pis and not hold)
+        if (rif or pis) and hold:  # (in the hold, where the stage has one)
             hold = SHOULDERED if rif and self.st.get('shoulder') else PISTOL_HOLD if pis and self.st.get('shoot') else None
             if hold:
                 qn = self.qpos.clone()
@@ -1196,6 +1226,9 @@ class WalkGpuEnv:
             # It is told to stand: the pelvis more than PICK_STAY from where it was when asked, over the ground, costs)
             moved = ((qp[:, [0, 2]] - self.pick_x0).norm(dim=-1) - PICK_STAY).clamp(0, 0.5)
             r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved + 3.0 * p_other)
+            sh = self.xpos[:, [self.bid['uarmL'], self.bid['uarmR']]][torch.arange(n, device=dv), (self.pick_hand > 0).long()]
+            r_pick = r_pick - pk * 10.0 * ((sh - self.pick_p).norm(dim=-1) - ARM_REACH).clamp(0, 0.6)
+            r_pick = r_pick + 5.0 * self.draw_join - self.draw.float() * 4.0 * self.draw_gap.clamp(max=1.0)
             self.pick_got = torch.zeros(n, device=dv)
         # the lean: the chest's up, seen in the heading frame, tilted sideways as told (0: upright); a slope from 0.5 rad off and a width of 8 degrees
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))

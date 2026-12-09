@@ -1,6 +1,6 @@
 """One clip of the lot: a body dropped limp gets up (the get-up model), is handed to the walker once it has stood a
 second, walks 2.6 m to a table (drawn, not felt), picks a pistol up off it (the pick-up command: the item at the table's
-height; the game's part, here the tool's, is to put the pistol in the hand once the palm has been on it), brings it up
+height; the game's part, here the tool's, is to put the pistol in the hand once the palm has been on it, the arms left as they are), brings its other hand to it
 and shoots at a target 30 degrees to its left. --n bodies go through it at once; the first to get through it all is drawn.
     python -m bodygym.demovideo runs/getup13/latest.pt runs/walk26f/latest.pt [--out runs/demo.mp4]   (from gym/)"""
 import argparse, math, os, subprocess
@@ -27,7 +27,7 @@ og = A.reset(); og = A._observe(noise=False); B.reset(); B.arm(list(range(N)), '
 ph = torch.zeros(N, dtype=torch.long, device=dv)   # 0 getting up, 1 standing, 2 walking, 3 stopped, 4 reaching, 5 armed and lowered, 6 shooting, 7 done, 9 failed
 tp = torch.zeros(N, device=dv); stood = torch.zeros(N, device=dv)
 item = torch.zeros(N, 3, device=dv); stop = torch.zeros(N, 3, device=dv); f0 = torch.zeros(N, 3, device=dv); aim = torch.zeros(N, 3, device=dv)
-shots = torch.zeros(N, device=dv); hits = torch.zeros(N, device=dv); why = [''] * N
+tj = torch.full((N,), -1.0, device=dv); shots = torch.zeros(N, device=dv); hits = torch.zeros(N, device=dv); why = [''] * N
 ENZ = torch.tensor([0.0, 0.0, -1.0], device=dv); EX = torch.tensor([1.0, 0.0, 0.0], device=dv)
 REC = []; FR = torch.zeros(N, dtype=torch.bool, device=dv)
 def setph(m, k):
@@ -68,11 +68,14 @@ with torch.no_grad():
         ow, _, done, inf = B.step(aw.actor(nw(ow[:, :sw['obs']])))
         got = (ph == 4) & (B.pick_got > 0)
         if got.any():
-            B.arm(got.nonzero().squeeze(-1).tolist(), 'pistol'); _, yq2 = B._heading()
+            B.arm(got.nonzero().squeeze(-1).tolist(), 'pistol', hold=False); _, yq2 = B._heading()
             aim = torch.where(got[:, None], qrot(yq2, torch.tensor([-math.sin(0.5), 0.0, -math.cos(0.5)], device=dv).expand(N, 3)), aim); setph(got, 5)
+        # (the env fixes the left hand to the pistol once the walker has brought it there; 4 s to do it)
+        slow = (ph == 5) & B.draw & (tp > 4.0)
+        why = [w or ('did not bring its hands together' if bool(slow[i]) else '') for i, w in enumerate(why)]; setph(slow, 9)
         miss = (ph == 4) & ~B.pick & ~got
         why = [w or ('did not pick it up' if bool(miss[i]) else '') for i, w in enumerate(why)]; setph(miss, 9)
-        setph((ph == 5) & (tp > 1.0), 6)
+        tj = torch.where((ph == 5) & ~B.draw & (tj < 0), tp, tj); setph((ph == 5) & ~B.draw & (tp > tj + 0.5), 6)
         m6 = ph == 6; shots += (inf['fire'] & m6).float(); hits += (inf['hit'] & m6).float()
         FR = FR | (inf['fire'] & m6)
         setph(m6 & (tp > 5.0), 7)
@@ -85,6 +88,7 @@ with torch.no_grad():
         if bool(((ph == 7) | (ph == 9)).all()): break
 ok = (ph == 7).nonzero().squeeze(-1).tolist()
 print(f'{N} bodies: through it all {len(ok)}; ' + ', '.join(f'{w}: {why.count(w)}' for w in sorted(set(why)) if w))
+if ok: print('of those, the pistol in both hands after, s (median, slowest)', round(float(tj[ok].median()), 1), round(float(tj[ok].max()), 1))
 if ok: print('of those, shots fired in 4.5 s (median)', float(shots[ok].median()), 'within 3 degrees', float(hits[ok].median()))
 i = ok[0] if ok else int(torch.stack([torch.tensor(max(r[1][j] if r[1][j] != 9 else 0 for r in REC)) for j in range(N)]).argmax())
 last = max(k for k, r in enumerate(REC) if r[1][i] not in (7, 9)) + 30 if not ok else len(REC) - 1

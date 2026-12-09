@@ -648,6 +648,18 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     last 2,000 are got); the places wider (46 degrees across the body to 80 out, to 0.65 m off with three in ten in
     the far 15 cm, up to 1.35 m, by the chest as near as 0.2 m): walk26f picked up 6 of 9 in a tour of ordinary
     places and 1 of 9 at the ends of its reach and by the chest.
+    walk27, stopped at 370 of 540 min: picked up 0% under 15 cm, 55% at 15-50, 88% at 50-80, 96% at 80-110 cm (walk26f:
+    0, 53, 79, 58), no falls in 3,072; the low items never came down from 20 cm (12-24% of them got, 40% wanted). By
+    height and distance out: 82-87% at 30-40 cm, 20-26% at 20-30 cm, none under 20 cm, the same at 15-30, 30-45 and
+    45-65 cm out; the palm is 16 cm above the item, the pelvis at 0.47 m (the deepest crouch told) and the head at
+    0.95 m: it stops at the crouch it knows with the trunk upright. The whole sequence (demovideo, getup13 + walk27):
+    the pistol picked up off the table by 63 of 64. But the tool had been putting the arms in the two-hand hold the
+    instant it armed the walker (a snap in the clip); with the arms left where they were the walker held its left arm
+    out, never brought the gun up and fired nothing: an armed walker had always begun in the hold.
+    walk28 (from walk27): the shoulder kept within the arm's reach (0.6 m) of the item, 10 a metre past it while
+    asked; and half of what the right hand picks up is a pistol in that hand from then on, the left hand fixed to it
+    only once the walker has brought the palm within 5 cm of the pistol's support point (4 a metre of that gap, 5 when
+    they meet).
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
