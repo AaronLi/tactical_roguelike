@@ -53,6 +53,7 @@ ap.add_argument('--face-rate', type=float, default=1.5, help='--face: the most t
 ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears on the chest (WalkGpuEnv stock, a trial)")
 ap.add_argument('--picks', default='', help='hand:right:up:ahead a panel (L or R; metres from the pelvis, above the ground): told to pick up from there (a yellow ball) at 1 s and every 7 s after, 5 s to do it (a checkpoint of stage 19 on)')
 ap.add_argument('--pick-every', type=float, default=7.0, help='--picks: seconds between requests (each has that less half a second, 5 at most); a panel may list several places, / between, asked in turn')
+ap.add_argument('--cover', default='', help='with --arms, a checkpoint of stage 26: left, right (a corner open on that side), low (a low wall) or none a panel: the cover drawn across the line to the threat, seen from behind; a shot asked for (out to shoot) from 1 s to 4 s of every 5, hidden otherwise; the lean and crouch told as training tells them')
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
@@ -71,7 +72,8 @@ arms = [(x.split(':') + ['0', '0'])[:3] + x.split(':')[3:4] + [''] * (len(x.spli
 leans = [float(x) for x in a.leans.split(',')] if a.leans else []
 weak = [(w.split(':') + ['0'])[:4] for w in a.weak.split(',')] if a.weak else []
 picks = [[y.split(':') for y in x.split('/')] for x in a.picks.split(',')] if a.picks else []
-K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans), len(weak), len(picks))
+covers = a.cover.split(',') if a.cover else []
+K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans), len(weak), len(picks), len(covers))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
@@ -123,8 +125,14 @@ def arm(idx):
         _, yq = env._heading()
         env.aimw[i] = qrot(yq[i:i + 1], torch.tensor([[math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)]], device='cuda'))[0]
         TGT[i] = env.aimw[i]
+    if covers:  # (each panel's cover, set against its aim)
+        ii = torch.tensor(list(idx), device='cuda', dtype=torch.long)
+        if ii.numel():
+            env._cover_new(ii)
+            env.cov_kind[ii] = torch.tensor([dict(left=1, right=1, low=2, none=0)[covers[i]] for i in ii.tolist()], device='cuda')
+            sd = torch.tensor([-1.0 if covers[i] == 'left' else 1.0 for i in ii.tolist()], device='cuda'); env.cov_edge[ii] = env.cov_edge[ii].abs() * sd; env.cov_side[ii] = sd
     env.taim[:] = 10 ** 6
-hold(); arm(range(K))
+hold(); arm(range(K)); EXPO = [[0.0, 0, 0.0, 0, 0] for _ in range(K)]
 if a.face and arms: face()
 obs = env._observe(noise=False)
 T = int(a.seconds / DT)
@@ -135,9 +143,9 @@ LIVE = []; STR = [1.0] * K; FELL = [None] * K; MOVE = 1.0; RG = torch.Generator(
 with torch.no_grad():
     for t in range(T):
         if t == 0: print('crouch depth and lean each panel was left with from its reset (now set to 0 unless told):', [round(float(x), 2) for x in env.depth], [round(float(x), 2) for x in env.lean])
-        env.depth[:] = torch.tensor(depths, device='cuda') if depths else 0.0
+        if not covers: env.depth[:] = torch.tensor(depths, device='cuda') if depths else 0.0
         if picks: env.depth[:] = torch.where(env.pick, env.pick_depth, env.depth)  # (the crouch told with a low item)
-        if not leans: env.lean[:] = 0.0
+        if not leans and not covers: env.lean[:] = 0.0
         if leans: env.lean[:] = torch.tensor(leans, device='cuda') * (1.0 if not a.corner or 30 <= t % 300 < 258 else 0.0)
         T_NOW[0] = t
         for i, (wp_, pc, at, ov) in enumerate(weak):
@@ -189,11 +197,18 @@ with torch.no_grad():
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
         if picks and t >= 60 and (t - 60) % int(a.pick_every / DT) == 0:
             pn = [h[((t - 60) // int(a.pick_every / DT)) % len(h)] for h in picks]
-            env.ask_pick(torch.ones(K, dtype=torch.bool, device='cuda'), torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in pn], device='cuda'), torch.tensor([[float(h[1]), float(h[2]), -float(h[3])] for h in pn], device='cuda'), secs=min(5.0, a.pick_every - 0.5))
+            hd = torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in pn], device='cuda'); onb = torch.tensor([h[1] in ('P', 'C') for h in pn], device='cuda')
+            if bool((~onb).any()): env.ask_pick(~onb, hd, torch.tensor([[0.0, 1.0, -0.3] if h[1] in ('P', 'C') else [float(h[1]), float(h[2]), -float(h[3])] for h in pn], device='cuda'), secs=min(5.0, a.pick_every - 0.5))
+            if bool(onb.any()):  # (hand:P|C:right:up:ahead: a point on the pelvis or the chest, in its frame)
+                env.ask_reach(onb, hd, torch.tensor([1 if h[1] == 'C' else 0 for h in pn], device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])] if h[1] in ('P', 'C') else [0.0, 0.0, 0.0] for h in pn], device='cuda'), secs=min(4.0, a.pick_every - 0.5))
             obs = env._observe(noise=False)
+        if covers: env._cover_tell()
         CMD_IN, DEP_IN, LEAN_IN, WANT_IN = env.cmd.clone(), env.depth.clone(), env.lean.clone(), env.want.clone()  # (what it is told this decision: the labels)
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
         if shoot: fired |= info['fire']
+        if covers:
+            for i in range(K):
+                e = EXPO[i]; w_ = bool(WANT_IN[i]); e[0 if not w_ else 2] += float(env.cov_expo[i]); e[1 if not w_ else 3] += 1; e[4] += int(w_ and bool(env.cov_clear[i]))
         if picks:
             for i in range(K): GOT[i] += int(env.pick_got[i])
             if t % 2 == 0: PK.append((env.pick.cpu().numpy().copy(), env.pick_p.cpu().numpy().copy()))
@@ -258,7 +273,14 @@ for f, q in enumerate(qs):
             w = arms[i][0]
             for g, b in ((gun_g, "rifle"), (pist_g, "pistol")):
                 m.geom_rgba[g] = [0.12, 0.12, 0.14, 1.0 if w == b else 0.0]; m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
-        r.update_scene(d, camera='back' if a.corner else 'side')
+        r.update_scene(d, camera='back' if a.corner or covers else 'side')
+        if covers and int(env.cov_kind[i]) > 0:  # (the cover, and the line to the threat)
+            fo = env.cov_f[i].cpu().numpy().astype(float); oo = env.cov_o[i].cpu().numpy().astype(float); rr = np.array([-fo[2], 0.0, fo[0]]); dd = float(env.cov_d[i]); kd = int(env.cov_kind[i])
+            sd_ = float(env.cov_side[i]); ed = float(env.cov_edge[i]); tp = float(env.cov_top[i])
+            half = np.array([1.0, 1.1, 0.02]) if kd == 1 else np.array([1.5, tp / 2, 0.02])
+            cen = oo + fo * dd + (rr * (ed - sd_ * 1.0) + np.array([0, 1.1, 0]) if kd == 1 else np.array([0, tp / 2, 0]))
+            sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half, cen, np.stack([rr, np.array([0.0, 1.0, 0.0]), fo], 1).flatten(), np.array([0.5, 0.46, 0.4, 0.55], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
         if picks and PK[min(f, len(PK) - 1)][0][i]:  # (the item asked for)
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([0.04, 0, 0]), PK[min(f, len(PK) - 1)][1][i].astype(float), np.eye(3).flatten(), np.array([1, 0.85, 0.2, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.6
@@ -285,6 +307,7 @@ for f, q in enumerate(qs):
 ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
+if covers: print('cover, a panel: seen of it hidden / out to shoot / clear to shoot:', [(round(e[0] / max(e[1], 1), 2), round(e[2] / max(e[3], 1), 2), round(e[4] / max(e[3], 1), 2)) for e in EXPO])
 if weak: print('first fall, a panel (seconds, percent of strength then):', FELL)
 _q = np.stack(qs); _d = np.hypot(np.diff(_q[:, :, 0], axis=0), np.diff(_q[:, :, 2], axis=0)); _d[_d > 0.5] = 0  # (a restart's jump left out)
 print('ground speed over the clip, m/s:', [round(float(x), 2) for x in _d.sum(0) / (len(qs) / 30)])
