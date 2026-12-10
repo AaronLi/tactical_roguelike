@@ -261,6 +261,18 @@ STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5, armed=0.5, take
 # 0.2 rad and the height within 15 cm, and shuffling is free of the fine speed term; what is seen costs twice as much)
 COVER = dict(hide=8.0, peek=4.0, blocked=3.0, lean_free=0.2, h_free=0.12)
 STAGES.append(dict(STAGES[21], name='cover', cover=True, armed=1.0, still=1.0))
+# 27: running, an expert of its own, unarmed (the walking expert stays one: 0.75 of 0.8 m/s, and no walker here has held
+# more than about 1.05 m/s without falling, armed or not, since walk26f: unarmed1 and unarmed2 fell every 20 s told 1.2).
+# The jog stage stretched the walk upward under the walk's own terms. Here 9 in 10 commands on the flat are a run straight
+# ahead, to 3 m/s as the level comes; a runner is paid RUN for each part of the speed told it makes (a straight slope: the
+# walk's speed terms pay nothing 0.5 m/s short, so there was nothing to climb toward), and the terms that hold a walk still
+# are eased the faster it is told (jf, 0 at 1.2 m/s to 1 at 2.5): half the energy's cost and the level head's, 7 parts in 10
+# of the head's steadiness. The level goes up when the runners hold 0.7 of the speed told.
+# (The legs as they are: hip and knee 131 N m, ankle 105, a 74 kg body: 1.8 and 1.4 N m a kg, about what walking takes; a
+# person's jog takes 2-2.5 at the ankle. unarmed2 at 1.5 m/s asked the hip for its limit 19% of the time, the knee and ankle
+# for a quarter of theirs. If the run stops short with the ankle at its limit, the body wants stronger legs.)
+RUN = 2.0
+STAGES.append(dict(STAGES[22], name='run', run=True, jog=3.0, armed=0.0))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -554,7 +566,7 @@ class WalkGpuEnv:
             sd = (self._rand(k) * 2 - 1) * st['side']; tr = (self._rand(k) * 2 - 1) * st['turn']
         jg = torch.zeros(k, dtype=torch.bool, device=self.dev)
         if st.get('jog'):
-            jg = ~still & (self._rand(k) < 0.6) & ((self.kind[idx] == 0) if self.terrain else True)
+            jg = ~still & (self._rand(k) < (0.9 if st.get('run') else 0.6)) & ((self.kind[idx] == 0) if self.terrain else True)
             jv_ = JOG0 + (st['jog'] - JOG0) * (self.jog_level * self._rand(k) + 0.1).clamp(max=1.0)
             v = torch.where(jg, jv_, v); sd = torch.where(jg, torch.zeros_like(sd), sd); tr = torch.where(jg, (self._rand(k) * 2 - 1) * 0.5, tr); dep = torch.where(jg, torch.zeros_like(dep), dep)
         c = torch.stack([v, sd, tr], -1) * (~still)[:, None]
@@ -896,7 +908,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1410,7 +1422,7 @@ class WalkGpuEnv:
             self.jog_e += float((fwd / self.cmd[:, 0].clamp_min(0.1)).clamp(0, 1.2)[jm].sum()); self.jog_c += int(jm.sum())
             if self.jog_c > 2000000:
                 self.jog_ratio = self.jog_e / self.jog_c
-                if not self.hold: self.jog_level = min(1.0, self.jog_level + 0.1) if self.jog_ratio > 0.8 else max(0.0, self.jog_level - 0.05) if self.jog_ratio < 0.6 else self.jog_level
+                if not self.hold: self.jog_level = min(1.0, self.jog_level + 0.1) if self.jog_ratio > (0.7 if self.st.get('run') else 0.8) else max(0.0, self.jog_level - 0.05) if self.jog_ratio < 0.6 else self.jog_level
                 self.jog_e = 0.0; self.jog_c = 0
         # (asked to pick up: lower than told is as good, down to 0.25 m. At the deepest crouch told, the pelvis at 0.52 m, the shoulder is
         # still 0.69 m above an item on the ground with the trunk bent 60 degrees, the arm 0.66 m: walk26d stayed 24 cm short of every one)
@@ -1474,6 +1486,9 @@ class WalkGpuEnv:
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
                - W['legs'] * p_legs - W['pose'] * p_pose - W['twist'] * p_twist - W['arch'] * p_arch + r_gun + r_shot + r_pick)
+        if self.st.get('run'):
+            jf_ = self._jog(); rn = (self.cmd[:, 0] > JOG0).float()
+            rew = rew + rn * RUN * (fwd.clamp_min(0) / self.cmd[:, 0].clamp_min(0.1)).clamp(max=1.0) + jf_ * (0.5 * W['energy'] * self.energy_k * p_energy + 0.7 * W['head'] * p_head + 0.5 * W['level'] * p_level)
         r_cover = torch.zeros(n, device=dv)
         if self.st.get('cover'):
             has = ((self.cov_kind > 0) & self.armed).float(); wf = self.want.float()
