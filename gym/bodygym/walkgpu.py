@@ -254,7 +254,12 @@ STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5, armed=0.5, take
 # shot asked, x peek with one; a shot asked and the muzzle or the head behind the cover: blocked, a cost, and a shot fired
 # then is a miss. The lean and crouch told: toward the open side while a shot is asked, none hidden; behind a low wall the
 # crouch that puts the eyes just over it, or the head under it, each off by up to 0.15 either way (so told is not right).
-COVER = dict(hide=4.0, peek=2.0, blocked=1.5)
+# (cover1, 120 min from walk32: nothing learned. At a corner it never came out (clear to shoot 0%): the edge was up to 35 cm past
+# the pelvis and it is told to stand, the lean told its only way out; behind the low wall it shot (98% clear) and did not get
+# down (19% seen hidden). The lean and crouch told were scored as tightly as ever and outweighed what the threat saw.
+# From cover2: the corner's edge 0-15 cm past the pelvis; the low wall 1.0-1.3 m; behind cover the lean told is free within
+# 0.2 rad and the height within 15 cm, and shuffling is free of the fine speed term; what is seen costs twice as much)
+COVER = dict(hide=8.0, peek=4.0, blocked=3.0, lean_free=0.2, h_free=0.12)
 STAGES.append(dict(STAGES[21], name='cover', cover=True, armed=1.0, still=1.0))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
@@ -699,8 +704,8 @@ class WalkGpuEnv:
         k = idx.numel(); a = self.aimw[idx]; f = a * torch.tensor([1.0, 0.0, 1.0], device=self.dev); f = f / f.norm(dim=-1, keepdim=True).clamp_min(1e-6)
         u = self._rand(k); kind = torch.where(u < 0.4, 1, torch.where(u < 0.8, 2, 0)); side = torch.where(self._rand(k) < 0.5, -1.0, 1.0)
         o = self.qpos[idx, 0:3].clone(); o[:, 1] = self._ground(self.qpos[:, 0:1], self.qpos[:, 2:3])[idx, 0]
-        self.cov_kind[idx] = kind; self.cov_side[idx] = side; self.cov_edge[idx] = side * (0.05 + 0.3 * self._rand(k)); self.cov_d[idx] = 0.4 + 0.5 * self._rand(k)
-        self.cov_top[idx] = 1.15 + 0.25 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
+        self.cov_kind[idx] = kind; self.cov_side[idx] = side; self.cov_edge[idx] = side * (0.15 * self._rand(k)); self.cov_d[idx] = 0.4 + 0.5 * self._rand(k)
+        self.cov_top[idx] = 1.0 + 0.3 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
         self.cov_T[idx] = self.qpos[idx, 0:3] + torch.tensor([0.0, 0.35, 0.0], device=self.dev) + a * (6 + 14 * self._rand(k))[:, None]
         self.cov_n[idx] = (self._rand(k, 2) * 2 - 1) * 0.15; self.taim[idx] = (240 + 240 * self._rand(k)).long()  # (the threat stays 4-8 s)
 
@@ -728,7 +733,7 @@ class WalkGpuEnv:
         """The lean and crouch the game gives behind cover: a place to start from."""
         has = (self.cov_kind > 0) & self.armed; corner = has & (self.cov_kind == 1); low = has & (self.cov_kind == 2); w = self.want
         self.lean = torch.where(corner, torch.where(w, self.cov_side * (0.75 + self.cov_n[:, 0] * 1.5).clamp(0.3, 1.0), torch.zeros_like(self.lean)), torch.where(low, torch.zeros_like(self.lean), self.lean))
-        pel = torch.where(w, self.cov_top - 0.45, self.cov_top - 0.75) + self.cov_n[:, 1]
+        pel = torch.where(w, self.cov_top - 0.40, self.cov_top - 0.75) + self.cov_n[:, 1]
         self.depth = torch.where(low, ((H_WALK - pel) / H_DEEP).clamp(0, 1), self.depth)
 
     def _shoulder_err(self):
@@ -1398,7 +1403,8 @@ class WalkGpuEnv:
         pk = self.pick.float(); pw = self.pick & (~self.pick_body | bool(self.st.get('grab'))); pkw = pw.float(); loose = pw | (self.pick_grace > 0)
         fell = (head < torch.where(loose, 0.4, 0.75)) | (chest_up < torch.where(loose, -0.3, 0.3))
         # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
-        herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND - 0.04 * self._jog()).clamp_min(0)
+        covf = ((self.cov_kind > 0) & self.armed).float() if self.st.get('cover') else torch.zeros(n, device=dv)  # (behind cover: what is told is where to start)
+        herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND - 0.04 * self._jog() - COVER['h_free'] * covf).clamp_min(0)
         if self.st.get('jog'):  # (the joggers' speed against the speed told, and the level up or down by it)
             jm = (self.cmd[:, 0] > JOG0 + 0.05) & ~fell
             self.jog_e += float((fwd / self.cmd[:, 0].clamp_min(0.1)).clamp(0, 1.2)[jm].sum()); self.jog_c += int(jm.sum())
@@ -1422,6 +1428,7 @@ class WalkGpuEnv:
             # (walk26, at 2 a metre and 6 for the item: the palm 14 cm nearer in 38 minutes and no nearer in the next 20; three times that here,
             # and the pelvis free to move while asked: the fine speed term took 0.86 of its 1 at 0.2 m/s)
             r_fine = r_fine * (1 - pkw) + pkw  # (a point on the body: the speed told still counts)
+            r_fine = r_fine * (1 - covf) + covf
             # (walk26b walked to the item and bent until the hand, hanging at its side, was near it, the arm never lifted: 16-56 cm short.
             # It is told to stand: the pelvis more than PICK_STAY from where it was when asked, over the ground, costs)
             # (walk32 on: the place it is to stay is where it has come to rest, under 0.15 m/s, the item carried along with it. Before,
@@ -1459,7 +1466,7 @@ class WalkGpuEnv:
             self.pick_got = torch.zeros(n, device=dv)
         # the lean: the chest's up, seen in the heading frame, tilted sideways as told (0: upright); a slope from 0.5 rad off and a width of 8 degrees
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))
-        e_lean = (torch.atan2(cu[:, 0], cu[:, 1]) - LEAN * self.lean).abs()
+        e_lean = ((torch.atan2(cu[:, 0], cu[:, 1]) - LEAN * self.lean).abs() - COVER['lean_free'] * covf).clamp_min(0)
         leans = bool(self.st.get('lean'))
         r_lean = W['lean'] * (0.5 * (1 - e_lean / 0.5).clamp_min(0) + torch.exp(-e_lean ** 2 / 0.02)) * float(leans)
         fr_ = pk * self.pick_depth; r_lean = r_lean * (1 - fr_) + W['lean'] * 1.5 * float(leans) * fr_
