@@ -710,6 +710,22 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     brought back together 50% (87%), the sequence 43 of 64 (20 did not bring the hands together), standing within 5.7
     degrees 53% hit (walk32 70%). The rifle fires more and hits less (5.97 shots/s, 66%). The jog cap 1.33 m/s, 0.62
     of the speed told. Not kept in models/.
+    Experts and a student (2026-12-10; in place of one model taught everything: each run that added or rescored a
+    skill cost another). Experts: armed moving and shooting (walk32); unarmed walking and jogging (stage 22 with
+    `--st armed=0 --picks 0`); a general reach of the unarmed, standing (stage 24); cover, armed and standing (stage
+    26); getting up stays a model of its own. A gun holder's reaches and reloads are to be tuned from the general
+    reach later. The student (`walkdistill.py`, stage 25) copies the expert whose situation it is in, once every
+    expert has met its bar, then is trained on scenarios run as a game would run an enemy. An expert that misses its
+    bar is trained again after the others have had their round. From the papers read (soccer, SimDuoReal, Parkour in
+    the Wild): copying alone loses about a tenth; reward training on the student with the copy kept, its weight by
+    how the student does, gets it back and past the experts; the critic is to be trained first with the policy held;
+    each expert is to be trained on from the states the others leave it in.
+    unarmed1 (90 min from the 20 minute trial): told 0.8 m/s 0.76, told 1.2 1.03 with a fall every 23 s, told 1.5
+    1.06; backwards 0.14 of 0.6; the jog cap still 1.33 m/s (0.70 of the speed told). Bar: 0.7 of 0.8, and no falls
+    at 1.2: missed.
+    reach1 (stage 24, 120 min from walk35, the way covered paid): points on the body within 6 cm 41-55% at the
+    pelvis's front and side, 12% behind, 13-16% at the chest; in the world 50-80 cm 62%, 80-110 cm 80%, under 50 cm
+    none. Missed. Stage 24 is scored as stages 19-22 were from here.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

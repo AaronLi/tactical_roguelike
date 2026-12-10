@@ -1434,7 +1434,10 @@ class WalkGpuEnv:
                 pp = self.pick_p.clone(); pp[:, 0] += dxz[:, 0]; pp[:, 2] += dxz[:, 1]; self.pick_p = pp; self.pick_x0 = self.pick_x0 + dxz
             self.pick_wait = wt & ~rest
             moved = ((qp[:, [0, 2]] - self.pick_x0).norm(dim=-1) - PICK_STAY).clamp(0, 0.5) * (~self.pick_wait).float()
-            if self.st.get('near'):
+            # (reach1, stage 24 paid by the way covered: nothing picked up under 50 cm (the ground 0%, 15-50 cm 2%; walk32 74%, 95%), 50-110 cm
+            # 62-80% (91-93%). With no cost for being off the point nothing hurries the crouch, and the crouch costs. The expert
+            # that only grabs has no walking for the distance's cost to spoil, so it is scored as stages 19-22 were, from reach2 on)
+            if self.st.get('near') and not self.st.get('grab'):
                 prog = (self.pick_dprev - d).clamp(-0.1, 0.1) * (self.pick & self.pick_prev).float()
                 r_pick = 20.0 * self.pick_got + REACH_PAY * prog - pk * (12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
             else: r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
