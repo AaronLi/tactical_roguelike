@@ -740,6 +740,17 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     7 cm: the head past the edge half the time, clear to shoot 38% (open right 47%, open left 30%). The visibility
     test checked against known points: right. Why it does not come further out is not found; no third round before
     it is.
+    cover2, looked into: the scoring was not why (a clear line paid 2.7 a decision more than a blocked one); the cover
+    could not be used (see COVER): the corner's edge inside the body's width, the low wall under the crouched head.
+    unarmed2's legs at 1.5 m/s: the hip's motor at its limit 19% of the time, the knee and ankle at a quarter of theirs.
+    Stage 27 (running) written, its own expert.
+    reach3 (120 min more from reach2): points on the body within 6 cm 93-100% round the pelvis (front, the hand's side,
+    behind) and at the chest's front and side (not asked: the far side, behind the chest); in the world 50-110 cm
+    95-98%, 15-50 cm 50%, the ground 4% (reach2 here 11-21%). The low items in training stayed at 20-30% from the
+    30th minute of reach2 to the end of reach3. A miss on the ground: down in 1.3 s, the pelvis at 0.45 m, the palm
+    held 7 cm off (5 cm above, 5-6 to the side) to the end. walk32, measured again beside it: the ground 75%, 15-50 cm
+    95%, 50-110 cm 92-93%. The expert that only grabs learned the body's points and lost the ground walk32 had; why is
+    not found (what differs: half its requests are points on the body, and it is asked again 2-5 s after each).
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
