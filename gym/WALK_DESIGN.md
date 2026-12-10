@@ -726,6 +726,14 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     reach1 (stage 24, 120 min from walk35, the way covered paid): points on the body within 6 cm 41-55% at the
     pelvis's front and side, 12% behind, 13-16% at the chest; in the world 50-80 cm 62%, 80-110 cm 80%, under 50 cm
     none. Missed. Stage 24 is scored as stages 19-22 were from here.
+    cover1 (stage 26, 120 min from walk32): nothing learned (seen hidden 14%, out to shoot 27%, clear to shoot 51%,
+    as at the start): never out at a corner, never down behind the low wall. The stage reworked (see COVER).
+    unarmed2 (90 min more): as unarmed1 (told 0.8 m/s 0.75; told 1.2 1.04, a fall every 20 s; backwards 0.32 of 0.6).
+    About 1.05 m/s is as fast as any walker here has gone without falling, armed or not, since walk26f: a limit of the
+    body or of how the gait is set, not looked into yet.
+    reach2 (stage 24, 120 min from walk32, the palm's distance a cost again): points on the body within 6 cm 68%
+    (the pelvis 73-85% front and side, 37% behind; the chest 50-75%), within 10 cm 91-98%; in the world 50-110 cm
+    90%, 15-50 cm 66%, the ground 21% (the low items came down to 4 cm in the run). Close; the ground short.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
