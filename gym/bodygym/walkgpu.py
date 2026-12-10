@@ -681,6 +681,8 @@ class WalkGpuEnv:
         # height (0.9 m up) as near as 0.2 m, 5 cm off the chest)
         th = (self._rand(n) * 2.2 - 0.8) * hand; r = torch.where(self._rand(n) < 0.3, 0.5 + 0.15 * self._rand(n), 0.25 + 0.4 * self._rand(n))   # (from straight ahead, + to the right)
         high = near and not grab; low = (self._rand(n) < 0.5) & (not high); hgt = torch.where(low, self.pick_low + 0.11 * self._rand(n), (0.5 + 0.85 * self._rand(n)) if high else (0.15 + 1.2 * self._rand(n)))
+        if grab:  # (reach4: with the low items down at 4 cm, 15-50 cm was 7 in 100 requests: half of the low ones from where they are up to 40 cm)
+            hgt = torch.where(low & (self._rand(n) < 0.5), self.pick_low + (0.4 - self.pick_low) * self._rand(n), hgt)
         r = torch.where((hgt > 0.9) & (self._rand(n) < 0.35), 0.2 + 0.1 * self._rand(n), r)
         self.pick_islow = torch.where(m, low, self.pick_islow)
         self.ask_pick(m, hand, torch.stack([r * th.sin(), hgt, -r * th.cos()], -1))
@@ -1469,6 +1471,11 @@ class WalkGpuEnv:
             if self.st.get('near') and not self.st.get('grab'):
                 prog = (self.pick_dprev - d).clamp(-0.1, 0.1) * (self.pick & self.pick_prev).float()
                 r_pick = 20.0 * self.pick_got + REACH_PAY * prog - pk * (12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
+            elif self.st.get('grab'):
+                # (reach4: a request only ever costs, and nothing but being on the point ends the cost: the way there (4 a metre), the
+                # approach (15 cm wide), a last pull narrower than the 6 cm it is picked up within (4 cm: the palm to settle at 2-3 cm,
+                # not on the edge, where reach3's sat at 4-5 cm on the body and 7 on the ground), and 1 while it is outside that 6 cm)
+                r_pick = 20.0 * self.pick_got - pk * (4.0 * d.clamp(max=1.0) + 1.5 * (1 - torch.exp(-(d / 0.15) ** 2)) + 1.5 * (1 - torch.exp(-(d / 0.04) ** 2)) + 1.0 * (d > torch.where(self.pick_body, self.reach_r, PICK_R)).float() + 12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
             else: r_pick = 20.0 * self.pick_got - pk * (6.0 * d.clamp(max=1.0) + 2.0 * (1 - torch.exp(-d ** 2 / 0.01)) + 12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
             self.pick_dprev = d; self.pick_prev = self.pick.clone()
             sh = self.xpos[:, [self.bid['uarmL'], self.bid['uarmR']]][torch.arange(n, device=dv), (self.pick_hand > 0).long()]
@@ -1490,9 +1497,16 @@ class WalkGpuEnv:
         cu = qrot(qconj(self._heading()[1]), qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3)))
         e_lean = ((torch.atan2(cu[:, 0], cu[:, 1]) - LEAN * self.lean).abs() - COVER['lean_free'] * covf).clamp_min(0)
         leans = bool(self.st.get('lean'))
+        # (reach3, looked into: a low request was worth more unfinished than finished. The stance's height pays (1 + 3 x the crouch
+        # told) times over, 6 a decision at the full crouch against 1.5 standing, and the crouch is told only while asked: a walker
+        # down by an item on the ground, its palm 7 cm off, got 8.25 a decision, and 6.1 standing before and after: 2.1 a decision
+        # more for as long as it did not pick up, some 380 over 3 s against the 20 for picking up. 8 misses in 10 never had the palm
+        # inside the 6 cm. The same in walk33 (the ground 74% to 5%); walk32 picked up for the pistol it was handed. From reach4, in
+        # the stage that only grabs: while asked and through the grace after, the height counts once)
+        hk = (1 + 3.0 * self.depth * float(leans)) if not self.st.get('grab') else torch.where(loose, torch.ones_like(self.depth), 1 + 3.0 * self.depth * float(leans))
         r_lean = W['lean'] * (0.5 * (1 - e_lean / 0.5).clamp_min(0) + torch.exp(-e_lean ** 2 / 0.02)) * float(leans)
         fr_ = pk * self.pick_depth; r_lean = r_lean * (1 - fr_) + W['lean'] * 1.5 * float(leans) * fr_
-        rew = ((1 + 3.0 * self.depth * float(leans)) * W['height'] * r_height + r_lean + W['vel'] * r_vel + W['vel_fine'] * r_fine + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
+        rew = (hk * W['height'] * r_height + r_lean + W['vel'] * r_vel + W['vel_fine'] * r_fine + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
                - W['legs'] * p_legs - W['pose'] * p_pose - W['twist'] * p_twist - W['arch'] * p_arch + r_gun + r_shot + r_pick)
@@ -1506,7 +1520,7 @@ class WalkGpuEnv:
             rew = rew + r_cover; cl = self.cov_log; cl[:] = [x * 0.999 for x in cl]  # (the log's: about the last 1,000 decisions)
             cl[0] += float((has * (1 - wf) * self.cov_expo).sum()); cl[1] += float((has * (1 - wf)).sum()); cl[2] += float((has * wf * self.cov_expo).sum()); cl[3] += float((has * wf).sum()); cl[4] += float((has * wf * self.cov_clear.float()).sum())
         if getattr(self, 'debug', False):  # (for tools: each term as it enters the reward)
-            self.dbg = dict(height=(1 + 3.0 * self.depth * float(leans)) * W['height'] * r_height, lean=r_lean, vel=W['vel'] * r_vel, fine=W['vel_fine'] * r_fine, turn=W['turn'] * r_turn, upright=W['upright'] * r_up, clock=W['clock'] * r_clock,
+            self.dbg = dict(height=hk * W['height'] * r_height, lean=r_lean, vel=W['vel'] * r_vel, fine=W['vel_fine'] * r_fine, turn=W['turn'] * r_turn, upright=W['upright'] * r_up, clock=W['clock'] * r_clock,
                             slip=-W['slip'] * p_slip, clear=-W['clear'] * p_clear, smooth=-W['smooth'] * p_smooth, limits=-W['limits'] * p_lim, energy=-W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy,
                             head=-W['head'] * p_head, angmom=-W['angmom'] * p_angmom, support=-W['support'] * p_support, level=-W['level'] * p_level, legs=-W['legs'] * p_legs, pose=-W['pose'] * p_pose, twist=-W['twist'] * p_twist,
                             arch=-W['arch'] * p_arch, gun=r_gun + r_shot, pick=r_pick, cover=r_cover, total=rew)

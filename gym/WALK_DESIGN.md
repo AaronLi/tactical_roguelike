@@ -751,6 +751,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     held 7 cm off (5 cm above, 5-6 to the side) to the end. walk32, measured again beside it: the ground 75%, 15-50 cm
     95%, 50-110 cm 92-93%. The expert that only grabs learned the body's points and lost the ground walk32 had; why is
     not found (what differs: half its requests are points on the body, and it is asked again 2-5 s after each).
+    reach3's ground, found (a second planner's reading, then measured): down by a ground item and not picking it up paid
+    8.25 a decision, standing 6.1: the crouch's height is paid four times over and is told only while asked. Scoring
+    for reach4 in walkgpu.py (the height once while asked; the palm's distance a cost at three widths; more requests
+    at 15-40 cm).
+    run1 (stage 27, 120 min from unarmed2), unarmed on the flat, 20 s each: told 0.8 m/s 0.79, 1.2 1.18, 1.5 1.44,
+    2.0 1.80, 2.5 1.92, 3.0 1.92; no falls to 2.5, 6 in 96 walkers told 3.0. The running expert, about 1.9 m/s.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
