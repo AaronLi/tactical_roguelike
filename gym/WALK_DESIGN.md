@@ -734,6 +734,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     reach2 (stage 24, 120 min from walk32, the palm's distance a cost again): points on the body within 6 cm 68%
     (the pelvis 73-85% front and side, 37% behind; the chest 50-75%), within 10 cm 91-98%; in the world 50-110 cm
     90%, 15-50 cm 66%, the ground 21% (the low items came down to 4 cm in the run). Close; the ground short.
+    cover2 (the reworked stage, 120 min from walk32): seen hidden 25% to 21%, out to shoot 40%, clear to shoot 65% to
+    68% over the run: the nearer edge changed where it started, and training moved it little. At a corner, a shot
+    asked and the lean told 0.77: the head 8 cm toward the open side and the pelvis 7 cm away from it, the edge at
+    7 cm: the head past the edge half the time, clear to shoot 38% (open right 47%, open left 30%). The visibility
+    test checked against known points: right. Why it does not come further out is not found; no third round before
+    it is.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
