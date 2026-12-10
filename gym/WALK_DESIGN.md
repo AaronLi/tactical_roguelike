@@ -757,6 +757,9 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     at 15-40 cm).
     run1 (stage 27, 120 min from unarmed2), unarmed on the flat, 20 s each: told 0.8 m/s 0.79, 1.2 1.18, 1.5 1.44,
     2.0 1.80, 2.5 1.92, 3.0 1.92; no falls to 2.5, 6 in 96 walkers told 3.0. The running expert, about 1.9 m/s.
+    cover3 (120 min from walk32, the cover made usable): the low wall learned (seen hidden 14%, a shot asked: clear to
+    shoot 82%); a corner not (seen hidden 3%; a shot asked: clear 10%, 8 cm from where it stood). 2 falls in 2,048
+    walkers x 20 s. For cover4 the way out is paid a centimetre at a time (COVER far).
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

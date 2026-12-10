@@ -266,7 +266,11 @@ STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5, armed=0.5, take
 # the posture terms forbid. From cover3: the edge 22-30 cm out, a body's half width, and the walker free to step within
 # 0.4 m of where it stood (a peek is a lean and a half step); the low wall 1.3-1.5 m, hidden at the crouch and shooting
 # stood up; a shot asked or not for 3-6 s at a time, not 1-3)
-COVER = dict(hide=8.0, peek=4.0, blocked=3.0, lean_free=0.2, h_free=0.12, room=0.4)
+# (cover3: the low wall learned (seen hidden 14%, clear to shoot 82% of the time a shot is asked); at a corner it hides (3%
+# seen) and stays: clear to shoot 10%, 8 cm from where it stood, though clear paid 2.7 a decision more than blocked. Nothing
+# paid the first centimetres out, and they cost: more of it seen before the head and muzzle are past the edge. From cover4,
+# far: a shot asked and blocked costs by how far the head or the muzzle, whichever is further, has to go to be clear, 10 a m)
+COVER = dict(hide=8.0, peek=4.0, blocked=3.0, lean_free=0.2, h_free=0.12, room=0.4, far=10.0)
 STAGES.append(dict(STAGES[21], name='cover', cover=True, armed=1.0, still=1.0))
 # 27: running, an expert of its own, unarmed (the walking expert stays one: 0.75 of 0.8 m/s, and no walker here has held
 # more than about 1.05 m/s without falling, armed or not, since walk26f: unarmed1 and unarmed2 fell every 20 s told 1.2).
@@ -730,15 +734,18 @@ class WalkGpuEnv:
         self.cov_T[idx] = self.qpos[idx, 0:3] + torch.tensor([0.0, 0.35, 0.0], device=self.dev) + a * (6 + 14 * self._rand(k))[:, None]
         self.cov_n[idx] = (self._rand(k, 2) * 2 - 1) * 0.15; self.taim[idx] = (240 + 240 * self._rand(k)).long()  # (the threat stays 4-8 s)
 
-    def _cover_seen(self, p):
-        """Which of these points [n, K, 3] the threat can see past the cover."""
+    def _cover_seen(self, p, gap=False):
+        """Which of these points [n, K, 3] the threat can see past the cover (gap: how far, m, each is from being seen:
+        from the corner's edge or under the wall's top, where its line to the threat crosses the wall; 0 seen)."""
         f, o, T = self.cov_f[:, None], self.cov_o[:, None], self.cov_T[:, None]; r = torch.stack([-self.cov_f[:, 2], torch.zeros_like(self.cov_f[:, 0]), self.cov_f[:, 0]], -1)[:, None]
         w0 = o + f * self.cov_d[:, None, None]
         a = ((T - w0) * f).sum(-1); b = ((p - w0) * f).sum(-1)
         q = T + (p - T) * (a / (a - b).clamp_min(1e-6))[..., None]   # (where the line to the threat crosses the wall's plane)
         sq = ((q - o) * r).sum(-1); hq = q[..., 1] - o[..., 1]
         behind = torch.where((self.cov_kind == 1)[:, None], self.cov_side[:, None] * (sq - self.cov_edge[:, None]) < 0, hq < self.cov_top[:, None])
-        return (b >= 0) | ~behind | (self.cov_kind == 0)[:, None]
+        seen = (b >= 0) | ~behind | (self.cov_kind == 0)[:, None]
+        if gap: return torch.where(seen, torch.zeros_like(sq), torch.where((self.cov_kind == 1)[:, None], -self.cov_side[:, None] * (sq - self.cov_edge[:, None]), self.cov_top[:, None] - hq).clamp(0, 0.5))
+        return seen
 
     def _cover(self):
         """What the threat sees of each walker (0-1, of 18 parts by weight), and whether it can shoot: the muzzle and the head clear."""
@@ -748,6 +755,7 @@ class WalkGpuEnv:
         gp = torch.where(self.pistol[:, None], self.xpos[:, self.pist], self.xpos[:, self.gun]) + qrot(self._gunq(), self.enz.expand(n, 3)) * torch.where(self.pistol, 0.12, 0.45)[:, None]
         see = self._cover_seen(torch.cat([pts, gp[:, None]], 1)).float()
         wgt = torch.tensor([3.0, 3.0, 2.0] + [1.0] * 10, device=self.dev)
+        self.cov_gap = self._cover_seen(torch.stack([pts[:, 0], gp], 1), gap=True).max(dim=1).values
         return (see[:, :13] * wgt).sum(-1) / wgt.sum(), (see[:, 13] > 0) & (see[:, 0] > 0)
 
     def _cover_tell(self):
@@ -1516,7 +1524,7 @@ class WalkGpuEnv:
         r_cover = torch.zeros(n, device=dv)
         if self.st.get('cover'):
             has = ((self.cov_kind > 0) & self.armed).float(); wf = self.want.float()
-            r_cover = -has * ((1 - wf) * COVER['hide'] * self.cov_expo + wf * (COVER['peek'] * self.cov_expo + COVER['blocked'] * (~self.cov_clear).float()))
+            r_cover = -has * ((1 - wf) * COVER['hide'] * self.cov_expo + wf * (COVER['peek'] * self.cov_expo + COVER['blocked'] * (~self.cov_clear).float() + COVER['far'] * self.cov_gap))
             rew = rew + r_cover; cl = self.cov_log; cl[:] = [x * 0.999 for x in cl]  # (the log's: about the last 1,000 decisions)
             cl[0] += float((has * (1 - wf) * self.cov_expo).sum()); cl[1] += float((has * (1 - wf)).sum()); cl[2] += float((has * wf * self.cov_expo).sum()); cl[3] += float((has * wf).sum()); cl[4] += float((has * wf * self.cov_clear.float()).sum())
         if getattr(self, 'debug', False):  # (for tools: each term as it enters the reward)
