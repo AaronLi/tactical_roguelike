@@ -236,10 +236,12 @@ STAGES.append(dict(STAGES[22], name='reach nearby', near=True))
 # pistol's holder asked to reach kept its hand where it was (walk34, walk35: none reached, the palm not moved in 2 s).
 # And the radius comes down by the unarmed's reaches alone (the armed's misses held walk35's at 14 cm).
 REACH_PAY, REACH_R0 = 60.0, 0.15
-STAGES.append(dict(STAGES[23], name='grab', grab=True, often=True, jog=0))
+# It is a general reach, of the unarmed alone: nobody holds a gun and no item picked up is one (take). A rifle's or a pistol's
+# holder's reaches and reloads are to be tuned from it later, experts of their own.
+STAGES.append(dict(STAGES[23], name='grab', grab=True, often=True, jog=0, armed=0.0, take=False))
 # 25: every expert's situation in one place, for the student (bodygym/walkdistill.py): stage 24's reaches, asked as seldom as
 # stage 22 asked, and the jog.
-STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5))
+STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5, armed=0.5, take=True))  # (the armed are asked nothing: no expert reaches with a gun held)
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -596,7 +598,7 @@ class WalkGpuEnv:
         if self.reach_cn >= 2000 and not self.hold:
             if self.reach_cok > 0.5 * self.reach_cn: self.reach_r = max(PICK_R, self.reach_r - 0.01)
             self.reach_cn = self.reach_cok = 0
-        if self.pick_auto and self.pick_arms and self.st.get('shoot'):  # (a pistol picked up)
+        if self.pick_auto and self.pick_arms and self.st.get('shoot') and self.st.get('take', True):  # (a pistol picked up)
             take = got & (self.pick_hand > 0) & ~self.armed & (self._rand(n) < 0.5)
             if bool(take.any()): self._take(take.nonzero().squeeze(-1))
         hl = self.bid['handL']; sup = self.xpos[:, self.pist] + qrot(self.xquat[:, self.pist], torch.tensor(PSUP, device=self.dev).expand(n, 3))
@@ -619,7 +621,7 @@ class WalkGpuEnv:
         self.tcmd = torch.where(wend, self.tcmd.clamp_max(90), self.tcmd)
         if not self.pick_auto: return
         near = bool(self.st.get('near'))
-        can = ~self.armed | ((self.pistol & (self.eq[:, 1] > 0) & ~self.draw) if near else False)
+        can = ~self.armed | ((self.pistol & (self.eq[:, 1] > 0) & ~self.draw) if near and not self.st.get('grab') else False)
         m = ~self.pick & ~end & (self.tpick <= 0) & can & (self.pick_grace <= 0)
         self.tpick = torch.where(~self.pick & ~m & (self.tpick <= 0), 120, self.tpick)  # (the armed: asked nothing)
         if not bool(m.any()): return
@@ -834,7 +836,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
