@@ -687,6 +687,20 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     Pick-ups by height 74/95/91/93% (walk28 51/65/84/90), no falls. Shooting (drawn trigger) rifle standing within 5.7
     degrees 5.37 shots/s 82% hit, pistol 3.54 and 70%. The sequence (get up, walk, pick up from a table, shoot) 60 of
     64; hands together in 0.4 s; 23 shots in 5 s, 6 within 3 degrees. Not jogging, and the unarmed still slow: open.
+    walk33 (90 min from walk32): the unarmed paid 7 a decision, what the armed get for holding a gun, on the guess that
+    a pick-up's pistol was a prize they walked crouched and ready for; the head's bonus 0.4 to 1.5. Wrong: the unarmed
+    told 0.8 m/s 0.50, and with nothing to gain the low pick-ups went (the ground 74% to 5%, 15-50 cm 95% to 49%). The
+    head 37 degrees off (40). Taken out; not kept.
+    The unarmed alone (probeA, 20 min from walk32: `--st armed=0 --picks 0`): told 0.8 m/s 0.74, told 1.2 0.83 (two
+    falls in 12 s); sideways and backwards no better (0.35 of 0.5, 0.18 of 0.6). So forward walking is held back by
+    what is trained beside it, not by its own reward. (They were slow before picking up too: walk25 0.66.)
+    walk34 (stage 23, reaching nearby, 90 min from walk32; the low pick-ups left for a model of their own): the unarmed
+    told 0.8 m/s 0.55, told 1.2 0.59. Points on the body: 7% reached over the run; at the end the unarmed 10-20% at the
+    front and side of the pelvis (the palm to 8-15 cm), 1% behind it, the chest 9-16%; a pistol's holder none (the left
+    hand leaves the gun, 22 cm, and gets no nearer the point than 25-70 cm). World points 50-80 cm 85%, 80-110 cm 93%.
+    The sequence 64 of 64 (hands together in 0.8 s, 14 shots in 5 s, 3 within 3 degrees). The rifle as before (standing,
+    within 5.7 degrees: 4.70 shots/s, 83%); the pistol worse, 2.28 and 55% (walk32 3.54 and 70%): its holders are now
+    asked to let go of it. The jog cap still 1.33 m/s. Not kept in models/.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
