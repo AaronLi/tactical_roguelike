@@ -259,7 +259,14 @@ STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5, armed=0.5, take
 # down (19% seen hidden). The lean and crouch told were scored as tightly as ever and outweighed what the threat saw.
 # From cover2: the corner's edge 0-15 cm past the pelvis; the low wall 1.0-1.3 m; behind cover the lean told is free within
 # 0.2 rad and the height within 15 cm, and shuffling is free of the fine speed term; what is seen costs twice as much)
-COVER = dict(hide=8.0, peek=4.0, blocked=3.0, lean_free=0.2, h_free=0.12)
+# (cover2: little learned again, and the scoring was not why: a clear line paid 2.7 a decision more than a blocked one. The
+# cover could not be used. A corner's edge 0-15 cm past the pelvis's middle leaves the near shoulder, arm and leg showing
+# however it stands (19% seen hidden), and cover1's 5-35 cm was past a lean's reach from planted feet (the head moves 27 cm
+# at the full lean). The low wall's 1.0-1.3 m is under the head at the deepest crouch (1.27 m), and bending under it is what
+# the posture terms forbid. From cover3: the edge 22-30 cm out, a body's half width, and the walker free to step within
+# 0.4 m of where it stood (a peek is a lean and a half step); the low wall 1.3-1.5 m, hidden at the crouch and shooting
+# stood up; a shot asked or not for 3-6 s at a time, not 1-3)
+COVER = dict(hide=8.0, peek=4.0, blocked=3.0, lean_free=0.2, h_free=0.12, room=0.4)
 STAGES.append(dict(STAGES[21], name='cover', cover=True, armed=1.0, still=1.0))
 # 27: running, an expert of its own, unarmed (the walking expert stays one: 0.75 of 0.8 m/s, and no walker here has held
 # more than about 1.05 m/s without falling, armed or not, since walk26f: unarmed1 and unarmed2 fell every 20 s told 1.2).
@@ -716,8 +723,8 @@ class WalkGpuEnv:
         k = idx.numel(); a = self.aimw[idx]; f = a * torch.tensor([1.0, 0.0, 1.0], device=self.dev); f = f / f.norm(dim=-1, keepdim=True).clamp_min(1e-6)
         u = self._rand(k); kind = torch.where(u < 0.4, 1, torch.where(u < 0.8, 2, 0)); side = torch.where(self._rand(k) < 0.5, -1.0, 1.0)
         o = self.qpos[idx, 0:3].clone(); o[:, 1] = self._ground(self.qpos[:, 0:1], self.qpos[:, 2:3])[idx, 0]
-        self.cov_kind[idx] = kind; self.cov_side[idx] = side; self.cov_edge[idx] = side * (0.15 * self._rand(k)); self.cov_d[idx] = 0.4 + 0.5 * self._rand(k)
-        self.cov_top[idx] = 1.0 + 0.3 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
+        self.cov_kind[idx] = kind; self.cov_side[idx] = side; self.cov_edge[idx] = side * (0.22 + 0.08 * self._rand(k)); self.cov_d[idx] = 0.4 + 0.5 * self._rand(k)
+        self.cov_top[idx] = 1.3 + 0.2 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
         self.cov_T[idx] = self.qpos[idx, 0:3] + torch.tensor([0.0, 0.35, 0.0], device=self.dev) + a * (6 + 14 * self._rand(k))[:, None]
         self.cov_n[idx] = (self._rand(k, 2) * 2 - 1) * 0.15; self.taim[idx] = (240 + 240 * self._rand(k)).long()  # (the threat stays 4-8 s)
 
@@ -1305,7 +1312,10 @@ class WalkGpuEnv:
         ev = (fwd - self.cmd[:, 0]) ** 2 + (side - self.cmd[:, 1]) ** 2
         ew = (w[:, 1] - self.cmd[:, 2]) ** 2
         r_vel = torch.exp(-ev / 0.25); r_turn = torch.exp(-ew / 0.5)
-        r_fine = torch.exp(-ev / 0.02)  # (and close: the wide term pays 85% at 0.2 m/s off, so the walkers settled 40% slow)  # (legged_gym's widths, not the design's 0.25 m/s: at 0.25 a standing walker told 0.8 m/s gets e^-10, nothing to climb)
+        r_fine = torch.exp(-ev / 0.02)
+        if self.st.get('cover'):  # (behind cover: free to step within COVER room of where it stood)
+            cvf = ((self.cov_kind > 0) & self.armed & ((qp[:, [0, 2]] - self.cov_o[:, [0, 2]]).norm(dim=-1) < COVER['room'])).float()
+            r_vel = r_vel * (1 - cvf) + cvf  # (and close: the wide term pays 85% at 0.2 m/s off, so the walkers settled 40% slow)  # (legged_gym's widths, not the design's 0.25 m/s: at 0.25 a standing walker told 0.8 m/s gets e^-10, nothing to climb)
         chest_up = qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3))[:, 1].clamp(-1, 1)
         r_up = 1 - torch.acos(chest_up) / math.pi
         # the head level (to see where it's going): its up more than 20 degrees off the world's, the excess in radians
@@ -1593,7 +1603,7 @@ class WalkGpuEnv:
             self.asked += self.want.long(); self.twant -= 1
             flip = self.twant <= 0
             self.want = torch.where(flip, self.armed & (self._rand(n) < 0.7), self.want)
-            self.twant = torch.where(flip, (50 + 150 * self._rand(n)).long(), self.twant)
+            self.twant = torch.where(flip, ((180 + 180 * self._rand(n)) if self.st.get('cover') else (50 + 150 * self._rand(n))).long(), self.twant)
             if self.st.get('cover'): self._cover_tell()
         if self.st.get('ready'):
             self.tready -= 1; fl = self.tready <= 0
