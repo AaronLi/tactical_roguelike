@@ -701,6 +701,15 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     The sequence 64 of 64 (hands together in 0.8 s, 14 shots in 5 s, 3 within 3 degrees). The rifle as before (standing,
     within 5.7 degrees: 4.70 shots/s, 83%); the pistol worse, 2.28 and 55% (walk32 3.54 and 70%): its holders are now
     asked to let go of it. The jog cap still 1.33 m/s. Not kept in models/.
+    walk35 (stage 23, 90 min from walk34): the palm's way to the point paid as covered (60 a metre) in place of its
+    distance's cost each decision; the gun's terms held for a pistol's holder asked to reach; the body point's radius
+    from 15 cm. The unarmed told 0.8 m/s 0.58, told 1.2 0.76 (walk34 0.55, 0.59); backwards 0.07 of 0.6. Points on the
+    body, the unarmed: the palm within 15 cm of 60-88% round the pelvis and 40-53% at the chest's front and side, within
+    6 cm of 1-14%. A pistol's holder: still none but 18% at the pelvis's front, the palm 23-71 cm off. The radius came
+    down one step only, to 14 cm: the armed's misses keep the whole under a half. Worse with the pistol: the hands
+    brought back together 50% (87%), the sequence 43 of 64 (20 did not bring the hands together), standing within 5.7
+    degrees 53% hit (walk32 70%). The rifle fires more and hits less (5.97 shots/s, 66%). The jog cap 1.33 m/s, 0.62
+    of the speed told. Not kept in models/.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
