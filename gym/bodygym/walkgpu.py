@@ -242,6 +242,20 @@ STAGES.append(dict(STAGES[23], name='grab', grab=True, often=True, jog=0, armed=
 # 25: every expert's situation in one place, for the student (bodygym/walkdistill.py): stage 24's reaches, asked as seldom as
 # stage 22 asked, and the jog.
 STAGES.append(dict(STAGES[24], name='all', often=False, jog=2.5, armed=0.5, take=True))  # (the armed are asked nothing: no expert reaches with a gun held)
+# 26: cover, an expert of its own: armed, standing where it is, behind something a threat is on the far side of. The game says
+# when (a shot asked for: out far enough to shoot; none: back behind it) and gives a lean and a crouch to start from; the
+# model sees where the cover is and trims them: to hit showing as little of itself as it can, and to show nothing when hidden.
+# The cover is a thin wall across the line to the threat, 0.4-0.9 m ahead of where the walker stood when the aim was given
+# (drawn, not felt): a corner (the wall ends 5-35 cm to one side of the pelvis; it shoots past the edge) or a low wall
+# (1.15-1.4 m high; it shoots over). 8 in 10 aims have one. The threat is 6-20 m off along the aim. What it sees, 5 numbers:
+# the corner's open side (-1 left, 1 right; 0 none), low wall (1), the edge's place to the side of the pelvis now (m, along
+# the wall), the wall's distance ahead of the pelvis now (m), the low wall's height (m). Scored (COVER): what the threat can
+# see of it (the head 3, the chest 3, the pelvis 2, each shoulder, elbow, hand, knee and foot 1, of 18): x hide with no
+# shot asked, x peek with one; a shot asked and the muzzle or the head behind the cover: blocked, a cost, and a shot fired
+# then is a miss. The lean and crouch told: toward the open side while a shot is asked, none hidden; behind a low wall the
+# crouch that puts the eyes just over it, or the head under it, each off by up to 0.15 either way (so told is not right).
+COVER = dict(hide=4.0, peek=2.0, blocked=1.5)
+STAGES.append(dict(STAGES[21], name='cover', cover=True, armed=1.0, still=1.0))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -402,6 +416,7 @@ class WalkGpuEnv:
         mo.scalar(1)                                         # (the kick to expect: the gun's impulse a shot, N s / 10; 0 unarmed)
         mo.scalar(1)                                         # (ready: shots may come, the gun up on the aim; 0: carried lowered, and unarmed)
         if STAGES[stage].get('pick'): mo.vec(1).neg(1)               # (picking up: the point from the pelvis in the heading frame; the hand, -1 left, 1 right)
+        if STAGES[stage].get('cover'): mo.neg(1).scalar(1).neg(1).scalar(2)  # (cover: the open side, low wall, the edge to the side, the wall ahead, its height)
         self.OBS = mo.size
         if gu: self.ARMED = mo.size - 1  # (the trainer's armed test: the ready input, 0 for the unarmed)
         # (the shouldered hold's arms, for the rifle carriers' action (stage 8): which hinges and balls, and their values)
@@ -482,6 +497,8 @@ class WalkGpuEnv:
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
+        self.cov_kind = torch.zeros(n, dtype=L_, device=dv); self.cov_side = z(); self.cov_edge = z(); self.cov_d = z(); self.cov_top = z(); self.cov_o = z(3); self.cov_f = z(3); self.cov_T = z(3); self.cov_n = z(2)
+        self.cov_expo = z(); self.cov_clear = torch.ones(n, dtype=torch.bool, device=dv); self.cov_log = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0; self.reach_r = REACH_R0; self.reach_cn = 0; self.reach_cok = 0; self.pick_dprev = z(); self.pick_prev = torch.zeros(n, dtype=torch.bool, device=dv); self.reach_latch = z(); self.draw_back = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gprev = z(); self.draw_prog = z()
         self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
         self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0; self.look_deg = 0.0; self.trig_draw = True; self.pick_wait = torch.zeros(n, dtype=torch.bool, device=dv); self.jog_level = 0.0; self.jog_e = 0.0; self.jog_c = 0; self.jog_ratio = 0.0  # (asked and picked up, counted since the trainer last read them)
@@ -666,6 +683,7 @@ class WalkGpuEnv:
         self.aimw[idx] = qrot(yq[idx], v)
         self.blur[idx] = (self._rand(k, 2) - 0.5) * 12 ** 0.5
         self.taim[idx] = (30 + 150 * self._rand(k)).long()
+        if self.st.get('cover'): self._cover_new(idx)
         if self.st.get('shoot'):  # (held 1-5 s; a shot asked for 7 times in 10, with how close it must be; the request
             # also comes and goes inside the hold: step)
             self.taim[idx] = (60 + 240 * self._rand(k)).long()
@@ -675,6 +693,43 @@ class WalkGpuEnv:
             self.want[idx] = self.armed[idx] & (self._rand(k) < 0.7); self.twant[idx] = (50 + 150 * self._rand(k)).long()
             drawn = torch.exp(math.log(TOL[0]) + (math.log(TOL[1]) - math.log(TOL[0])) * self._rand(k))
             self.tol[idx] = drawn if self.hold_tol else (drawn * (1 + (TOL_EASY - 1) * (1 - self.tlevel[idx]))).clamp(max=TOL_MAX)
+
+    def _cover_new(self, idx):
+        """Cover for these walkers' new aims (stage 26): across the line to the threat, ahead of where each stands now."""
+        k = idx.numel(); a = self.aimw[idx]; f = a * torch.tensor([1.0, 0.0, 1.0], device=self.dev); f = f / f.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        u = self._rand(k); kind = torch.where(u < 0.4, 1, torch.where(u < 0.8, 2, 0)); side = torch.where(self._rand(k) < 0.5, -1.0, 1.0)
+        o = self.qpos[idx, 0:3].clone(); o[:, 1] = self._ground(self.qpos[:, 0:1], self.qpos[:, 2:3])[idx, 0]
+        self.cov_kind[idx] = kind; self.cov_side[idx] = side; self.cov_edge[idx] = side * (0.05 + 0.3 * self._rand(k)); self.cov_d[idx] = 0.4 + 0.5 * self._rand(k)
+        self.cov_top[idx] = 1.15 + 0.25 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
+        self.cov_T[idx] = self.qpos[idx, 0:3] + torch.tensor([0.0, 0.35, 0.0], device=self.dev) + a * (6 + 14 * self._rand(k))[:, None]
+        self.cov_n[idx] = (self._rand(k, 2) * 2 - 1) * 0.15; self.taim[idx] = (240 + 240 * self._rand(k)).long()  # (the threat stays 4-8 s)
+
+    def _cover_seen(self, p):
+        """Which of these points [n, K, 3] the threat can see past the cover."""
+        f, o, T = self.cov_f[:, None], self.cov_o[:, None], self.cov_T[:, None]; r = torch.stack([-self.cov_f[:, 2], torch.zeros_like(self.cov_f[:, 0]), self.cov_f[:, 0]], -1)[:, None]
+        w0 = o + f * self.cov_d[:, None, None]
+        a = ((T - w0) * f).sum(-1); b = ((p - w0) * f).sum(-1)
+        q = T + (p - T) * (a / (a - b).clamp_min(1e-6))[..., None]   # (where the line to the threat crosses the wall's plane)
+        sq = ((q - o) * r).sum(-1); hq = q[..., 1] - o[..., 1]
+        behind = torch.where((self.cov_kind == 1)[:, None], self.cov_side[:, None] * (sq - self.cov_edge[:, None]) < 0, hq < self.cov_top[:, None])
+        return (b >= 0) | ~behind | (self.cov_kind == 0)[:, None]
+
+    def _cover(self):
+        """What the threat sees of each walker (0-1, of 18 parts by weight), and whether it can shoot: the muzzle and the head clear."""
+        n, B = self.n, self.bid
+        ids = [B['neck'], B['chest'], B['pelvis'], B['uarmL'], B['uarmR'], B['farmL'], B['farmR'], B['handL'], B['handR'], B['shinL'], B['shinR'], B['footL'], B['footR']]
+        pts = self.xpos[:, ids].clone(); pts[:, 0] = pts[:, 0] + 0.19 * qrot(self.xquat[:, B['neck']], self.ey.expand(n, 3))
+        gp = torch.where(self.pistol[:, None], self.xpos[:, self.pist], self.xpos[:, self.gun]) + qrot(self._gunq(), self.enz.expand(n, 3)) * torch.where(self.pistol, 0.12, 0.45)[:, None]
+        see = self._cover_seen(torch.cat([pts, gp[:, None]], 1)).float()
+        wgt = torch.tensor([3.0, 3.0, 2.0] + [1.0] * 10, device=self.dev)
+        return (see[:, :13] * wgt).sum(-1) / wgt.sum(), (see[:, 13] > 0) & (see[:, 0] > 0)
+
+    def _cover_tell(self):
+        """The lean and crouch the game gives behind cover: a place to start from."""
+        has = (self.cov_kind > 0) & self.armed; corner = has & (self.cov_kind == 1); low = has & (self.cov_kind == 2); w = self.want
+        self.lean = torch.where(corner, torch.where(w, self.cov_side * (0.75 + self.cov_n[:, 0] * 1.5).clamp(0.3, 1.0), torch.zeros_like(self.lean)), torch.where(low, torch.zeros_like(self.lean), self.lean))
+        pel = torch.where(w, self.cov_top - 0.45, self.cov_top - 0.75) + self.cov_n[:, 1]
+        self.depth = torch.where(low, ((H_WALK - pel) / H_DEEP).clamp(0, 1), self.depth)
 
     def _shoulder_err(self):
         """How far (m) two points of the gun are from where the game's animations hold them, in the chest's frame: the
@@ -836,7 +891,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1106,9 +1161,14 @@ class WalkGpuEnv:
             dep, p_in, a_in, w_in, t_in = tell('trunk'), tell('legL'), tell('legR'), tell('armL'), tell('armR')
             if self.st.get('tired'): kin = self.tired[:, None]
         pk = [qrot(iy, self.pick_p - qp[:, 0:3]) * self.pick.float()[:, None], (self.pick_hand * self.pick.float())[:, None]] if self.st.get('pick') else []
+        cv = []
+        if self.st.get('cover'):
+            has = ((self.cov_kind > 0) & self.armed).float(); cn = (self.cov_kind == 1).float() * has; lw = (self.cov_kind == 2).float() * has
+            rr = torch.stack([-self.cov_f[:, 2], torch.zeros(n, device=self.dev), self.cov_f[:, 0]], -1); rel = qp[:, 0:3] - self.cov_o
+            cv = [torch.stack([self.cov_side * cn, lw, (self.cov_edge - (rel * rr).sum(-1)) * cn, (self.cov_d - (rel * self.cov_f).sum(-1)) * has, self.cov_top * lw], -1)]
         return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), dep,
                           self._aim_h(seen) * rdy, p_in, a_in,
-                          aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed] + pk, -1)
+                          aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed] + pk + cv, -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
@@ -1183,7 +1243,8 @@ class WalkGpuEnv:
         # walking armed, and about 2.6 through a scripted run, each one a kick)
         pull = self.armed & (used[:, self.AJ] > 0) & (self.cool <= 0) & shoot
         fire = pull & (self.want | (not self.st.get('leave')))
-        hit = fire & self.want & (e_shot < self.tol)
+        if self.st.get('cover'): self.cov_expo, self.cov_clear = self._cover()
+        hit = fire & self.want & (e_shot < self.tol) & self.cov_clear
         self.hit_aim |= hit
         self.cool = torch.where(fire, torch.where(self.pistol, GAP['pistol'], GAP['rifle']), self.cool - 1).clamp_min(0)
         # (dry shots: one in twenty with no kick, and now and then (once in ~8 s) a spell of 1-2 s with none: a misfire, an
@@ -1403,11 +1464,17 @@ class WalkGpuEnv:
                - W['slip'] * p_slip - W['clear'] * p_clear - W['smooth'] * p_smooth - W['limits'] * p_lim - W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy
                - W['head'] * p_head - W['angmom'] * p_angmom - W['support'] * p_support - W['level'] * p_level
                - W['legs'] * p_legs - W['pose'] * p_pose - W['twist'] * p_twist - W['arch'] * p_arch + r_gun + r_shot + r_pick)
+        r_cover = torch.zeros(n, device=dv)
+        if self.st.get('cover'):
+            has = ((self.cov_kind > 0) & self.armed).float(); wf = self.want.float()
+            r_cover = -has * ((1 - wf) * COVER['hide'] * self.cov_expo + wf * (COVER['peek'] * self.cov_expo + COVER['blocked'] * (~self.cov_clear).float()))
+            rew = rew + r_cover; cl = self.cov_log; cl[:] = [x * 0.999 for x in cl]  # (the log's: about the last 1,000 decisions)
+            cl[0] += float((has * (1 - wf) * self.cov_expo).sum()); cl[1] += float((has * (1 - wf)).sum()); cl[2] += float((has * wf * self.cov_expo).sum()); cl[3] += float((has * wf).sum()); cl[4] += float((has * wf * self.cov_clear.float()).sum())
         if getattr(self, 'debug', False):  # (for tools: each term as it enters the reward)
             self.dbg = dict(height=(1 + 3.0 * self.depth * float(leans)) * W['height'] * r_height, lean=r_lean, vel=W['vel'] * r_vel, fine=W['vel_fine'] * r_fine, turn=W['turn'] * r_turn, upright=W['upright'] * r_up, clock=W['clock'] * r_clock,
                             slip=-W['slip'] * p_slip, clear=-W['clear'] * p_clear, smooth=-W['smooth'] * p_smooth, limits=-W['limits'] * p_lim, energy=-W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy,
                             head=-W['head'] * p_head, angmom=-W['angmom'] * p_angmom, support=-W['support'] * p_support, level=-W['level'] * p_level, legs=-W['legs'] * p_legs, pose=-W['pose'] * p_pose, twist=-W['twist'] * p_twist,
-                            arch=-W['arch'] * p_arch, gun=r_gun + r_shot, pick=r_pick, total=rew)
+                            arch=-W['arch'] * p_arch, gun=r_gun + r_shot, pick=r_pick, cover=r_cover, total=rew)
         self.fresh.zero_()
         getup = bool(self.st.get('getup'))
         if getup:  # (the head and the pelvis up, the chest and the pelvis upright; standing: a bonus, more of it still; nothing while it is limp)
@@ -1502,6 +1569,7 @@ class WalkGpuEnv:
             flip = self.twant <= 0
             self.want = torch.where(flip, self.armed & (self._rand(n) < 0.7), self.want)
             self.twant = torch.where(flip, (50 + 150 * self._rand(n)).long(), self.twant)
+            if self.st.get('cover'): self._cover_tell()
         if self.st.get('ready'):
             self.tready -= 1; fl = self.tready <= 0
             self.ready = torch.where(fl, self._rand(n) >= self.st['ready'], self.ready); self.tready = torch.where(fl, (120 + 240 * self._rand(n)).long(), self.tready)
