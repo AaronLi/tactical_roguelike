@@ -156,6 +156,7 @@ def main():
     if a.resume and os.path.exists(ck):
         s = torch.load(ck, map_location=dev, weights_only=False)
         agent.load_state_dict(s['agent']); opt.load_state_dict(s['opt']); norm.load(s['norm']); pnorm.load(s['pnorm']); ret_var.load(s['ret'])
+        for k_, v_ in s.get('levels', {}).items(): setattr(env, k_, v_)
         update, total, lr, assist = s['update'], s['total'], s['lr'], s['assist']
         stage = s['stage'] if a.stage < 0 else a.stage
         print(f'resumed {ck}: update {update}, {total:,} steps, stage {stage}, assist {assist:.2f}', flush=True)
@@ -175,6 +176,7 @@ def main():
             bl = torch.full((env.ACT,), -0.2, device=dev); bl[:a0] = sd[f'actor.{last}.bias']; sd[f'actor.{last}.bias'] = bl
             ls = torch.full((env.ACT,), math.log(0.3), device=dev); ls[:a0] = sd['log_std']; sd['log_std'] = ls
         agent.load_state_dict(sd); ret_var.load(s['ret'])
+        for k_, v_ in s.get('levels', {}).items(): setattr(env, k_, v_)  # (where each curriculum had got to)
         if a.init_std > 0: agent.log_std.data[:a0].fill_(math.log(a.init_std))  # (more exploring for a new skill)
         for nm_, tn, k0, guess in ((norm, s['norm'], o0, (-0.95, 0.09)), (pnorm, s['pnorm'], p0, (0.0, 1.0))):
             nm_.mean[:] = guess[0]; nm_.var[:] = guess[1]
@@ -209,7 +211,7 @@ def main():
         except Exception as e: print(f'save failed, the last one kept: {e}', flush=True)
 
     def _save(path):
-        torch.save({'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'pnorm': pnorm.state(), 'ret': ret_var.state(),
+        torch.save({'levels': dict(pick_low=env.pick_low, jog_level=env.jog_level, reach_r=env.reach_r), 'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'pnorm': pnorm.state(), 'ret': ret_var.state(),
                     'update': update, 'total': total, 'lr': lr, 'stage': stage, 'assist': assist, 'obs': env.OBS, 'act': env.ACT, 'priv': env.PRIV,
                     'hidden': agent.hidden, 'critic_hidden': agent.critic_hidden, 'e_start': e_start}, path)
 
