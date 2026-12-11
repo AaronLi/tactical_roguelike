@@ -287,7 +287,21 @@ RUN = 2.0
 # stage that only grabs, from reach5: the forearms' and hands' depth inside the body costs, INSIDE a metre summed over five
 # points an arm, asked or not (_arm_inside))
 INSIDE, INSIDE_FREE = 30.0, 0.03
+# 28: cover, made again (cover4: clear to shoot at a corner 50% open right, 32% open left, the low wall 84%, but the muzzle
+# through the wall's plane a third of the time, which counted as clear: 28%, 11% and 39% with it on its own side; and it
+# moved 8-11 cm, never stepping). What stage 26 had wrong, a second planner's reading, checked: it was told to stand still
+# and nothing asked a step, the head 26-35 cm from clear; the cover was put where it stood at every new aim; what was past
+# the wall's plane counted as seen; the gun's terms were paid in full aiming at the wall. Here ('post'):
+#   the cover stands where it is put for the whole run; the threat stays; 3 corners in 10 begin out at the peek;
+#   the game tells a place to stand, hidden (where it began) or out (past the corner's edge), as the walk's own commands:
+#     the speed and the turn toward it (_cover_tell), standing told within 5 cm; a shot asked and not, turn about, 1.5-6 s;
+#   what is through the wall is hidden, and costs by its depth (POST through); the rifle's wall is 0.9-1.3 m off;
+#   the fine aim, the sights, the hold on target and the trigger are paid only with a clear line while a shot is asked;
+#   hidden costs from 0.5-0.8 s after the shot is no longer asked (time to get back); a shot asked: blocked, the way
+#     to go, and what is seen of it other than the head; the stance's height counts once.
+POST = dict(through=20.0, out=0.15, grace=(30, 18))
 STAGES.append(dict(STAGES[22], name='run', run=True, jog=3.0, armed=0.0))
+STAGES.append(dict(STAGES[26], name='post', post=True))  # (28; what it is: above, at POST)
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -530,7 +544,7 @@ class WalkGpuEnv:
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
         self.cov_kind = torch.zeros(n, dtype=L_, device=dv); self.cov_side = z(); self.cov_edge = z(); self.cov_d = z(); self.cov_top = z(); self.cov_o = z(3); self.cov_f = z(3); self.cov_T = z(3); self.cov_n = z(2)
-        self.cov_expo = z(); self.cov_clear = torch.ones(n, dtype=torch.bool, device=dv); self.cov_log = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        self.cov_expo = z(); self.cov_set = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_since = torch.zeros(n, dtype=L_, device=dv); self.cov_pen = z(); self.cov_x = z(); self.cov_gap = z(); self.cov_clear = torch.ones(n, dtype=torch.bool, device=dv); self.cov_log = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0; self.reach_r = REACH_R0; self.reach_cn = 0; self.reach_cok = 0; self.pick_dprev = z(); self.pick_prev = torch.zeros(n, dtype=torch.bool, device=dv); self.reach_latch = z(); self.draw_back = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gprev = z(); self.draw_prog = z()
         self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
         self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0; self.look_deg = 0.0; self.trig_draw = True; self.pick_wait = torch.zeros(n, dtype=torch.bool, device=dv); self.jog_level = 0.0; self.jog_e = 0.0; self.jog_c = 0; self.jog_ratio = 0.0  # (asked and picked up, counted since the trainer last read them)
@@ -738,7 +752,10 @@ class WalkGpuEnv:
         self.aimw[idx] = qrot(yq[idx], v)
         self.blur[idx] = (self._rand(k, 2) - 0.5) * 12 ** 0.5
         self.taim[idx] = (30 + 150 * self._rand(k)).long()
-        if self.st.get('cover'): self._cover_new(idx)
+        if self.st.get('post'):  # (the cover of the run: once)
+            nw = idx[~self.cov_set[idx]]; self.cov_set[idx] = True
+            if nw.numel(): self._cover_new(nw)
+        elif self.st.get('cover'): self._cover_new(idx)
         if self.st.get('shoot'):  # (held 1-5 s; a shot asked for 7 times in 10, with how close it must be; the request
             # also comes and goes inside the hold: step)
             self.taim[idx] = (60 + 240 * self._rand(k)).long()
@@ -758,6 +775,18 @@ class WalkGpuEnv:
         self.cov_top[idx] = 1.3 + 0.2 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
         self.cov_T[idx] = self.qpos[idx, 0:3] + torch.tensor([0.0, 0.35, 0.0], device=self.dev) + a * (6 + 14 * self._rand(k))[:, None]
         self.cov_n[idx] = (self._rand(k, 2) * 2 - 1) * 0.15; self.taim[idx] = (240 + 240 * self._rand(k)).long()  # (the threat stays 4-8 s)
+        if self.st.get('post'):
+            self.cov_edge[idx] = side * (0.20 + 0.15 * self._rand(k)); self.cov_d[idx] = torch.where(self.pistol[idx], 0.5 + 0.4 * self._rand(k), 0.9 + 0.4 * self._rand(k))
+            self.cov_T[idx] = o + torch.tensor([0.0, 1.0, 0.0], device=self.dev) * (1.0 + 0.6 * self._rand(k))[:, None] + f * (5 + 20 * self._rand(k))[:, None]
+            out = (kind == 1) & (self._rand(k) < 0.3)  # (begun out at the peek: the place hidden is back from where it stands)
+            r = torch.stack([-f[:, 2], torch.zeros(k, device=self.dev), f[:, 0]], -1)
+            self.cov_o[idx] = o - r * (out.float() * (self.cov_edge[idx] + side * self._post_out(idx)))[:, None]
+            self.want[idx] = self.armed[idx] & (out | (self._rand(k) < 0.3)); self.twant[idx] = (90 + 270 * self._rand(k)).long(); self.cov_since[idx] = 100
+
+    def _post_out(self, idx=None):
+        """How far past a corner's edge the place out is (m): POST out, and 12 cm more for a rifle at a corner open on the left (the rifle is at the right shoulder)."""
+        x = POST['out'] + 0.12 * ((self.cov_side < 0) & ~self.pistol).float()
+        return x if idx is None else x[idx]
 
     def _cover_seen(self, p, gap=False):
         """Which of these points [n, K, 3] the threat can see past the cover (gap: how far, m, each is from being seen:
@@ -767,8 +796,11 @@ class WalkGpuEnv:
         a = ((T - w0) * f).sum(-1); b = ((p - w0) * f).sum(-1)
         q = T + (p - T) * (a / (a - b).clamp_min(1e-6))[..., None]   # (where the line to the threat crosses the wall's plane)
         sq = ((q - o) * r).sum(-1); hq = q[..., 1] - o[..., 1]
+        if self.st.get('post'):  # (what is past the plane: by where it is itself; inside the wall's extent it is through the wall, hidden)
+            sq = torch.where(b >= 0, ((p - o) * r).sum(-1), sq); hq = torch.where(b >= 0, p[..., 1] - o[..., 1], hq)
         behind = torch.where((self.cov_kind == 1)[:, None], self.cov_side[:, None] * (sq - self.cov_edge[:, None]) < 0, hq < self.cov_top[:, None])
-        seen = (b >= 0) | ~behind | (self.cov_kind == 0)[:, None]
+        seen = ((b >= 0) & (not self.st.get('post'))) | ~behind | (self.cov_kind == 0)[:, None]
+        if self.st.get('post') and not gap: self.cov_pen = (b.clamp(0, 0.3) * (behind & (self.cov_kind > 0)[:, None]).float()).max(dim=1).values
         if gap: return torch.where(seen, torch.zeros_like(sq), torch.where((self.cov_kind == 1)[:, None], -self.cov_side[:, None] * (sq - self.cov_edge[:, None]), self.cov_top[:, None] - hq).clamp(0, 0.5))
         return seen
 
@@ -781,6 +813,7 @@ class WalkGpuEnv:
         see = self._cover_seen(torch.cat([pts, gp[:, None]], 1)).float()
         wgt = torch.tensor([3.0, 3.0, 2.0] + [1.0] * 10, device=self.dev)
         self.cov_gap = self._cover_seen(torch.stack([pts[:, 0], gp], 1), gap=True).max(dim=1).values
+        self.cov_x = (see[:, 1:13] * wgt[1:]).sum(-1) / wgt.sum()
         return (see[:, :13] * wgt).sum(-1) / wgt.sum(), (see[:, 13] > 0) & (see[:, 0] > 0)
 
     def _cover_tell(self):
@@ -789,6 +822,16 @@ class WalkGpuEnv:
         self.lean = torch.where(corner, torch.where(w, self.cov_side * (0.75 + self.cov_n[:, 0] * 1.5).clamp(0.3, 1.0), torch.zeros_like(self.lean)), torch.where(low, torch.zeros_like(self.lean), self.lean))
         pel = torch.where(w, self.cov_top - 0.40, self.cov_top - 0.75) + self.cov_n[:, 1]
         self.depth = torch.where(low, ((H_WALK - pel) / H_DEEP).clamp(0, 1), self.depth)
+        if self.st.get('post'):  # (the place to stand, as the walk's commands; the aim on the threat)
+            f = self.cov_f; r = torch.stack([-f[:, 2], torch.zeros(self.n, device=self.dev), f[:, 0]], -1)
+            pt = self.cov_o + r * ((w & corner).float() * (self.cov_edge + self.cov_side * self._post_out()))[:, None]
+            yaw, yq = self._heading(); e = qrot(qconj(yq), (pt - self.qpos[:, 0:3]) * torch.tensor([1.0, 0.0, 1.0], device=self.dev))
+            h = qrot(yq, self.enz.expand(self.n, 3)); ye = torch.atan2(h[:, 2] * f[:, 0] - h[:, 0] * f[:, 2], (h * f).sum(-1))
+            near = e.norm(dim=-1) < 0.05
+            c = torch.stack([torch.where(near, torch.zeros_like(ye), (-2.0 * e[:, 2]).clamp(-0.4, 0.4)), torch.where(near, torch.zeros_like(ye), (2.0 * e[:, 0]).clamp(-0.6, 0.6)), (2.0 * ye).clamp(-1.0, 1.0)], -1)
+            self.cmd = torch.where(has[:, None], c, self.cmd); self.still = torch.where(has, near.float(), self.still)
+            self.tcmd = torch.where(has, self.tcmd.clamp_min(100), self.tcmd); self.taim = torch.where(has, self.taim.clamp_min(100), self.taim)
+            d = self.cov_T - (self.qpos[:, 0:3] + torch.tensor([0.0, 0.5, 0.0], device=self.dev)); self.aimw = torch.where(has[:, None], d / d.norm(dim=-1, keepdim=True).clamp_min(1e-6), self.aimw)
 
     def _shoulder_err(self):
         """How far (m) two points of the gun are from where the game's animations hold them, in the chest's frame: the
@@ -942,6 +985,7 @@ class WalkGpuEnv:
         self.push_left[idx] = 0; self.since_push[idx] = 10 ** 6; self.had_push[idx] = False; self._next_push(idx)
         self.fresh[idx] = True
         for kk in self.MS: self.ms[kk][idx] = 0
+        self.cov_set[idx] = False
         self._aims(idx)
         self.pick[idx] = False; self.pick_body[idx] = False; self.draw_back[idx] = False; self.draw_prog[idx] = 0.0; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.draw[idx] = False
         # (walk31 on: four in ten of the unarmed are asked nothing all episode, the others every 5-12 s, not 2-8: asked that often, and
@@ -950,7 +994,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1348,7 +1392,7 @@ class WalkGpuEnv:
         ew = (w[:, 1] - self.cmd[:, 2]) ** 2
         r_vel = torch.exp(-ev / 0.25); r_turn = torch.exp(-ew / 0.5)
         r_fine = torch.exp(-ev / 0.02)
-        if self.st.get('cover'):  # (behind cover: free to step within COVER room of where it stood)
+        if self.st.get('cover') and not self.st.get('post'):  # (behind cover: free to step within COVER room of where it stood)
             cvf = ((self.cov_kind > 0) & self.armed & ((qp[:, [0, 2]] - self.cov_o[:, [0, 2]]).norm(dim=-1) < COVER['room'])).float()
             r_vel = r_vel * (1 - cvf) + cvf  # (and close: the wide term pays 85% at 0.2 m/s off, so the walkers settled 40% slow)  # (legged_gym's widths, not the design's 0.25 m/s: at 0.25 a standing walker told 0.8 m/s gets e^-10, nothing to climb)
         chest_up = qrot(self.xquat[:, self.bid['chest']], self.ey.expand(n, 3))[:, 1].clamp(-1, 1)
@@ -1428,7 +1472,8 @@ class WalkGpuEnv:
         bore = qrot(self._gunq(), self.enz.expand(n, 3))
         e_aim = torch.acos((bore * self._aim_eff()).sum(-1).clamp(-1, 1))
         # (three widths: about 1 rad, 18 and 6 degrees; the wide one so a gun pointing well off still has a way to climb)
-        r_aim = armed * (W['aim_wide'] * torch.exp(-e_aim ** 2 / 1.0) + W['aim'] * torch.exp(-e_aim ** 2 / 0.1) + W['aim_fine'] * torch.exp(-e_aim ** 2 / 0.01))
+        gate = torch.where((self.cov_kind > 0) & self.armed & self.want, self.cov_clear.float(), torch.ones(n, device=dv)) if self.st.get('post') else torch.ones(n, device=dv)  # (stage 28: the fine terms need a clear line while a shot is asked)
+        r_aim = armed * (W['aim_wide'] * torch.exp(-e_aim ** 2 / 1.0) + gate * (W['aim'] * torch.exp(-e_aim ** 2 / 0.1) + W['aim_fine'] * torch.exp(-e_aim ** 2 / 0.01)))
         # the rifle shouldered: the stock in the shoulder's pocket (widths 50, 15 and 5 cm: walker-m8a carried it 50-65 cm
         # off, at the hip), the forend on the chest's line (20 cm: the arms may swing the muzzle some way off it to aim)
         e_stock, e_fore = self._shoulder_err()
@@ -1438,11 +1483,11 @@ class WalkGpuEnv:
         e_sight = torch.zeros(n, device=dv)
         if self.st.get('sights'):
             e_sight, gaze = self._sight_err(); wa = (self.armed & self.want).float()
-            r_shoulder = r_shoulder + wa * (W['sight_far'] * (1 - e_sight / 0.3).clamp_min(0) + W['sight_wide'] * torch.exp(-e_sight ** 2 / 0.0225) + W['sight'] * torch.exp(-e_sight ** 2 / 0.0016) + W['gaze'] * torch.exp(-gaze ** 2 / 0.09))
+            r_shoulder = r_shoulder + wa * gate * (W['sight_far'] * (1 - e_sight / 0.3).clamp_min(0) + W['sight_wide'] * torch.exp(-e_sight ** 2 / 0.0225) + W['sight'] * torch.exp(-e_sight ** 2 / 0.0016) + W['gaze'] * torch.exp(-gaze ** 2 / 0.09))
         # the shots: a hit asked for, a miss, a shot nobody asked for
         r_shot = W['hit'] * hit.float() - W['miss'] * (fire & self.want & ~hit).float() * (1 + 2 * ((e_shot - self.tol) / 0.2).clamp(0, 1) * float(bool(self.st.get('ready')))) - W['unasked'] * (pull & ~self.want).float()  # (stage 12: a miss costs up to three times as much the wider it is: walk22 fired with the bore 11-25 degrees off)
         # (and the bore held inside the tolerance while a shot is asked for)
-        r_gun = r_aim + r_shoulder + W['on_target'] * (self.want & (e_aim < self.tol)).float() * float(shoot)
+        r_gun = r_aim + r_shoulder + W['on_target'] * gate * (self.want & (e_aim < self.tol)).float() * float(shoot)
         # (a shot's kick: for RECOVER decisions these are paid no lower than they stood before the shot)
         if self.st.get('sights'):
             self.latch = torch.where(fire & self.want, torch.maximum(self.r_gun, torch.where(self.since_shot < RECOVER, 0.97 * self.latch, torch.zeros_like(self.latch))), self.latch)  # (in a string of shots: the stand before the string, fading 3% a shot)
@@ -1454,7 +1499,7 @@ class WalkGpuEnv:
             r_gun = r_gun * (0.3 + 0.7 * r_vel)
         # (and the trigger itself, every decision: for it with a shot asked for and the bore inside the tolerance, against
         # it otherwise. A shot's own reward teaches little about holding fire: one decision's pause only puts the shot off)
-        r_shot = r_shot + W['trig'] * used[:, self.AJ] * torch.where(self.want & (e_shot < self.tol), 1.0, -1.0) * armed * float(shoot)
+        r_shot = r_shot + W['trig'] * used[:, self.AJ] * torch.where(self.want & (e_shot < self.tol) & (gate > 0.5), 1.0, -1.0) * armed * float(shoot)
         _, gpel = self._scan_ground() if self.terrain else (None, torch.zeros(n, device=dv))
         head = self.xpos[:, self.bid['neck'], 1] + 0.19 - gpel  # (above the ground under the pelvis)
         pk = self.pick.float(); pw = self.pick & (~self.pick_body | bool(self.st.get('grab'))); pkw = pw.float(); loose = pw | (self.pick_grace > 0)
@@ -1538,6 +1583,7 @@ class WalkGpuEnv:
         # inside the 6 cm. The same in walk33 (the ground 74% to 5%); walk32 picked up for the pistol it was handed. From reach4, in
         # the stage that only grabs: while asked and through the grace after, the height counts once)
         hk = (1 + 3.0 * self.depth * float(leans)) if not self.st.get('grab') else torch.where(loose, torch.ones_like(self.depth), 1 + 3.0 * self.depth * float(leans))
+        if self.st.get('post'): hk = torch.where(covf > 0, torch.ones_like(self.depth), hk)
         r_lean = W['lean'] * (0.5 * (1 - e_lean / 0.5).clamp_min(0) + torch.exp(-e_lean ** 2 / 0.02)) * float(leans)
         fr_ = pk * self.pick_depth; r_lean = r_lean * (1 - fr_) + W['lean'] * 1.5 * float(leans) * fr_
         rew = (hk * W['height'] * r_height + r_lean + W['vel'] * r_vel + W['vel_fine'] * r_fine + W['turn'] * r_turn + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock
@@ -1551,6 +1597,9 @@ class WalkGpuEnv:
         if self.st.get('cover'):
             has = ((self.cov_kind > 0) & self.armed).float(); wf = self.want.float()
             r_cover = -has * ((1 - wf) * COVER['hide'] * self.cov_expo + wf * (COVER['peek'] * self.cov_expo + COVER['blocked'] * (~self.cov_clear).float() + COVER['far'] * self.cov_gap))
+            if self.st.get('post'):
+                kg = ((self.cov_since - POST['grace'][0]).float() / POST['grace'][1]).clamp(0, 1)
+                r_cover = -has * ((1 - wf) * COVER['hide'] * kg * self.cov_expo + wf * (COVER['peek'] * self.cov_x + COVER['blocked'] * (~self.cov_clear).float() + COVER['far'] * self.cov_gap) + POST['through'] * self.cov_pen)
             rew = rew + r_cover; cl = self.cov_log; cl[:] = [x * 0.999 for x in cl]  # (the log's: about the last 1,000 decisions)
             cl[0] += float((has * (1 - wf) * self.cov_expo).sum()); cl[1] += float((has * (1 - wf)).sum()); cl[2] += float((has * wf * self.cov_expo).sum()); cl[3] += float((has * wf).sum()); cl[4] += float((has * wf * self.cov_clear.float()).sum())
         if getattr(self, 'debug', False):  # (for tools: each term as it enters the reward)
@@ -1649,9 +1698,13 @@ class WalkGpuEnv:
             self.blur = self.blur * (1 - DT / BLUR_T) + (2 * DT / BLUR_T) ** 0.5 * (self._rand(n, 2) - 0.5) * 12 ** 0.5
         if self.st.get('shoot'):  # (the request dropped or made again every 1-4 s, the aim as it was: a target down, another up)
             self.asked += self.want.long(); self.twant -= 1
-            flip = self.twant <= 0
+            flip = self.twant <= 0; was_want = self.want.clone()
             self.want = torch.where(flip, self.armed & (self._rand(n) < 0.7), self.want)
             self.twant = torch.where(flip, ((180 + 180 * self._rand(n)) if self.st.get('cover') else (50 + 150 * self._rand(n))).long(), self.twant)
+            if self.st.get('post'):  # (behind cover: a shot asked and not, turn about, 1.5-6 s)
+                hc = (self.cov_kind > 0) & self.armed
+                self.want = torch.where(flip & hc, ~was_want, self.want); self.twant = torch.where(flip & hc, (90 + 270 * self._rand(n)).long(), self.twant)
+                self.cov_since = torch.where(flip & hc, torch.zeros_like(self.cov_since), self.cov_since + 1)
             if self.st.get('cover'): self._cover_tell()
         if self.st.get('ready'):
             self.tready -= 1; fl = self.tready <= 0
