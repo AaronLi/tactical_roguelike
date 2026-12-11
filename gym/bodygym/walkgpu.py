@@ -1578,7 +1578,7 @@ class WalkGpuEnv:
         fell = (head < torch.where(loose, 0.4, 0.75)) | (chest_up < torch.where(loose, -0.3, 0.3))
         # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
         covf = ((self.cov_kind > 0) & self.armed).float() if self.st.get('cover') else torch.zeros(n, device=dv)  # (behind cover: what is told is where to start)
-        herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND - 0.04 * self._jog() - COVER['h_free'] * covf).clamp_min(0)
+        herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND - 0.04 * self._jog() - (0.04 if self.st.get('post') else COVER['h_free']) * covf).clamp_min(0)  # (stage 28 on: the crouch told behind cover is to be kept: cover5 stood at 0.92 m through a peek told 0.78)
         if self.st.get('gait'): herr = torch.where((self._gait()[0] > 0.5) & (qp[:, 1] - gpel > H_WALK - H_DEEP * self.depth), torch.zeros_like(herr), herr)
         if self.st.get('jog'):  # (the joggers' speed against the speed told, and the level up or down by it)
             jm = (self.cmd[:, 0] > JOG0 + 0.05) & ~fell
