@@ -788,6 +788,13 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     asked, clear to shoot 94% (a corner open right), 92% (open left), 96% (the low wall); seen hidden 5%, 5%, 14%;
     through the wall 0.3 cm; no falls in 768 x 20 s. Out at a corner 66-70% of it but the head is seen still: it
     steps to the place told and no less. The armed expert starts from it.
+    A peek at a corner made a lean from behind the edge (the place out 10 cm short of it, the full lean, a third of
+    the crouch): cover5 on it, untrained: 17-23% seen out (66-70%), clear 36-41%; the pelvis level (-1 degree), the
+    chest rolled 21, the feet 35 cm apart (27 hidden); the crouch not followed (0.92 m told 0.78: the height's free
+    band behind cover was 12 cm, now 4).
+    reach6 (90 min from reach5, the new legs, the trunk's term, no crouch from 0.6 m up): the chest's pitch standing
+    -9 degrees (41), 14 a few seconds after a reach; reaching at 0.9-1.1 m 16 (39), 0.6-0.75 m 37 standing at 0.89 m,
+    the ground 63 (76); picked up 100% at every height in 0.5-0.8 s, no falls in 3,072; the arms inside the body 0.0 cm.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
