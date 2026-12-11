@@ -287,6 +287,13 @@ RUN = 2.0
 # stage that only grabs, from reach5: the forearms' and hands' depth inside the body costs, INSIDE a metre summed over five
 # points an arm, asked or not (_arm_inside))
 INSIDE, INSIDE_FREE = 30.0, 0.03
+# (reach5 stands with its chest 41 degrees forward, asked or not (walk32 unarmed: -4), and reaches a point at 0.9-1.1 m
+# with it 39 forward, one on the ground 76: the upright chest's term is 0.2, the pose's a square of a small angle, and
+# a hand is nearer everything from a stoop. And a crouch was told with every item under 0.75 m. From reach6, in the stage
+# that only grabs: the chest's tilt from upright costs HUNCH a radian past what is free: 10 degrees; 17 for a point on
+# the pelvis; for an item in the world 15 at 0.9 m up or more, to 66 at 0.45 m or less; through the grace after a request
+# what it had, running out. And no crouch is told with an item 0.6 m up or more (it stands, and bends))
+HUNCH, GRAB_HIGH = 4.0, 0.6
 # 28: cover, made again (cover4: clear to shoot at a corner 50% open right, 32% open left, the low wall 84%, but the muzzle
 # through the wall's plane a third of the time, which counted as clear: 28%, 11% and 39% with it on its own side; and it
 # moved 8-11 cm, never stepping). What stage 26 had wrong, a second planner's reading, checked: it was told to stand still
@@ -618,7 +625,8 @@ class WalkGpuEnv:
         w[:, 1] = self._ground(w[:, 0:1], w[:, 2:3])[:, 0] + loc[:, 1]
         self.pick_x0 = torch.where(m[:, None], self.qpos[:, [0, 2]], self.pick_x0); self.pick_wait = self.pick_wait | m; self.pick_body = self.pick_body & ~m; self.pick_prev = self.pick_prev & ~m
         # (a crouch told with it, as the game does: none for an item PICK_HIGH up or more, the deepest for one on the ground)
-        self.pick_depth = torch.where(m, ((PICK_HIGH - loc[:, 1]) / (PICK_HIGH - 0.15)).clamp(0, 1), self.pick_depth); self.depth = torch.where(m, self.pick_depth, self.depth)
+        hi_ = GRAB_HIGH if self.st.get('grab') else PICK_HIGH
+        self.pick_depth = torch.where(m, ((hi_ - loc[:, 1]) / (hi_ - 0.15)).clamp(0, 1), self.pick_depth); self.depth = torch.where(m, self.pick_depth, self.depth)
         self.pick_p = torch.where(m[:, None], w, self.pick_p); self.pick_hand = torch.where(m, hand, self.pick_hand); self.pick = self.pick | m; self.pick_near = torch.where(m, 0, self.pick_near)
         self.tpick = torch.where(m, (240 + 120 * self._rand(n)).long() if secs is None else torch.full_like(self.tpick, int(secs / DT)), self.tpick)
         self.cmd = torch.where(m[:, None], torch.zeros_like(self.cmd), self.cmd); self.still = torch.where(m, 1.0, self.still); self.lean = torch.where(m, 0.0, self.lean); self.tcmd = torch.where(m, self.tcmd.clamp_min(420), self.tcmd)
@@ -1558,7 +1566,12 @@ class WalkGpuEnv:
             self.pick_dprev = d; self.pick_prev = self.pick.clone()
             sh = self.xpos[:, [self.bid['uarmL'], self.bid['uarmR']]][torch.arange(n, device=dv), (self.pick_hand > 0).long()]
             r_pick = r_pick - pk * 10.0 * ((sh - self.pick_p).norm(dim=-1) - ARM_REACH).clamp(0, 0.6)
-            if self.st.get('grab'): self.arm_in = self._arm_inside(); r_pick = r_pick - INSIDE * self.arm_in
+            if self.st.get('grab'):
+                self.arm_in = self._arm_inside(); r_pick = r_pick - INSIDE * self.arm_in
+                tilt = torch.acos(chest_up); world = self.pick & ~self.pick_body
+                free = torch.where(world, 0.26 + 0.9 * ((0.9 - (self.pick_p[:, 1] - gpel)) / 0.45).clamp(0, 1), torch.where(self.pick & (self.pick_anchor == 0), torch.full_like(tilt, 0.30), torch.full_like(tilt, 0.17)))
+                free = torch.where(~self.pick, 0.17 + 1.0 * self.pick_grace.float() / 90, free)
+                self.hunch = (tilt - free).clamp_min(0); r_pick = r_pick - HUNCH * self.hunch
             r_pick = r_pick + 5.0 * self.draw_join - (self.draw & ~self.draw_back).float() * 4.0 * self.draw_gap.clamp(max=1.0) + REACH_PAY * self.draw_prog
             nk = self.bid['neck']; _, yq = self._heading(); iy = qconj(yq)
             eye = self.xpos[:, nk] + 0.19 * qrot(self.xquat[:, nk], self.ey.expand(n, 3))
