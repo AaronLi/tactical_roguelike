@@ -808,6 +808,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     walking at 0.8 93% (89). Failing: armed walking 0.50 of 0.8 m/s and 0.58-0.68 of 1.2 (walk32 0.80, 1.13): cover5,
     its start, had lost walking on the cover-only stage (0.13 of 0.8), and 120 min brought back part of it. armed2
     carries on from armed1 on the same stage.
+    reach7 (stage 31, 120 min from reach6, which never held a gun): the unarmed's pick-ups kept (100% at every height,
+    0.6-0.8 s, no falls). The armed's reaches not learned: 0% of chest pouch, belt pouch and door's handle with either
+    gun, the pistol's magazine well 36% (it starts 6 cm off); the palm ends 35 cm from a chest pouch (40 when asked),
+    20 from the rifle's magazine well (32), 24 from a door's handle (60; 1 in 10 within 9 cm); the aim 25 degrees off;
+    no falls holding a gun (reach5 fell 1 in 10 with the rifle). It stands with the gun and has begun to move the hand:
+    reach8 carries on from it after armed2.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
