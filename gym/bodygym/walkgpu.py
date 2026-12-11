@@ -287,6 +287,7 @@ RUN = 2.0
 # stage that only grabs, from reach5: the forearms' and hands' depth inside the body costs, INSIDE a metre summed over five
 # points an arm, asked or not (_arm_inside))
 INSIDE, INSIDE_FREE = 30.0, 0.03
+LEG_HIP, LEG_KNEE, LEG_ANKLE = 230.0, 250.0, 230.0  # (the game's body: 150, 150, 120; times the strength drawn, 0.875 at the mean)
 # (reach5 stands with its chest 41 degrees forward, asked or not (walk32 unarmed: -4), and reaches a point at 0.9-1.1 m
 # with it 39 forward, one on the ground 76: the upright chest's term is 0.2, the pose's a square of a small angle, and
 # a hand is nearer everything from a stoop. And a crouch was told with every item under 0.75 m. From reach6, in the stage
@@ -309,6 +310,24 @@ HUNCH, GRAB_HIGH = 4.0, 0.6
 POST = dict(through=20.0, out=0.15, grace=(30, 18))
 STAGES.append(dict(STAGES[22], name='run', run=True, jog=3.0, armed=0.0))
 STAGES.append(dict(STAGES[26], name='post', post=True))  # (28; what it is: above, at POST)
+# 29: walking and running, made again (run1, stage 27, measured: no moment at any speed with both feet off the ground; 2.2
+# steps a second at every speed told, the step 0.37 m at 0.8 m/s to 0.86 at 2.5; 1.9 m/s its most; the chest 35 degrees
+# forward at 0.8 m/s and 48 at 3.0, the head held level over it. A fast walk, stooped: a gait with a foot always down tops
+# out near 2.1 m/s on these legs. A third planner's reading, checked so far as measured: nothing asked for a moment in
+# the air (the clock's stance half paid a still foot whether or not it touched); told 3.0 and going 1.9 kept most of what
+# there was to earn; the trunk's free rooms add to 34 degrees; and the legs were walking's (the ankle 1.4 N m a kg). Here
+# ('gait'), from the walking expert unarmed2:
+#   the legs stronger for every stage (LEG_*, the limits the game's body gives times the strength drawn: hip 200, knee 220,
+#     ankle 200 N m at the mean; 0: as the body has them);
+#   the clock by the speed told: a walk under 1.7 m/s (0.62 + 0.27 v strides a second, a foot down 0.66 - 0.04 v of the
+#     stride), a run over 2.1 (1.25 + 0.07 v; 0.42 - 0.03 (v - 2.2)), blended between; and it is paid on the feet's contact:
+#     a stance foot down and still, a swing foot up;
+#   running (over 1.9 m/s told): both feet down costs GAIT; walking: neither down costs GAIT;
+#   the chest's tilt past 9 degrees and 2.3 more a m/s told costs TRUNK a radian;
+#   the height: a runner may be above what is told (a floor only);
+#   told over JOG0, what is paid for nothing (the height, upright, alive, the clock) is paid by the share of the speed made.
+GAIT, TRUNK = 1.0, 4.0
+STAGES.append(dict(STAGES[27], name='gait', gait=True))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -360,6 +379,9 @@ class WalkGpuEnv:
         qa, da = 7, 6
         for j in J:
             j['qa'], j['da'] = qa, da; qa += j['nq']; da += j['nv']
+        for j in J:  # (the stronger legs)
+            f_ = {'thigh': LEG_HIP, 'shin': LEG_KNEE, 'foot': LEG_ANKLE}.get(j['name'][:-3], 0.0) if j['name'].endswith('_x') else 0.0
+            if f_ > 0: j['f'] = f_
         self.J = J
         xml = open(os.path.join(GYM, 'mujoco', 'walker_hip.xml' if self.hip else 'walker.xml')).read()
         if walls:  # (for tools: solid boxes in the world, (cx, cy, cz, hx, hy, hz) each, that the body touches as it does the floor. The gun has no
@@ -1002,7 +1024,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post', 'gait') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1211,11 +1233,17 @@ class WalkGpuEnv:
         """How far past a walk each is told to go: 0 at JOG0 and under, 1 at 2.5 m/s."""
         return ((torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) - JOG0) / 1.3).clamp(0, 1)
 
+    def _gait(self):
+        """Stage 29's clock by the speed told: how far it is a run (0 a walk under 1.7 m/s, 1 over 2.1), strides a second, the share of a stride a foot is down."""
+        v = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]); g = ((v - 1.7) / 0.4).clamp(0, 1)
+        return g, (1 - g) * (0.62 + 0.27 * v) + g * (1.25 + 0.07 * v) + 0.1 * self.cmd[:, 2].abs(), (1 - g) * (0.66 - 0.04 * v) + g * (0.42 - 0.03 * (v - 2.2))
+
     def _clock(self):
         """sin and cos of each leg's phase (the right half a cycle on), and how much each leg is in stance (smooth, duty 0.6)."""
         ph = torch.stack([self.phase, self.phase + 0.5], -1) * 2 * math.pi
         sc = torch.stack([ph[:, 0].sin(), ph[:, 0].cos(), ph[:, 1].sin(), ph[:, 1].cos()], -1)
         half = ((0.6 - 0.25 * self._jog()) * math.pi)[:, None]  # (half the stance, as an angle: duty 0.6, 0.35 at a jog)
+        if self.st.get('gait'): half = (self._gait()[2] * math.pi)[:, None]
         stance = torch.sigmoid(8 * (torch.cos(ph - half) - torch.cos(half)))
         still = self.still[:, None] > 0.5
         sc = torch.where(still, torch.zeros_like(sc), sc); stance = torch.where(still, torch.ones_like(stance), stance)
@@ -1387,6 +1415,7 @@ class WalkGpuEnv:
             self.graph.replay()
         else:
             self._sub()
+        if self.st.get('gait'): self.freq = self._gait()[1]
         self.phase.add_(self.freq * DT).remainder_(1.0)
         self.t += 1; self.tcmd -= 1
         self.push_left.sub_(1).clamp_(min=0); self.push_next -= 1
@@ -1419,6 +1448,7 @@ class WalkGpuEnv:
         p_slip = (down * vxz).sum(-1)
         _, stance = self._clock()
         r_clock = ((1 - stance) * (1 - down) + stance * torch.exp(-vxz / 0.05)).mean(-1)
+        if self.st.get('gait'): r_clock = ((1 - stance) * (1 - down) + stance * down * torch.exp(-vxz / 0.05)).mean(-1)
         p_clear = ((1 - stance) * ((0.04 - fore).clamp_min(0) / 0.04)).sum(-1)
         p_smooth = ((self.last - self.prev_act)[:, :self.AJ] ** 2).mean(-1)
         hq = qp[:, self.Ho_qa]; mid = (self.ho_lo + self.ho_hi) / 2; half = (self.ho_hi - self.ho_lo) / 2
@@ -1515,6 +1545,7 @@ class WalkGpuEnv:
         # the stance: the pelvis at the told height above the ground under it (a band either side; a slope out to 0.4 m off)
         covf = ((self.cov_kind > 0) & self.armed).float() if self.st.get('cover') else torch.zeros(n, device=dv)  # (behind cover: what is told is where to start)
         herr = ((qp[:, 1] - gpel - (H_WALK - H_DEEP * self.depth)).abs() - H_BAND - 0.04 * self._jog() - COVER['h_free'] * covf).clamp_min(0)
+        if self.st.get('gait'): herr = torch.where((self._gait()[0] > 0.5) & (qp[:, 1] - gpel > H_WALK - H_DEEP * self.depth), torch.zeros_like(herr), herr)
         if self.st.get('jog'):  # (the joggers' speed against the speed told, and the level up or down by it)
             jm = (self.cmd[:, 0] > JOG0 + 0.05) & ~fell
             self.jog_e += float((fwd / self.cmd[:, 0].clamp_min(0.1)).clamp(0, 1.2)[jm].sum()); self.jog_c += int(jm.sum())
@@ -1606,6 +1637,11 @@ class WalkGpuEnv:
         if self.st.get('run'):
             jf_ = self._jog(); rn = (self.cmd[:, 0] > JOG0).float()
             rew = rew + rn * RUN * (fwd.clamp_min(0) / self.cmd[:, 0].clamp_min(0.1)).clamp(max=1.0) + jf_ * (0.5 * W['energy'] * self.energy_k * p_energy + 0.7 * W['head'] * p_head + 0.5 * W['level'] * p_level)
+        if self.st.get('gait'):
+            g_ = self._gait()[0]; mvg = (self.still < 0.5).float(); nd = down.sum(-1)
+            self.flight = (nd == 0).float(); self.trunk_over = (torch.acos(chest_up) - (0.15 + 0.04 * torch.hypot(self.cmd[:, 0], self.cmd[:, 1]))).clamp_min(0)
+            share = torch.where(self.cmd[:, 0] > JOG0, (fwd.clamp_min(0) / self.cmd[:, 0].clamp_min(0.1)).clamp(max=1.0), torch.ones_like(fwd))
+            rew = rew - mvg * GAIT * torch.where(g_ > 0.5, (nd == 2).float(), self.flight) - TRUNK * self.trunk_over - 0.7 * (1 - share) * (hk * W['height'] * r_height + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock)
         r_cover = torch.zeros(n, device=dv)
         if self.st.get('cover'):
             has = ((self.cov_kind > 0) & self.armed).float(); wf = self.want.float()
