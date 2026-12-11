@@ -1601,7 +1601,7 @@ class WalkGpuEnv:
                 self.arm_in = self._arm_inside(); r_pick = r_pick - INSIDE * self.arm_in
                 tilt = torch.acos(chest_up); world = self.pick & ~self.pick_body
                 free = torch.where(world, 0.26 + 0.9 * ((0.9 - (self.pick_p[:, 1] - gpel)) / 0.45).clamp(0, 1), torch.where(self.pick & (self.pick_anchor == 0), torch.full_like(tilt, 0.30), torch.full_like(tilt, 0.17)))
-                free = torch.where(~self.pick, 0.17 + 1.0 * self.pick_grace.float() / 90, free)
+                free = torch.where(~self.pick, 0.17 + 1.0 * self.pick_grace.float() / 90, free) + 0.42 * self.lean.abs() + 0.3 * self.depth * (~world).float()  # (and a lean or a crouch told: its own tilt free)
                 self.hunch = (tilt - free).clamp_min(0); r_pick = r_pick - HUNCH * self.hunch
             r_pick = r_pick + 5.0 * self.draw_join - (self.draw & ~self.draw_back).float() * 4.0 * self.draw_gap.clamp(max=1.0) + REACH_PAY * self.draw_prog
             nk = self.bid['neck']; _, yq = self._heading(); iy = qconj(yq)
@@ -1639,7 +1639,7 @@ class WalkGpuEnv:
             rew = rew + rn * RUN * (fwd.clamp_min(0) / self.cmd[:, 0].clamp_min(0.1)).clamp(max=1.0) + jf_ * (0.5 * W['energy'] * self.energy_k * p_energy + 0.7 * W['head'] * p_head + 0.5 * W['level'] * p_level)
         if self.st.get('gait'):
             g_ = self._gait()[0]; mvg = (self.still < 0.5).float(); nd = down.sum(-1)
-            self.flight = (nd == 0).float(); self.trunk_over = (torch.acos(chest_up) - (0.15 + 0.04 * torch.hypot(self.cmd[:, 0], self.cmd[:, 1]))).clamp_min(0)
+            self.flight = (nd == 0).float(); self.trunk_over = (torch.acos(chest_up) - (0.15 + 0.04 * torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) + 0.42 * self.lean.abs() + 0.3 * self.depth)).clamp_min(0)  # (a lean or a crouch told: its own tilt free)
             share = torch.where(self.cmd[:, 0] > JOG0, (fwd.clamp_min(0) / self.cmd[:, 0].clamp_min(0.1)).clamp(max=1.0), torch.ones_like(fwd))
             rew = rew - mvg * GAIT * torch.where(g_ > 0.5, (nd == 2).float(), self.flight) - TRUNK * self.trunk_over - 0.7 * (1 - share) * (hk * W['height'] * r_height + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock)
         r_cover = torch.zeros(n, device=dv)
