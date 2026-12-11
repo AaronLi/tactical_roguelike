@@ -777,6 +777,17 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     in 0.6-0.8 s, no falls; the body's points 1142 of 1173. The reach expert.
     Stage 28 (cover made again), before any training, walk32 on it: a shot asked, clear to shoot 89% (a corner open
     right), 84% (open left), 79% (the low wall); seen hidden 4-9%; but out at a corner two thirds of it is seen.
+    reach5's posture: the chest 41 degrees forward with nothing asked (walk32 -4), 39 reaching at 0.9-1.1 m, 76 at the
+    ground; a crouch told with every item under 0.75 m. For reach6: the trunk's term, no crouch from 0.6 m up.
+    run1's gait (walkgait.py): no moment with both feet off the ground at any speed, 2.2 steps a second throughout,
+    the chest 35-48 degrees forward. Stage 29 and stronger legs (hip 200, knee 220, ankle 200 N m, every stage).
+    An audit of the six experts: three and getting up (the unarmed's gait 29; the armed 30: moving, shooting, cover;
+    reaching 31, the armed among them, a rifle's hand off the forend too, the gun's magazine well and a door's
+    handle asked). The fixes one stage had are every stage's. The student's stage 32 and trainer made again.
+    cover5 (stage 28, 120 min from walk32, old legs; measured on the new, walkcover.py, 1 s after each change): a shot
+    asked, clear to shoot 94% (a corner open right), 92% (open left), 96% (the low wall); seen hidden 5%, 5%, 14%;
+    through the wall 0.3 cm; no falls in 768 x 20 s. Out at a corner 66-70% of it but the head is seen still: it
+    steps to the place told and no less. The armed expert starts from it.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
