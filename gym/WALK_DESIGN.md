@@ -802,6 +802,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     0.6 m/s (unarmed2 0.32), sideways 0.30 of 0.5 (0.36): 9 commands in 10 were runs.
     The new legs under the old checkpoints (runs/baseline_newlegs.txt): walk32 armed walks and shoots as before
     (rifle standing 94% within 11.5 degrees), cover5 on the lean peek clear 42/37% at corners, 96% at the low wall.
+    armed1 (stage 30, 120 min from cover5): the lean peek learned: clear to shoot 90/93% at corners (right/left), 93%
+    at the low wall; seen while hidden 3/3/7%; through the wall 0.1-0.2 cm; seen but the head when out 29-37% (stepping
+    out was 66-70%); no falls. Shooting above walk32: rifle standing 97% within 11.5 degrees, first hit 0.27 s (0.43),
+    walking at 0.8 93% (89). Failing: armed walking 0.50 of 0.8 m/s and 0.58-0.68 of 1.2 (walk32 0.80, 1.13): cover5,
+    its start, had lost walking on the cover-only stage (0.13 of 0.8), and 120 min brought back part of it. armed2
+    carries on from armed1 on the same stage.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
