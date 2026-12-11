@@ -1,0 +1,42 @@
+"""The armed's reaches, measured (stage 31): rifle and pistol holders standing, the left hand asked to a point and 4 s to do
+it: a chest pouch, a belt pouch, the gun's magazine well, a door's handle; how many get there (within 6 cm for 0.2 s), how
+many have the hand back on the gun 3 s after the request ends, the aim's error meanwhile, falls.
+    python -m bodygym.walkreach runs/reach7/latest.pt   (from gym/)"""
+import sys, torch
+from .walkgpu import WalkGpuEnv, DT, RMAG, PMAG
+from .walkppo import Agent
+from .ppo_mj import TorchNorm
+from .mjgpu import qrot
+s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
+agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
+norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
+KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle"); n = 96; N = n * 2 * len(KIND)
+env = WalkGpuEnv(n=N, graphs=False, stage=31, terrain=False); env.set_stage(31, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06
+torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
+env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol'); obs = env._observe(noise=False)
+got = torch.zeros(N, dtype=torch.bool, device=dv); back = torch.zeros(N, dtype=torch.bool, device=dv); fell = torch.zeros(N, dtype=torch.bool, device=dv); tgot = torch.zeros(N, device=dv); aim = torch.zeros(N, device=dv); na = 0
+one = torch.ones(N, dtype=torch.bool, device=dv)
+with torch.no_grad():
+    for t in range(60 + 240 + 180):
+        env.cmd[:] = 0; env.still[:] = 1; env.tcmd[:] = 10 ** 6; env.depth[:] = 0; env.lean[:] = 0; env.push_next[:] = 10 ** 9; env.taim[:] = 10 ** 6; env.want[:] = False
+        if t == 60:
+            hand = -torch.ones(N, device=dv); r3 = lambda: torch.rand(N, device=dv)
+            off = torch.stack([-0.1 + 0.2 * r3(), 0.0 + 0.15 * r3(), -0.18 * torch.ones(N, device=dv)], -1)                                   # chest
+            off = torch.where((kind == 1)[:, None], torch.stack([-0.2 * torch.ones(N, device=dv), -0.05 + 0.1 * r3(), -0.05 + 0.1 * r3()], -1), off)   # belt, the left side
+            off = torch.where((kind == 2)[:, None], torch.where(pis[:, None], torch.tensor(PMAG, device=dv).expand(N, 3), torch.tensor(RMAG, device=dv).expand(N, 3)), off)
+            anchor = torch.where(kind == 0, 1, torch.where(kind == 1, 0, 2))
+            env.ask_reach(kind < 3, hand, anchor, off, secs=4)
+            th = -(0.2 + 0.8 * r3()); r = 0.35 + 0.25 * r3()
+            env.ask_pick(kind == 3, hand, torch.stack([r * th.sin(), 0.9 + 0.25 * r3(), -r * th.cos()], -1), secs=4); obs = env._observe(noise=False)
+        obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
+        fell |= done & info['fell']
+        if t >= 60:
+            g = (env.pick_got > 0) & ~got; tgot = torch.where(g, torch.full_like(tgot, (t - 60) * DT), tgot); got |= g
+            if env.pick.any():
+                bore = qrot(env._gunq(), env.enz.expand(N, 3)); aim += torch.rad2deg(torch.acos((bore * env._aim_eff()).sum(-1).clamp(-1, 1))) * env.pick.float(); na += 1
+    back = (env.eq[:, 0] > 0) | (env.eq[:, 1] > 0)
+print(sys.argv[1]); print('gun, asked | reached | in (median) | hand back on the gun 3 s after | the aim off while reaching | fell')
+for w, wn in ((False, 'rifle'), (True, 'pistol')):
+    for k, kn in enumerate(KIND):
+        m = (kind == k) & (pis == w)
+        print(f'{wn}, {kn:14s} | {100 * got[m].float().mean():3.0f}% | {float(tgot[m & got].median()) if bool((m & got).any()) else float("nan"):.1f} s | {100 * back[m].float().mean():3.0f}% | {float(aim[m].mean()) / max(na, 1):.0f} deg | {int(fell[m].sum())} of {int(m.sum())}')
