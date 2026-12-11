@@ -814,6 +814,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     20 from the rifle's magazine well (32), 24 from a door's handle (60; 1 in 10 within 9 cm); the aim 25 degrees off;
     no falls holding a gun (reach5 fell 1 in 10 with the rifle). It stands with the gun and has begun to move the hand:
     reach8 carries on from it after armed2.
+    armed2 (120 min more): clear to shoot 94/88% at corners (right/left), 94% at the low wall; seen hidden 3/2/4%;
+    rifle standing 96% within 11.5 degrees, first hit 0.26 s. The armed's slow walk was the tool's: walkspeed set the
+    checkpoint's stage and so put 4 walkers in 10 at cover, their commands overwritten (now covshare 0 there). Without:
+    rifle 0.80 of 0.8 m/s and 1.16 of 1.2, pistol 0.79 and 1.13, as walk32; falls at 1.2 m/s about twice walk32's
+    (1.2-2.4 in the tool's count against 0.2-1.1). The unarmed in this armed-only stage: 0.65 of 0.8 (not its job).
+    walkvideo --picks takes G (the gun's frame) beside P and C.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

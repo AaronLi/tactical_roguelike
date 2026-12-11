@@ -197,10 +197,10 @@ with torch.no_grad():
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
         if picks and t >= 60 and (t - 60) % int(a.pick_every / DT) == 0:
             pn = [h[((t - 60) // int(a.pick_every / DT)) % len(h)] for h in picks]
-            hd = torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in pn], device='cuda'); onb = torch.tensor([h[1] in ('P', 'C') for h in pn], device='cuda')
-            if bool((~onb).any()): env.ask_pick(~onb, hd, torch.tensor([[0.0, 1.0, -0.3] if h[1] in ('P', 'C') else [float(h[1]), float(h[2]), -float(h[3])] for h in pn], device='cuda'), secs=min(5.0, a.pick_every - 0.5))
+            hd = torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in pn], device='cuda'); onb = torch.tensor([h[1] in ('P', 'C', 'G') for h in pn], device='cuda')
+            if bool((~onb).any()): env.ask_pick(~onb, hd, torch.tensor([[0.0, 1.0, -0.3] if h[1] in ('P', 'C', 'G') else [float(h[1]), float(h[2]), -float(h[3])] for h in pn], device='cuda'), secs=min(5.0, a.pick_every - 0.5))
             if bool(onb.any()):  # (hand:P|C:right:up:ahead: a point on the pelvis or the chest, in its frame)
-                env.ask_reach(onb, hd, torch.tensor([1 if h[1] == 'C' else 0 for h in pn], device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])] if h[1] in ('P', 'C') else [0.0, 0.0, 0.0] for h in pn], device='cuda'), secs=min(4.0, a.pick_every - 0.5))
+                env.ask_reach(onb, hd, torch.tensor([1 if h[1] == 'C' else 2 if h[1] == 'G' else 0 for h in pn], device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])] if h[1] in ('P', 'C', 'G') else [0.0, 0.0, 0.0] for h in pn], device='cuda'), secs=min(4.0, a.pick_every - 0.5))
             obs = env._observe(noise=False)
         if covers: env._cover_tell()
         CMD_IN, DEP_IN, LEAN_IN, WANT_IN = env.cmd.clone(), env.depth.clone(), env.lean.clone(), env.want.clone()  # (what it is told this decision: the labels)

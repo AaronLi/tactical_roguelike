@@ -7,7 +7,7 @@ s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
 CELLS = [(w, v, sd, want) for w in ('none', 'rifle', 'pistol') for v, sd in ((0.8, 0.0), (1.2, 0.0), (0.0, 0.5), (-0.6, 0.0), (-0.1, 0.0), (0.0, 0.0)) for want in ((0,) if w == 'none' else (0, 1))]; n = 48; K = len(CELLS)
-env = WalkGpuEnv(n=K * n, stage=2, terrain=False); env.set_stage(2, 0.0); env.energy_k = 1.0; env.like(s['stage']); env.st = dict(env.st, armed=1.0); env.hold_tol = True
+env = WalkGpuEnv(n=K * n, stage=2, terrain=False); env.set_stage(2, 0.0); env.energy_k = 1.0; env.like(s['stage']); env.st = dict(env.st, armed=1.0, covshare=0.0)  # (no walker put at cover: armed1 and armed2 read 0.5 m/s told 0.8 with 4 in 10 there); env.hold_tol = True
 rep = lambda xs: torch.tensor(xs, device='cuda').repeat_interleave(n, 0)
 c = rep([[v, sd, 0.0] for _, v, sd, _ in CELLS]); wt = rep([w for *_, w in CELLS]).bool()
 gen = torch.Generator(device='cuda'); gen.manual_seed(5)
