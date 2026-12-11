@@ -283,6 +283,10 @@ STAGES.append(dict(STAGES[21], name='cover', cover=True, armed=1.0, still=1.0))
 # person's jog takes 2-2.5 at the ankle. unarmed2 at 1.5 m/s asked the hip for its limit 19% of the time, the knee and ankle
 # for a quarter of theirs. If the run stops short with the ankle at its limit, the body wants stronger legs.)
 RUN = 2.0
+# (reach4's clips: a hand brought to the far hip or the chest goes through the trunk, the arms colliding with nothing. In the
+# stage that only grabs, from reach5: the forearms' and hands' depth inside the body costs, INSIDE a metre summed over five
+# points an arm, asked or not (_arm_inside))
+INSIDE, INSIDE_FREE = 30.0, 0.03
 STAGES.append(dict(STAGES[22], name='run', run=True, jog=3.0, armed=0.0))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
@@ -605,6 +609,27 @@ class WalkGpuEnv:
         self.tpick = torch.where(m, (240 + 120 * self._rand(n)).long() if secs is None else torch.full_like(self.tpick, int(secs / DT)), self.tpick)
         self.cmd = torch.where(m[:, None], torch.zeros_like(self.cmd), self.cmd); self.still = torch.where(m, 1.0, self.still); self.lean = torch.where(m, 0.0, self.lean); self.tcmd = torch.where(m, self.tcmd.clamp_min(420), self.tcmd)
         self.pick_n += int(m.sum())
+
+    def _arm_inside(self):
+        """How far (m, summed) the forearms and hands are inside the body: five points an arm (two along the forearm, the wrist,
+        the palm, the fingers) against the trunk (pelvis, waist, chest), the head and the legs, each as its capsule. The model's
+        arms collide with nothing but the floor. The first INSIDE_FREE m is free: an arm hanging at the side is 2 cm into the
+        pelvis's capsule, and a palm on a point of the body lies against it."""
+        n, B = self.n, self.bid; f3 = lambda v: torch.tensor(v, device=self.dev).expand(n, 3)
+        P = lambda b, v: self.xpos[:, B[b]] + qrot(self.xquat[:, B[b]], f3(v))
+        pts, rad = [], []
+        for sd in 'LR':
+            for b, y, r in (('farm' + sd, -0.09, 0.042), ('farm' + sd, -0.18, 0.042), ('hand' + sd, 0.0, 0.042), ('hand' + sd, -0.035, 0.02), ('hand' + sd, -0.09, 0.02)):
+                pts.append(P(b, (0.0, y, 0.0))); rad.append(r)
+        p = torch.stack(pts, 1); pr = torch.tensor(rad, device=self.dev)[None]
+        caps = [(P('pelvis', (-0.1, 0.0, 0.0)), P('pelvis', (0.1, 0.0, 0.0)), 0.1), (P('pelvis', (0.0, 0.0, 0.0)), P('chest', (0.0, 0.06, 0.0)), 0.1), (P('chest', (0.0, 0.06, 0.0)), P('chest', (0.0, 0.24, 0.0)), 0.15),
+                (P('neck', (0.0, 0.19, 0.0)), P('neck', (0.0, 0.19, 0.0)), 0.11)]
+        for sd in 'LR': caps += [(P('thigh' + sd, (0.0, 0.0, 0.0)), P('thigh' + sd, (0.0, -0.44, 0.0)), 0.07), (P('shin' + sd, (0.0, 0.0, 0.0)), P('shin' + sd, (0.0, -0.36, 0.0)), 0.052)]
+        deep = torch.zeros(n, p.shape[1], device=self.dev)
+        for a, b, r in caps:
+            ab = (b - a)[:, None]; t = (((p - a[:, None]) * ab).sum(-1) / (ab * ab).sum(-1).clamp_min(1e-8)).clamp(0, 1)
+            deep = torch.maximum(deep, (r + pr - INSIDE_FREE - (p - a[:, None] - t[..., None] * ab).norm(dim=-1)).clamp_min(0))
+        return deep.sum(-1)
 
     def _body_pts(self):
         """The points on the body asked for, where they are now."""
@@ -1488,6 +1513,7 @@ class WalkGpuEnv:
             self.pick_dprev = d; self.pick_prev = self.pick.clone()
             sh = self.xpos[:, [self.bid['uarmL'], self.bid['uarmR']]][torch.arange(n, device=dv), (self.pick_hand > 0).long()]
             r_pick = r_pick - pk * 10.0 * ((sh - self.pick_p).norm(dim=-1) - ARM_REACH).clamp(0, 0.6)
+            if self.st.get('grab'): self.arm_in = self._arm_inside(); r_pick = r_pick - INSIDE * self.arm_in
             r_pick = r_pick + 5.0 * self.draw_join - (self.draw & ~self.draw_back).float() * 4.0 * self.draw_gap.clamp(max=1.0) + REACH_PAY * self.draw_prog
             nk = self.bid['neck']; _, yq = self._heading(); iy = qconj(yq)
             eye = self.xpos[:, nk] + 0.19 * qrot(self.xquat[:, nk], self.ey.expand(n, 3))
