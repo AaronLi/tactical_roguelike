@@ -772,6 +772,11 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     blocked; the plane is see-through from its far side; the cover is put where the walker stands at every new aim.
     reach4 again: its arms go through the body (they collide with nothing): 8 cm summed with nothing asked (the
     elbows 3-4 cm into the trunk), 8 cm reaching the chest. A cost from reach5 (INSIDE).
+    reach5 (60 min from reach4, the arms inside the body a cost): inside the body, summed: nothing asked 7.9 cm to
+    0.1, reaching the chest 7.8 to 0.8, the pelvis 4.6 to 0.6, the world 2.2 to 0.6; picked up 100% at every height
+    in 0.6-0.8 s, no falls; the body's points 1142 of 1173. The reach expert.
+    Stage 28 (cover made again), before any training, walk32 on it: a shot asked, clear to shoot 89% (a corner open
+    right), 84% (open left), 79% (the low wall); seen hidden 4-9%; but out at a corner two thirds of it is seen.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
