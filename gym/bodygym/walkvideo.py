@@ -54,6 +54,7 @@ ap.add_argument('--stock', type=int, default=0, help="1: the rifle's butt bears 
 ap.add_argument('--picks', default='', help='hand:right:up:ahead a panel (L or R; metres from the pelvis, above the ground): told to pick up from there (a yellow ball) at 1 s and every 7 s after, 5 s to do it (a checkpoint of stage 19 on)')
 ap.add_argument('--pick-every', type=float, default=7.0, help='--picks: seconds between requests (each has that less half a second, 5 at most); a panel may list several places, / between, asked in turn')
 ap.add_argument('--cover', default='', help='with --arms, a checkpoint of stage 26: left, right (a corner open on that side), low (a low wall) or none a panel: the cover drawn across the line to the threat, seen from behind; a shot asked for (out to shoot) from 1 s to 4 s of every 5, hidden otherwise; the lean and crouch told as training tells them')
+ap.add_argument('--lower', type=int, default=0, help='1, with --arms: the gun told lowered from 5.5 s to 9.5 s of every 10 (no shot asked for then), up otherwise')
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
@@ -183,8 +184,9 @@ with torch.no_grad():
             ya = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * ry; pa = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * rp
             env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1)); TGT[:] = env.aimw
         if shoot:  # (a shot asked for from 1 s to 4 s of every 5, within 3 degrees)
-            if not a.carry: env.ready[:] = True; env.tready[:] = 10 ** 6  # (the gun up: left to the env it was lowered at random, a shot labelled asked for over it)
             env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
+            if not a.carry:  # (the gun up: left to the env it was lowered at random, a shot labelled asked for over it; --lower: told down from 5.5 s to 9.5 s of every 10, no shot asked for then)
+                up = not (a.lower and 330 <= t % 600 < 570); env.ready[:] = up; env.tready[:] = 10 ** 6; env.want[:] = env.want & up
         if a.carry:
             ry, rp = ((float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3]) if a.retarget else (0.7, 0.17))
             if MOVE:  # (carrying it: no shot asked for, the aim straight ahead)
