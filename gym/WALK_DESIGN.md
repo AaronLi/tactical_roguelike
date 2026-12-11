@@ -800,6 +800,10 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     legs: 1.92 m/s, no flight, the chest 21); told 3.0, 2.91 with 15% flight; told 2.0, 2.02, a walk still (2% both
     down); told 0.8, 0.71-0.78, both down 47% and leaning back 5-8 degrees; no falls. Not as good: backwards 0.16 of
     0.6 m/s (unarmed2 0.32), sideways 0.30 of 0.5 (0.36): 9 commands in 10 were runs.
+    run3 (stage 29, 90 min from run2, 6 commands in 10 runs): the walk better, the run kept. Told 0.8 it goes 0.77-0.79,
+    both down 29%, the pelvis 3 degrees back; 1.5, 1.53; 2.0, 2.04; 2.5, 2.53 with 13% flight; 3.0, 2.96 with 19%
+    (4.6 steps/s of 0.65 m, the clock's 2.9: short quick steps); no falls. Sideways 0.40 of 0.5 (run2 0.30);
+    backwards 0.19 of 0.6, still not learned (runs/run3_measure.txt).
     The new legs under the old checkpoints (runs/baseline_newlegs.txt): walk32 armed walks and shoots as before
     (rifle standing 94% within 11.5 degrees), cover5 on the lean peek clear 42/37% at corners, 96% at the low wall.
     armed1 (stage 30, 120 min from cover5): the lean peek learned: clear to shoot 90/93% at corners (right/left), 93%
