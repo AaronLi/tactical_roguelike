@@ -760,6 +760,9 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     cover3 (120 min from walk32, the cover made usable): the low wall learned (seen hidden 14%, a shot asked: clear to
     shoot 82%); a corner not (seen hidden 3%; a shot asked: clear 10%, 8 cm from where it stood). 2 falls in 2,048
     walkers x 20 s. For cover4 the way out is paid a centimetre at a time (COVER far).
+    reach4 (120 min from reach3, the new scoring): the ground 100%, 15-50 cm 100%, 50-110 cm 99%, in 0.8 s (median),
+    no falls in 3,072 requests; points on the body 96-100% (the pelvis's front, side and behind, the chest's front and
+    side), the palm 3-4.6 cm off when it counts; no knee or other hand put down. The reach expert.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
