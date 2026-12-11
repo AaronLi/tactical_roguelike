@@ -350,7 +350,11 @@ STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=Tru
 # The reach expert from the armed one (33): reach7 and reach8, from a model that had never held a gun, took the hand off
 # it and left it 15-19 cm away, 42 cm from a chest pouch, through 4 hours at -5.5 a decision. Stage 31 with cover's five
 # inputs kept (no cover given: covshare 0), so the armed expert's 308 inputs fit.
-STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0))
+# (reach9, from armed2: armed chest and belt 0% again, the palm 17-37 cm short, nothing in its way. The hand never came back to
+# the gun (0-4%): off the gun it was paid 11.1 a decision against 12.1 on it, and a walker whose hand is off is asked nothing
+# more, so each armed walker had one request an episode. regrab: asked again with the hand still off; the gun's terms at 0.4
+# and the gap's near width a cost until the hand is back)
+STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0, regrab=True))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -765,7 +769,7 @@ class WalkGpuEnv:
         if not self.pick_auto: return
         near = bool(self.st.get('near'))
         ag = bool(self.st.get('armgrab'))
-        can = ~self.armed | (((self.pistol | ag) & ((self.eq[:, 1] > 0) | ((self.eq[:, 0] > 0) & ag)) & ~self.draw) if near and (not self.st.get('grab') or ag) else False)
+        can = ~self.armed | (((self.pistol | ag) & (((self.eq[:, 1] > 0) | ((self.eq[:, 0] > 0) & ag)) & ~self.draw | (self.draw & bool(self.st.get('regrab'))))) if near and (not self.st.get('grab') or ag) else False)
         m = ~self.pick & ~end & (self.tpick <= 0) & can & (self.pick_grace <= 0)
         self.tpick = torch.where(~self.pick & ~m & (self.tpick <= 0), 120, self.tpick)  # (the armed: asked nothing)
         if not bool(m.any()): return
@@ -1571,6 +1575,7 @@ class WalkGpuEnv:
             self.r_gun.copy_(r_gun)
             r_gun = torch.where(self.since_shot < RECOVER, torch.maximum(r_gun, self.latch), r_gun)
         r_gun = torch.where(self.pick & self.armed & (self.pick_body | bool(self.st.get('armgrab'))), torch.maximum(r_gun, self.reach_latch), r_gun)  # (a hand asked off the gun)
+        if self.st.get('regrab'): r_gun = torch.where(self.draw & self.armed, 0.4 * r_gun, r_gun)  # (the hand not back on the gun)
         if self.st.get('leave'):  # (the gun's rewards in full only at the speed told: walk20's armed went 70-80% of it forward, 60% sideways, 35% backward)
             r_gun = r_gun * (0.3 + 0.7 * r_vel)
         # (and the trigger itself, every decision: for it with a shot asked for and the bore inside the tolerance, against
@@ -1639,7 +1644,7 @@ class WalkGpuEnv:
             world = self.pick & ~self.pick_body  # (the tilt a reach may have, over what is free anyway: see the trunk's term)
             reach_free = torch.where(world, 0.09 + 0.9 * ((0.9 - (self.pick_p[:, 1] - gpel)) / 0.45).clamp(0, 1), torch.where(self.pick & (self.pick_anchor == 0), torch.full_like(d, 0.13), torch.zeros_like(d)))
             reach_free = torch.where(~self.pick, 1.0 * self.pick_grace.float() / 90, reach_free) - 0.3 * self.depth * world.float()
-            r_pick = r_pick + 5.0 * self.draw_join - self.draw.float() * 4.0 * self.draw_gap.clamp(max=1.0)  # (the hand back to the gun after a reach: its distance a cost too, not the way covered: reach1's lesson)
+            r_pick = r_pick + 5.0 * self.draw_join - self.draw.float() * 4.0 * self.draw_gap.clamp(max=1.0) - (self.draw.float() * 1.5 * (1 - torch.exp(-(self.draw_gap / 0.15) ** 2)) if self.st.get('regrab') else 0.0)  # (the hand back to the gun after a reach: its distance a cost too, not the way covered: reach1's lesson)
             nk = self.bid['neck']; _, yq = self._heading(); iy = qconj(yq)
             eye = self.xpos[:, nk] + 0.19 * qrot(self.xquat[:, nk], self.ey.expand(n, 3))
             sp = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]); mv = torch.stack([self.cmd[:, 1], torch.zeros_like(sp), -self.cmd[:, 0]], -1)

@@ -832,6 +832,18 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     asked for is in its inputs; no other term grows as it nears. Its noise was 0.09 (no --init-std) and it holds the
     gun badly (the aim 25 degrees off, turning on the spot). reach9: stage 33 (31 with cover's inputs, none given) from
     armed2, --init-std 0.2.
+    reach9 (stage 33, 120 min from armed2): the armed's reaches not learned from the armed expert either: chest and
+    belt pouch 0%, the rifle's magazine well 0%, a door's handle 0-5%, the pistol's magazine well 93% in 0.2 s; the
+    hand back on the gun 0-4%. Unarmed pick-ups relearned (the ground 98%, 15-50 cm 100%, 50-80 cm 90%, 80-110 cm
+    94%), but the unarmed no longer walk (0.13 of 0.8 m/s) and the armed's shooting went (rifle standing 6%, the aim
+    18 degrees off in training). Looked into: nothing is in the hand's way (the arm's range from the hold is 175
+    degrees, no arm inside the body, an unarmed walker gets the same chest point half the time); the palm ends 17 cm
+    from a chest pouch and 37 from a belt pouch (reach8: 42). An armed arm's action is a turn from the hold, an
+    unarmed arm's from hanging, so nothing of the unarmed's reaching carries over. And the hand never comes back:
+    off the gun after a request a walker is paid 11.1 a decision against 12.1 on it, and with the hand off it is
+    asked nothing more, so an armed walker had one request an episode and held the gun one-handed for the rest of it
+    (pistols brought back to both hands: 1 of 250). Stage 33 from here (regrab): asked again with the hand still
+    off, the gun's terms at 0.4 and the gap's 15 cm width a cost until the hand is back. reach10: 120 min from reach9.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
