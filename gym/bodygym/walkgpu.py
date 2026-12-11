@@ -354,7 +354,9 @@ STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=Tru
 # the gun (0-4%): off the gun it was paid 11.1 a decision against 12.1 on it, and a walker whose hand is off is asked nothing
 # more, so each armed walker had one request an episode. regrab: asked again with the hand still off; the gun's terms at 0.4
 # and the gap's near width a cost until the hand is back)
-STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0, regrab=True))
+STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0, regrab=True, freearm=True))
+# (reach10, regrab: the hand back on the gun 78-98%, the pouches still 0%, the palm 21-30 cm short. freearm: an armed arm's
+# action is a turn from the hold, an unarmed arm's from hanging; with the hand off the gun the left arm's is the unarmed's)
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -1225,6 +1227,8 @@ class WalkGpuEnv:
             rif = (self.armed & ~self.pistol)[:, None]
             two = (self.armed & self.pistol)[:, None] & bool(self.st.get('shoot'))  # (and a pistol carrier's: the two-handed hold)
             c = torch.where(two, self.ph_hv, self.sh_hv); bq = torch.where(two[..., None], self.ph_bq, self.sh_bq); held = rif | two
+            if self.st.get('freearm'):  # (the left arm with its hand off the gun: 0 hanging, as an unarmed walker's, so what the unarmed learned of reaching is its own)
+                held = torch.cat([held & ~(self.hand_off | self.draw)[:, None], held], -1)
             ahs = ah[:, self.sh_h]
             th[:, self.sh_h] = torch.where(held, c + torch.where(ahs > 0, ahs * (self.h_hi[self.sh_h] - c), -ahs * (self.h_lo[self.sh_h] - c)), th[:, self.sh_h])
             # (the turn from the hold told in the rig's shoulder frame, half a turn about the arm's length from the walker's: as trained)

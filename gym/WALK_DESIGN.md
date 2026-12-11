@@ -844,6 +844,13 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     asked nothing more, so an armed walker had one request an episode and held the gun one-handed for the rest of it
     (pistols brought back to both hands: 1 of 250). Stage 33 from here (regrab): asked again with the hand still
     off, the gun's terms at 0.4 and the gap's 15 cm width a cost until the hand is back. reach10: 120 min from reach9.
+    reach10 (regrab): the hand back on the gun 3 s after 78-98% (reach9: 0-4%; in training 86% of 778,000), a door's
+    handle 20-24%, the pistol's magazine well 76%; chest and belt pouch still 0-2%, the rifle's magazine well 0%, the
+    palm no nearer (the nearest it gets, median: 21-30 cm). Unarmed pick-ups 98-100% (runs/reach10_measure.txt). So
+    the hand's return was that, and the pouches are something else. Stage 33 from here (freearm): the left arm of a
+    walker whose hand is off the gun takes its action as an unarmed arm does (0 hanging, not the hold), so the
+    unarmed's reaching is the armed's too; the game is to do the same. reach11: 120 min from reach10. (No clip of
+    reach10: the tools now build stage 33 with freearm, which it never trained with.)
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
