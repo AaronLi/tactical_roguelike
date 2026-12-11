@@ -763,6 +763,15 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     reach4 (120 min from reach3, the new scoring): the ground 100%, 15-50 cm 100%, 50-110 cm 99%, in 0.8 s (median),
     no falls in 3,072 requests; points on the body 96-100% (the pelvis's front, side and behind, the chest's front and
     side), the palm 3-4.6 cm off when it counts; no knee or other hand put down. The reach expert.
+    cover4 (120 min from cover3, the way out paid by the centimetre): a shot asked, clear to shoot: a corner open
+    right 19% to 50%, open left 1% to 32%, the low wall 82% to 84%; seen hidden 4-5% and 14%. But the muzzle is
+    through the wall's plane a third of the time (32-40%, every kind, cover3 too), and what is past the plane counts
+    as seen: clear with the muzzle on its own side 28% (open right), 11% (open left), 39% (the low wall; cover3 44%).
+    It still moves 8-11 cm. A second planner's reading (the stage to be made again): no step is asked and standing
+    still is told; the first centimetres out cost; out and back must be learned together; the gun's terms are paid
+    blocked; the plane is see-through from its far side; the cover is put where the walker stands at every new aim.
+    reach4 again: its arms go through the body (they collide with nothing): 8 cm summed with nothing asked (the
+    elbows 3-4 cm into the trunk), 8 cm reaching the chest. A cost from reach5 (INSIDE).
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
