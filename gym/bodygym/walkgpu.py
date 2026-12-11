@@ -339,6 +339,10 @@ STAGES.append(dict(STAGES[27], name='gait', gait=True))
 # distance at three widths, the trunk's term, the gun's fine terms only with a clear line.
 STAGES.append(dict(STAGES[22], name='armed', cover=True, post=True, armed=1.0, covshare=0.4))
 STAGES.append(dict(STAGES[24], name='reach', armed=0.5, armgrab=True))
+# 32: the student's (walkdistill.py): every expert's situation in one stage. Half armed; the unarmed told to walk and run
+# on the gait's clock (gaitun: the armed keep the walk's clock, the one their expert learned on), runs 6 commands in 10;
+# cover for 3 runs in 10 of the armed; reaches asked of both as in stage 31, 5-12 s apart.
+STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=True, post=True, covshare=0.3, jog=3.0, run=True, runshare=0.6, often=False))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0
@@ -635,7 +639,7 @@ class WalkGpuEnv:
             sd = (self._rand(k) * 2 - 1) * st['side']; tr = (self._rand(k) * 2 - 1) * st['turn']
         jg = torch.zeros(k, dtype=torch.bool, device=self.dev)
         if st.get('jog'):
-            jg = ~still & (self._rand(k) < (0.9 if st.get('run') else 0.6)) & ((self.kind[idx] == 0) if self.terrain else True)
+            jg = ~still & (self._rand(k) < st.get('runshare', 0.9 if st.get('run') else 0.6)) & ((self.kind[idx] == 0) if self.terrain else True)
             jv_ = JOG0 + (st['jog'] - JOG0) * (self.jog_level * self._rand(k) + 0.1).clamp(max=1.0)
             v = torch.where(jg, jv_, v); sd = torch.where(jg, torch.zeros_like(sd), sd); tr = torch.where(jg, (self._rand(k) * 2 - 1) * 0.5, tr); dep = torch.where(jg, torch.zeros_like(dep), dep)
         c = torch.stack([v, sd, tr], -1) * (~still)[:, None]
@@ -1048,7 +1052,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post', 'gait', 'covshare', 'armgrab') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post', 'gait', 'covshare', 'armgrab', 'gaitun', 'runshare') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1267,7 +1271,7 @@ class WalkGpuEnv:
         ph = torch.stack([self.phase, self.phase + 0.5], -1) * 2 * math.pi
         sc = torch.stack([ph[:, 0].sin(), ph[:, 0].cos(), ph[:, 1].sin(), ph[:, 1].cos()], -1)
         half = ((0.6 - 0.25 * self._jog()) * math.pi)[:, None]  # (half the stance, as an angle: duty 0.6, 0.35 at a jog)
-        if self.st.get('gait'): half = (self._gait()[2] * math.pi)[:, None]
+        if self.st.get('gait'): half = torch.where((self.armed & bool(self.st.get('gaitun')))[:, None], half, (self._gait()[2] * math.pi)[:, None])
         stance = torch.sigmoid(8 * (torch.cos(ph - half) - torch.cos(half)))
         still = self.still[:, None] > 0.5
         sc = torch.where(still, torch.zeros_like(sc), sc); stance = torch.where(still, torch.ones_like(stance), stance)
@@ -1439,7 +1443,7 @@ class WalkGpuEnv:
             self.graph.replay()
         else:
             self._sub()
-        if self.st.get('gait'): self.freq = self._gait()[1]
+        if self.st.get('gait'): self.freq = torch.where(self.armed & bool(self.st.get('gaitun')), self.stride(self.cmd), self._gait()[1])
         self.phase.add_(self.freq * DT).remainder_(1.0)
         self.t += 1; self.tcmd -= 1
         self.push_left.sub_(1).clamp_(min=0); self.push_next -= 1
