@@ -795,6 +795,13 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     reach6 (90 min from reach5, the new legs, the trunk's term, no crouch from 0.6 m up): the chest's pitch standing
     -9 degrees (41), 14 a few seconds after a reach; reaching at 0.9-1.1 m 16 (39), 0.6-0.75 m 37 standing at 0.89 m,
     the ground 63 (76); picked up 100% at every height in 0.5-0.8 s, no falls in 3,072; the arms inside the body 0.0 cm.
+    run2 (stage 29, 120 min from unarmed2, the new legs): a run. Told 2.5 m/s it goes 2.51 with both feet off 10% of
+    the time and never both down, 2.85 steps/s (the clock's 2.85), the chest 7 degrees forward (unarmed2 on the same
+    legs: 1.92 m/s, no flight, the chest 21); told 3.0, 2.91 with 15% flight; told 2.0, 2.02, a walk still (2% both
+    down); told 0.8, 0.71-0.78, both down 47% and leaning back 5-8 degrees; no falls. Not as good: backwards 0.16 of
+    0.6 m/s (unarmed2 0.32), sideways 0.30 of 0.5 (0.36): 9 commands in 10 were runs.
+    The new legs under the old checkpoints (runs/baseline_newlegs.txt): walk32 armed walks and shoots as before
+    (rifle standing 94% within 11.5 degrees), cover5 on the lean peek clear 42/37% at corners, 96% at the low wall.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
