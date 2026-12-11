@@ -315,7 +315,7 @@ HUNCH, GRAB_HIGH = 4.0, 0.6
 # place told out was 15 cm past the edge. From the armed expert's first round a peek is a lean from behind the edge: the
 # place out is 10 cm short of the edge (a rifle at a corner open left, 2 cm past), the full lean told with it and a quarter
 # of the crouch, to set the feet wide under it)
-POST = dict(through=20.0, out=-0.10, grace=(30, 18), squat=0.25)
+POST = dict(through=20.0, out=-0.10, grace=(30, 18), squat=0.2)
 STAGES.append(dict(STAGES[22], name='run', run=True, jog=3.0, armed=0.0))
 STAGES.append(dict(STAGES[26], name='post', post=True))  # (28; what it is: above, at POST)
 # 29: walking and running, made again (run1, stage 27, measured: no moment at any speed with both feet off the ground; 2.2
@@ -886,7 +886,7 @@ class WalkGpuEnv:
         self.depth = torch.where(low, ((H_WALK - pel) / H_DEEP).clamp(0, 1), self.depth)
         if self.st.get('post'):
             self.lean = torch.where(corner & w, self.cov_side * (0.9 + self.cov_n[:, 0]).clamp(0.75, 1.0), self.lean)
-            self.depth = torch.where(corner, torch.where(w, (POST['squat'] + self.cov_n[:, 1] * 0.5).clamp(0.1, 0.4), torch.zeros_like(self.depth)), self.depth)  # (the place to stand, as the walk's commands; the aim on the threat)
+            self.depth = torch.where(corner, torch.where(w, (POST['squat'] + self.cov_n[:, 1] * 0.5).clamp(0.12, 0.28), torch.zeros_like(self.depth)), self.depth)  # (the place to stand, as the walk's commands; the aim on the threat)
             f = self.cov_f; r = torch.stack([-f[:, 2], torch.zeros(self.n, device=self.dev), f[:, 0]], -1)
             pt = self.cov_o + r * ((w & corner).float() * (self.cov_edge + self.cov_side * self._post_out()))[:, None]
             yaw, yq = self._heading(); e = qrot(qconj(yq), (pt - self.qpos[:, 0:3]) * torch.tensor([1.0, 0.0, 1.0], device=self.dev))
