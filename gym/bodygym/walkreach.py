@@ -11,7 +11,7 @@ s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
 KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle"); n = 96; N = n * 2 * len(KIND)
-env = WalkGpuEnv(n=N, graphs=False, stage=31, terrain=False); env.set_stage(31, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06
+ST = s['stage'] if s['stage'] in (31, 33) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06
 torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
 env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol'); obs = env._observe(noise=False)
 got = torch.zeros(N, dtype=torch.bool, device=dv); back = torch.zeros(N, dtype=torch.bool, device=dv); fell = torch.zeros(N, dtype=torch.bool, device=dv); tgot = torch.zeros(N, device=dv); aim = torch.zeros(N, device=dv); na = 0

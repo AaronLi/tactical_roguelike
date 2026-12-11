@@ -347,6 +347,10 @@ STAGES.append(dict(STAGES[24], name='reach', armed=0.5, armgrab=True))
 # on the gait's clock (gaitun: the armed keep the walk's clock, the one their expert learned on), runs 6 commands in 10;
 # cover for 3 runs in 10 of the armed; reaches asked of both as in stage 31, 5-12 s apart.
 STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=True, post=True, covshare=0.3, jog=3.0, run=True, runshare=0.6, often=False))
+# The reach expert from the armed one (33): reach7 and reach8, from a model that had never held a gun, took the hand off
+# it and left it 15-19 cm away, 42 cm from a chest pouch, through 4 hours at -5.5 a decision. Stage 31 with cover's five
+# inputs kept (no cover given: covshare 0), so the armed expert's 308 inputs fit.
+STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0))
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
 # about its own length: an early get-up model stood with its forearms pointing back, and only a cost kept later ones from it)
 ARM_IN, ARM_TW, TW_K, TW_C = 45.0, 80.0, 300.0, 2.0

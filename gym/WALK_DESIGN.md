@@ -820,6 +820,14 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     rifle 0.80 of 0.8 m/s and 1.16 of 1.2, pistol 0.79 and 1.13, as walk32; falls at 1.2 m/s about twice walk32's
     (1.2-2.4 in the tool's count against 0.2-1.1). The unarmed in this armed-only stage: 0.65 of 0.8 (not its job).
     walkvideo --picks takes G (the gun's frame) beside P and C.
+    armed2 by the round fired (walkshoot --recoil; 1.8 is 4 N s, a 5.56): 3.4 (7.5 N s, a 7.62x39) standing 5.7
+    shots/s, 95% within 11.5 degrees (7.5/s, 96%); 5.2 (11.5 N s, a 7.62x51) 4.2/s, 94%; walking 3.4/s, 88%; no falls.
+    reach8 (120 min more from reach7): the armed's reaches still not learned: chest and belt pouch 0%, a door's handle
+    5-6%, the pistol's magazine well 55%; unarmed pick-ups 99-100%. Not the hand held: the constraint is off and the
+    palm goes 15-19 cm from its place on the gun, then stays 42 cm from a chest pouch at -5.5 a decision; the point
+    asked for is in its inputs; no other term grows as it nears. Its noise was 0.09 (no --init-std) and it holds the
+    gun badly (the aim 25 degrees off, turning on the spot). reach9: stage 33 (31 with cover's inputs, none given) from
+    armed2, --init-std 0.2.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
