@@ -78,6 +78,7 @@ if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
 env.like(s['stage'])
+if not covers: env.st = dict(env.st, covshare=0.0)  # (no cover asked for: none given by the reset. armed1's and armed2's clips had a panel sent to cover no one drew: it turned to the threat and stood)
 if tiles:
     env.hold = True; env.free_turn = bool(a.keep_facing or a.face or a.yaws)  # (those steer it themselves: not the env's turn across the tile)
     env.kind[:] = torch.tensor([k for k, _ in tiles], device='cuda'); env.level[:] = torch.tensor([l for _, l in tiles], device='cuda')
@@ -182,6 +183,7 @@ with torch.no_grad():
             ya = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * ry; pa = (torch.rand(K, device='cuda', generator=RG) * 2 - 1) * rp
             env.aimw[:] = qrot(env._heading()[1], torch.stack([ya.sin() * pa.cos(), pa.sin(), -ya.cos() * pa.cos()], -1)); TGT[:] = env.aimw
         if shoot:  # (a shot asked for from 1 s to 4 s of every 5, within 3 degrees)
+            if not a.carry: env.ready[:] = True; env.tready[:] = 10 ** 6  # (the gun up: left to the env it was lowered at random, a shot labelled asked for over it)
             env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
         if a.carry:
             ry, rp = ((float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3]) if a.retarget else (0.7, 0.17))
