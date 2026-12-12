@@ -57,6 +57,7 @@ ap.add_argument('--cover', default='', help='with --arms, a checkpoint of stage 
 ap.add_argument('--lower', type=int, default=0, help='1, with --arms: the gun told lowered from 5.5 s to 9.5 s of every 10 (no shot asked for then), up otherwise')
 ap.add_argument('--freearm', type=int, default=1, help="0: stage 33's left arm off the gun takes its action from the hold, as before reach11 (for reach10 and older)")
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
+ap.add_argument('--carried', type=int, default=0, help="1, with --arms: the gun carried lowered throughout, no shot asked for (the gait expert's armed: the env's carry)")
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -81,6 +82,7 @@ env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool
 env.set_stage(stage, assist)
 env.like(s['stage'])
 if not a.freearm: env.st = dict(env.st, freearm=False)
+if a.carried: env.st = dict(env.st, carry=1.0)
 if not covers: env.st = dict(env.st, covshare=0.0)  # (no cover asked for: none given by the reset. armed1's and armed2's clips had a panel sent to cover no one drew: it turned to the threat and stood)
 if tiles:
     env.hold = True; env.free_turn = bool(a.keep_facing or a.face or a.yaws)  # (those steer it themselves: not the env's turn across the tile)

@@ -889,6 +889,15 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     the pistol 2.44, in the air 1-2% (a fast walk), the chest 12-15 degrees forward, no falls. The gait expert takes
     the armed's run: run4 has 3 walkers in 10 armed (--st armed=0.3,carry=1: the gun lowered, never a shot asked
     for), on the gait's clock; the student is to give an armed walker told over a jog to the gait expert.
+    run4 (90 min, runs/run4_measure.txt): the steps are the clock's now and long: told 3.0 m/s it goes 2.95 at 3.35
+    steps/s (the clock 2.92; run3 4.6) of 0.88 m (0.65); 2.5 goes 2.54 at the clock's 2.85. In the air 10% at 2.5 and
+    16% at 3.0, against the 24-30% asked: no more than run3's 13% and 19%, so the run is long fast strides with little
+    flight still, and not passed. Walking as before (0.8 goes 0.78, 1.5 goes 1.55), no falls. The gun carried: the
+    rifle 2.5 goes 2.52 (11% in the air), 3.0 goes 2.91 (17%); the pistol 2.50 (6%) and 2.91 (14%); one fall of 48 at
+    3.0 each; the chest 12-22 degrees forward. In the clip (walkvideo --carried 1) the armed runners turn from their
+    line, 79 and 99 degrees in 10 s (the unarmed 15-21): nothing holds their heading, to be looked at.
+    Holster (a key, --st holster=1, with stage 33; reach14 queued behind reach13, runs/chain24.sh): see HOL_ANG in
+    walkgpu.py. A minute and a half of 256 walkers runs (holstered 0 of 23, untrained). walkreach has a holster row.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
