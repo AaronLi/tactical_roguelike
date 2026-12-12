@@ -59,6 +59,7 @@ ap.add_argument('--freearm', type=int, default=1, help="0: stage 33's left arm o
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
 ap.add_argument('--unarmed-ckpt', default='', help='a second checkpoint: it moves a panel while that panel is unarmed (the unarmed reach expert under --holstered, as the student is to hand over)')
 ap.add_argument('--scene', default='', help="S:YAW,... a panel, with --holstered 1, --arms pistol, --gait-ckpt, --unarmed-ckpt and --armed-ckpt: a patrol. It walks unarmed at its --speeds S seconds (the gait expert, its stage's settings), stops and turns to a threat YAW degrees to its right, draws from --holster-at (the unarmed expert to the holster, the checkpoint itself until both hands are on the pistol) and is asked to shoot at the threat (the armed expert)")
+ap.add_argument('--hits', default='', help="--scene: T:part:PCT a panel, / between several: at T seconds a bullet from the threat hits that part (legL, legR, armL, armR, trunk): its joints at PCT percent of their strength from then (the env's weaken), a knock of 0.2 m/s along the bullet's way on the pelvis (a leg) or the chest, a red mark on it")
 ap.add_argument('--holster-at', default='0.24:-0.05:0', help='--scene: the holster, right:up:ahead of the pelvis, m')
 ap.add_argument('--gait-ckpt', default=''); ap.add_argument('--armed-ckpt', default='')
 ap.add_argument('--holstered', type=int, default=0, help="1, with --arms and --picks: a pistol panel starts with the pistol in its holster (drawn at the panel's first R:P point) and the hands empty; a right hand's request there by an unarmed walker, reached, puts the pistol in the hand (the draw: the env's _take), and by an armed one leaves it in the holster (the env's arm none)")
@@ -103,6 +104,8 @@ def load2(pth):
     n_ = TorchNorm(s_['obs'], 'cuda'); n_.load(s_['norm']); return s_, (lambda o: ag_.actor(n_(torch.nn.functional.pad(o, (0, max(0, s_['obs'] - o.shape[1])))[:, :s_['obs']])))  # (inputs its stage has not: zeros, as it trained)
 if a.scene:
     SCN = [[float(x) for x in c.split(':')] for c in a.scene.split(',')]; sG, actG = load2(a.gait_ckpt); sA, actA = load2(a.armed_ckpt); HAT = [float(x) for x in a.holster_at.split(':')]
+    HITS = [[(float(h.split(':')[0]), h.split(':')[1], float(h.split(':')[2])) for h in x.split('/') if h] for x in a.hits.split(',')] if a.hits else [[] for _ in range(K)]
+    HITB = dict(legL=('thighL', (0.0, -0.2, 0.0)), legR=('thighR', (0.0, -0.2, 0.0)), armL=('uarmL', (0.0, -0.12, 0.0)), armR=('uarmR', (0.0, -0.12, 0.0)), trunk=('chest', (0.0, 0.12, -0.13)))
     ST_R = env.st; ST_G = dict(STAGES[sG['stage']], covshare=0.0); SC = dict(ph=0, t1=0, shots=[0] * K, drawn=[None] * K, first=[None] * K)
 if env.st.get('getup'): env.plevel[:] = 1.0; env.hold = True  # (getting up: no lift)
 obs = env.reset()
@@ -232,6 +235,12 @@ with torch.no_grad():
             if t == 0:
                 ya_ = torch.tensor([c[1] * math.pi / 180 for c in SCN], device='cuda'); THR = qrot(yq_, torch.stack([ya_.sin(), torch.zeros_like(ya_), -ya_.cos()], -1)); env.st = ST_G
             v_ = qrot(qconj(yq_), THR); err = -torch.atan2(v_[:, 0], -v_[:, 2]); env.tcmd[:] = 10 ** 6; env.taim[:] = 10 ** 6; env.aimw[:] = THR; TGT[:] = THR
+            for i in range(K):
+                for ht, hp, hc in HITS[i]:
+                    if int(ht / DT) == t:
+                        env.weaken(i, hp, hc / 100); ii = torch.tensor([i], device='cuda')
+                        env.shove(ii, qrot(qconj(yq_[i:i + 1]), -0.2 * THR[i:i + 1]), torch.tensor([0 if hp.startswith('leg') else 1], device='cuda'), torch.tensor([3], device='cuda'))
+                        print(f'panel {i}: hit at {ht} s, {hp} at {hc:.0f}%')
             if SC['ph'] == 0:
                 walk = torch.tensor([t * DT < c[0] for c in SCN], device='cuda')
                 env.cmd[:] = torch.where(walk[:, None], CM, torch.stack([torch.zeros_like(err), torch.zeros_like(err), torch.where(err.abs() < 0.05, torch.zeros_like(err), (2.0 * err).clamp(-1.5, 1.5))], -1))
@@ -342,6 +351,11 @@ for f, q in enumerate(qs):
             cen = oo + fo * dd + (rr * (ed - sd_ * 1.0) + np.array([0, 1.1, 0]) if kd == 1 else np.array([0, tp / 2, 0]))
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half, cen, np.stack([rr, np.array([0.0, 1.0, 0.0]), fo], 1).flatten(), np.array([0.5, 0.46, 0.4, 0.55], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
+        if a.scene:  # (where it has been hit)
+            for ht, hp, hc in HITS[i]:
+                if f * 2 * DT >= ht:
+                    hb = m.body(HITB[hp][0]).id; sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+                    mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([(0.085 if hp.startswith('leg') else 0.062) * (1.5 if f * 2 * DT < ht + 0.3 else 1.0), 0, 0]), d.xpos[hb] + d.xmat[hb].reshape(3, 3) @ np.array(HITB[hp][1]), np.eye(3).flatten(), np.array([0.9, 0.05, 0.05, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
         if arms and a.holstered and arms[i][0] == 'pistol' and not inh:  # (the pistol in its holster)
             hq = ['R', 'P'] + a.holster_at.split(':') if a.scene else next((h for h in picks[i] if h[0] == 'R' and h[1] == 'P'), None) if picks else None
             if hq:
