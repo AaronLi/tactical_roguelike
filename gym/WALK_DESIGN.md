@@ -918,6 +918,11 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     same told or not. Every joint at 50%: told so 29% stand, told whole throughout 59%: told how weak it is it does
     worse. Whole, told a leg at 30% or all at 50%: 98-100% stand, 0.3 s later. So what it is told matters for one
     badly hurt leg, where a 2 s lag costs 11 in 100, and misleads it when all of it is weak.
+    run5 (90 min from run4, FLY 3, runs/run5_measure.txt): in the air 12% at 2.0, 21% at 2.5, 27% at 3.0 (run4 2, 10,
+    16; asked 26% and 30%); 2.5 goes 2.57 at the clock's steps, 3.0 goes 3.04 at 3.42 a second (the clock 2.92) of
+    0.89 m; walking as before, no falls. The gun carried: 13-15% at 2.5, 22% at 3.0, 2.50-2.54 and 2.89-2.93 m/s,
+    one fall of 48 (the rifle at 3.0); the pistol's steps quick (3.66 a second). In the clip the armed turn 51-52
+    degrees from their line in 10 s (run4 79-99), the unarmed 25-41. A run now, a little under the air time asked.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
