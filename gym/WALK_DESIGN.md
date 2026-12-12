@@ -851,6 +851,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     walker whose hand is off the gun takes its action as an unarmed arm does (0 hanging, not the hold), so the
     unarmed's reaching is the armed's too; the game is to do the same. reach11: 120 min from reach10. (No clip of
     reach10: the tools now build stage 33 with freearm, which it never trained with.)
+    reach7-10 (and reach11's first 40 min, stopped) were asked for shots while reaching: no shot is asked for now
+    with a reach, or until the hand is back on the gun (the env and walkvideo; walkreach never asked). The clips of
+    reach8 and reach9 had their chest points behind the chest (walkvideo's --picks takes ahead as +).
+    reach11 (freearm, no shot with a reach; 120 min from reach10): the rifle's magazine well 39% (0), a door's handle
+    21-38%, the pistol's magazine well 70%, belt pouch 2-6%, chest pouch 0-1%; the hand back on the gun 96-99%;
+    unarmed pick-ups 98-100%; in training the armed's aim 22 degrees off. reach12: 120 min from reach11.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
