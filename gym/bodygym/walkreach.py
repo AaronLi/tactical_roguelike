@@ -10,7 +10,7 @@ from .mjgpu import qrot
 s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
-KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle"); n = 96; N = n * 2 * len(KIND)
+KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle", 'holster'); n = 96; N = n * 2 * len(KIND)
 ST = s['stage'] if s['stage'] in (31, 33) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06; env.reach_ra = 0.06; UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
 torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
 if not UN: env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol')
@@ -26,13 +26,16 @@ with torch.no_grad():
             off = torch.stack([-0.1 + 0.2 * r3(), 0.0 + 0.15 * r3(), -0.18 * torch.ones(N, device=dv)], -1)                                   # chest
             off = torch.where((kind == 1)[:, None], torch.stack([-0.2 * torch.ones(N, device=dv), -0.05 + 0.1 * r3(), -0.05 + 0.1 * r3()], -1), off)   # belt, the left side
             off = torch.where((kind == 2)[:, None], torch.where(pis[:, None], torch.tensor(PMAG, device=dv).expand(N, 3), torch.tensor(RMAG, device=dv).expand(N, 3)), off)
-            anchor = torch.where(kind == 0, 1, torch.where(kind == 1, 0, 2)); offx = off[:, 0].clone()
-            env.ask_reach(kind < 3, hand, anchor, off, secs=4)
+            anchor = torch.where(kind == 0, 1, torch.where(kind == 1, 0, 2)); offx = off[:, 0].clone(); muz = torch.zeros(N, device=dv)
+            hol = (kind == 4) & pis & (not UN); hand = torch.where(hol, 1.0, hand); anchor = torch.where(hol, 0, anchor)  # (the pistol to its holster, the gun hand, 5 s)
+            off = torch.where(hol[:, None], torch.stack([0.22 + 0.05 * r3(), -0.2 + 0.2 * r3(), -0.04 + 0.1 * r3()], -1), off)
+            env.ask_reach(kind < 3, hand, anchor, off, secs=4); env.ask_reach(hol, hand, anchor, off, secs=5)
             th = -(0.2 + 0.8 * r3()); r = 0.35 + 0.25 * r3()
             env.ask_pick(kind == 3, hand, torch.stack([r * th.sin(), 0.9 + 0.25 * r3(), -r * th.cos()], -1), secs=4); obs = env._observe(noise=False)
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
         fell |= done & info['fell']
         if t >= 60:
+            muz = torch.where(env.pick & env.holst, torch.rad2deg(env.hol_ang), muz)  # (the muzzle off straight down, the last of the request)
             g = (env.pick_got > 0) & ~got; tgot = torch.where(g, torch.full_like(tgot, (t - 60) * DT), tgot); got |= g
             if env.pick.any():
                 bore = qrot(env._gunq(), env.enz.expand(N, 3)); aim += torch.rad2deg(torch.acos((bore * env._aim_eff()).sum(-1).clamp(-1, 1))) * env.pick.float(); na += 1
@@ -41,4 +44,5 @@ print(sys.argv[1]); print('chest pouch by side: the hand\'s (x < 0)', f'{100 * g
 for w, wn in ((False, 'none' if UN else 'rifle'), (True, 'none' if UN else 'pistol')):
     for k, kn in enumerate(KIND):
         m = (kind == k) & (pis == w)
-        print(f'{wn}, {kn:14s} | {100 * got[m].float().mean():3.0f}% | {float(tgot[m & got].median()) if bool((m & got).any()) else float("nan"):.1f} s | {100 * back[m].float().mean():3.0f}% | {float(aim[m].mean()) / max(na, 1):.0f} deg | {int(fell[m].sum())} of {int(m.sum())}')
+        if k == 4 and (UN or not w): continue
+        print(f'{wn}, {kn:14s} | {100 * got[m].float().mean():3.0f}% | {float(tgot[m & got].median()) if bool((m & got).any()) else float("nan"):.1f} s | {100 * back[m].float().mean():3.0f}% | {float(aim[m].mean()) / max(na, 1):.0f} deg | {int(fell[m].sum())} of {int(m.sum())}' + (f' | the muzzle {float(muz[m].mean()):.0f} deg off down' if k == 4 else ''))
