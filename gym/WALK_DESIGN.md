@@ -904,6 +904,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     chest pouch 93% on the hand's side, 81% across the middle. (reach12: 33, 2, 3, 39 and 0, 28, 36, 51.) Short of
     the 97% asked at the chest pouch across the middle and the magazine wells. In the clip a pouch and then the well
     every 5 s: all reached. The holster, untrained: 0%, the muzzle 47 degrees off down. reach14 runs from it.
+    reach14 (120 min from reach13, --st holster=1, runs/reach14_measure.txt): the rifle's chest pouch 100%, belt
+    pouch 100%, magazine well 100%, a door's handle 94%; the pistol's 96%, 97%, 100%, 97%; in 0.6-0.9 s; the hand
+    back 98-100%; the aim 2-3 degrees off; the chest pouch across the middle 96%; no falls. The reload's reaches
+    pass (the rifle's handle 3 short). The holster: 55% in 5 s (1.5 s the median), the muzzle 29 degrees off down at
+    the end on average, both hands back on the gun after 98%. In the clip (R:P:0.24:-0.05:0 and R:P:0.25:-0.16:0,
+    every 5 s) all four asked are holstered in each panel. Not passed: another round.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
