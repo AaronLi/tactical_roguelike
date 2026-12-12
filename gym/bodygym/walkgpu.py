@@ -340,7 +340,9 @@ GAIT, TRUNK = 1.0, 4.0
 # down costs STEP_FAST by the shortfall (once, at the touch); the share of the last second in the air pays FLY up to the
 # clock's own (a foot down 0.38 of the stride at 2.2 m/s told and 0.04 less a m/s: 24% in the air at 2.2, 30% at 3.0;
 # before, 0.42 and 0.03 less: 16% and 21%))
-STEP_FAST, FLY = 40.0, 1.0
+# (run4, FLY 1: the steps the clock's (3.35 a second of 0.88 m at 3.0), in the air 10% at 2.5 and 16% at 3.0, no more than run3.
+# FLY 3 from run5)
+STEP_FAST, FLY = 40.0, 3.0
 STAGES.append(dict(STAGES[27], name='gait', gait=True))
 # Three experts and getting up (an audit of the six, the splits having been made round scoring since found wrong):
 #   the unarmed's gait (29); the armed (30): moving, shooting and cover as one, cover for 4 runs in 10 and the rest as
