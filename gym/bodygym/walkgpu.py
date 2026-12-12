@@ -370,6 +370,18 @@ STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshar
 # gun and the gun's terms bring the pistol up again: the draw. A request for the right hand of a pistol's holder is one, from
 # any tool: ask_reach)
 HOL_ANG = 0.6
+# Hurt (stages 34-36: the gait, armed and reach experts with it). Only the get-up model had met a weak part or been told of one;
+# the experts had the whole body's gain +-20% and torque +-15% and were told nothing (in a clip a leg at 35% slowed the turn and
+# the draw a second; getup14 with a leg at 30% stood 99% told of it, 88% told 2 s late, 43% never told). hurt: that share of
+# walkers are hit once an episode, a bullet as the game deals it: one part (the trunk, a leg, an arm) to 30-80% of its strength
+# (the trunk 50-90%), three in ten from the start, the others any time in the first 14 s, and whole till then. Five inputs after
+# cover's (zeros in cover's place where a stage has none, so every expert's inputs line up): each part's strength as getting up is
+# told it ((1 - strength) x 2, 0 whole), the trunk, the left and right leg, the left and right arm; told 0-0.5 s after the hit.
+# A leg under 60%: told no faster than HURT_V ahead (the game is to ask no run of it).
+HURT_V = 1.2
+STAGES.append(dict(STAGES[29], name='gaithurt', hurt=0.3))
+STAGES.append(dict(STAGES[30], name='armedhurt', hurt=0.3))
+STAGES.append(dict(STAGES[33], name='reachhurt', hurt=0.3))
 # (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
 # quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
 # under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
@@ -541,6 +553,9 @@ class WalkGpuEnv:
         mo.scalar(1)                                         # (ready: shots may come, the gun up on the aim; 0: carried lowered, and unarmed)
         if STAGES[stage].get('pick'): mo.vec(1).neg(1)               # (picking up: the point from the pelvis in the heading frame; the hand, -1 left, 1 right)
         if STAGES[stage].get('cover'): mo.neg(1).scalar(1).neg(1).scalar(2)  # (cover: the open side, low wall, the edge to the side, the wall ahead, its height)
+        if STAGES[stage].get('hurt'):  # (each part's strength: the trunk, the legs, the arms; cover's five first, zeros where there is none)
+            if not STAGES[stage].get('cover'): mo.scalar(5)
+            mo.scalar(1).swap(1).swap(1)
         self.OBS = mo.size
         if gu: self.ARMED = mo.size - 1  # (the trainer's armed test: the ready input, 0 for the unarmed)
         # (the shouldered hold's arms, for the rifle carriers' action (stage 8): which hinges and balls, and their values)
@@ -596,6 +611,8 @@ class WalkGpuEnv:
         self.t = torch.zeros(n, dtype=torch.long, device=dv); self.tcmd = torch.zeros(n, dtype=torch.long, device=dv)
         self.kps, self.fs = torch.ones(n, device=dv), torch.ones(n, device=dv)
         self.cq_prev = torch.zeros(n, 4, device=dv); self.limp = torch.ones(n, device=dv); self.settle = torch.zeros(n, dtype=torch.long, device=dv); self.upt = torch.full((n,), -1.0, device=dv); self.tired = torch.zeros(n, device=dv)  # (getting up: the body limp while it comes to rest; when it first stood)
+        self.bel_h, self.bel_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv)  # (hurt: each joint's strength as the walker is told it)
+        self.hurt_h, self.hurt_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv); self.hurt_at = torch.full((n,), 10 ** 9, dtype=torch.long, device=dv); self.hurt_tell = self.hurt_at.clone(); self.hurt_leg = torch.ones(n, device=dv)
         self.weak_h, self.weak_b = torch.ones(n, len(self.H), device=dv), torch.ones(n, len(self.B), device=dv)  # (for tools: each joint's strength, 1 whole: its gain and its most torque both; see weaken)
         self.feet_prev = z(2, 3); self.fresh = torch.ones(n, dtype=torch.bool, device=dv); self.fresh_1 = self.fresh.clone(); self.fresh2 = self.fresh.clone()
         self.lat = torch.zeros(n, dtype=torch.bool, device=dv); self.lag = z(self.ACT)  # (the action delay: one decision late, or none)
@@ -1069,6 +1086,14 @@ class WalkGpuEnv:
         self.qvel[idx] = (self._rand(k, self.mjm.nv) * 2 - 1) * 0.05
         self.filt[idx] = 0; self.last[idx] = 0; self.prev_act[idx] = 0
         self.t[idx] = 0; self.phase[idx] = self._rand(k)
+        if self.st.get('hurt') and not self.st.get('getup') and not self.hold:  # (the hit this episode: which part, how weak, when, when told)
+            hit = self._rand(k) < self.st['hurt']; part = (self._rand(k) * 5).long().clamp(max=4); sg = torch.where(part == 0, 0.5 + 0.4 * self._rand(k), 0.3 + 0.5 * self._rand(k))
+            ph = torch.ones(k, len(self.jn_h), device=dv); pb = torch.ones(k, len(self.jn_b), device=dv)
+            for c, g in enumerate(('trunk', 'legL', 'legR', 'armL', 'armR')):
+                on = (hit & (part == c))[:, None]; ph = torch.where(on & (self.m_part[g][0] > 0), sg[:, None], ph); pb = torch.where(on & (self.m_part[g][1] > 0), sg[:, None], pb)
+            self.hurt_h[idx] = ph; self.hurt_b[idx] = pb; self.hurt_leg[idx] = torch.where(hit & ((part == 1) | (part == 2)), sg, torch.ones_like(sg))
+            at = torch.where(hit, torch.where(self._rand(k) < 0.3, torch.zeros(k, device=dv), 840 * self._rand(k)).long(), torch.full((k,), 10 ** 9, dtype=torch.long, device=dv))
+            self.hurt_at[idx] = at; self.hurt_tell[idx] = at + (30 * self._rand(k)).long()
         if not self.terrain: self._commands(idx)
         nb = self.mjm.nbody
         if self.st['dr']:  # (domain randomization from stage 2, §6: the motors' gains and limits, each link's mass, the feet's friction, a decision's delay)
@@ -1162,6 +1187,9 @@ class WalkGpuEnv:
         ends = dict(legL=('thighL', 'shinL', 'footL', 'toeL'), legR=('thighR', 'shinR', 'footR', 'toeR'), armL=('uarmL', 'farmL', 'handL'), armR=('uarmR', 'farmR', 'handR'), trunk=('spine', 'chest', 'neck'))
         ends['legs'] = ends['legL'] + ends['legR']; ends['arms'] = ends['armL'] + ends['armR']; ends['all'] = ('',)
         for w, names in ((self.weak_h, self.jn_h), (self.weak_b, self.jn_b)):
+            for c, nm in enumerate(names):
+                if any(nm.startswith(e) for e in ends[part]): w[i, c] = k
+        for w, names in ((self.bel_h, self.jn_h), (self.bel_b, self.jn_b)):  # (and told so)
             for c, nm in enumerate(names):
                 if any(nm.startswith(e) for e in ends[part]): w[i, c] = k
 
@@ -1401,9 +1429,14 @@ class WalkGpuEnv:
             has = ((self.cov_kind > 0) & self.armed).float(); cn = (self.cov_kind == 1).float() * has; lw = (self.cov_kind == 2).float() * has
             rr = torch.stack([-self.cov_f[:, 2], torch.zeros(n, device=self.dev), self.cov_f[:, 0]], -1); rel = qp[:, 0:3] - self.cov_o
             cv = [torch.stack([self.cov_side * cn, lw, (self.cov_edge - (rel * rr).sum(-1)) * cn, (self.cov_d - (rel * self.cov_f).sum(-1)) * has, self.cov_top * lw], -1)]
+        hu = []
+        if self.st.get('hurt') and not self.st.get('getup'):
+            if not cv: cv = [torch.zeros(n, 5, device=self.dev)]
+            tl_ = lambda g: (1 - ((self.bel_h * self.m_part[g][0]).sum(-1, keepdim=True) + (self.bel_b * self.m_part[g][1]).sum(-1, keepdim=True)) / (self.m_part[g][0].sum() + self.m_part[g][1].sum())) * 2
+            hu = [tl_(g) for g in ('trunk', 'legL', 'legR', 'armL', 'armR')]
         return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), dep,
                           self._aim_h(seen) * rdy, p_in, a_in,
-                          aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed] + pk + cv, -1)
+                          aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed] + pk + cv + hu, -1)
 
     @property
     def tile(self): return self.kind * LEVELS + self.level
@@ -1462,6 +1495,10 @@ class WalkGpuEnv:
             tg = torch.where(torch.rand_like(tg) < torch.sigmoid(tg), 1.0, -1.0) if self.st.get('trigp') else tg + 0.25 * torch.randn_like(tg)
             act = torch.cat([act[:, :self.AJ], tg[:, None]], -1)
         a = act.clamp(-1, 1)
+        if self.st.get('hurt') and not self.st.get('getup') and not self.hold:  # (the hit lands; told of it a little after; a hurt leg asked no run)
+            on = (self.t >= self.hurt_at)[:, None]; self.weak_h = torch.where(on, self.hurt_h, torch.ones_like(self.hurt_h)); self.weak_b = torch.where(on, self.hurt_b, torch.ones_like(self.hurt_b))
+            tl = (self.t >= self.hurt_tell)[:, None]; self.bel_h = torch.where(tl, self.hurt_h, torch.ones_like(self.hurt_h)); self.bel_b = torch.where(tl, self.hurt_b, torch.ones_like(self.hurt_b))
+            cap = (self.t >= self.hurt_tell) & (self.hurt_leg < 0.6); c0 = self.cmd.clone(); c0[:, 0] = torch.where(cap, c0[:, 0].clamp(max=HURT_V), c0[:, 0]); self.cmd = c0
         if self.st.get('carry'): self.want = self.want & False; self.ready = self.ready & False  # (the gait's armed: the gun carried lowered, never a shot asked for; --st armed=0.3,carry=1)
         if self.st.get('jog'):  # (the gun lowered at a jog, no shot asked for)
             fast = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) > 1.8; self.want = self.want & ~fast; self.ready = self.ready & ~fast

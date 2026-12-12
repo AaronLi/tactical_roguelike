@@ -923,6 +923,10 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     0.89 m; walking as before, no falls. The gun carried: 13-15% at 2.5, 22% at 3.0, 2.50-2.54 and 2.89-2.93 m/s,
     one fall of 48 (the rifle at 3.0); the pistol's steps quick (3.66 a second). In the clip the armed turn 51-52
     degrees from their line in 10 s (run4 79-99), the unarmed 25-41. A run now, a little under the air time asked.
+    Snapshots (gym/models, tags expert-gait-run5, expert-armed-armed2, expert-reach-reach14): run5, armed2, reach14,
+    reach8. Hurt (stages 34-36, HURT_V in walkgpu.py): the three experts hit once an episode in 3 of 10 walkers, one
+    part to 30-80%, told of it 0-0.5 s late in five inputs after cover's (313 inputs). A minute of 256 walkers runs
+    in each. runs/chain27.sh: run6 (90 min from run5), armed3 (120 from armed2), reach16 (120 from reach15); not started.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

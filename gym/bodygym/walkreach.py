@@ -11,7 +11,7 @@ s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
 KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle", 'holster'); n = 96; N = n * 2 * len(KIND)
-ST = s['stage'] if s['stage'] in (31, 33) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06; env.reach_ra = 0.06; UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
+ST = s['stage'] if s['stage'] in (31, 33, 36) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06; env.reach_ra = 0.06; UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
 torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
 if not UN: env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol')
 else: env.arm(idx.tolist(), 'none')
