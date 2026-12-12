@@ -1,8 +1,11 @@
 """The gait, measured: unarmed walkers on the flat told a speed each, after 5 s: the speed made, the share of the time
 both feet are off the ground and both down, steps a second (and the clock's), the step's length, the pelvis's rise and
 fall, the pitch forward of pelvis, chest and head, falls.
-    python -m bodygym.walkgait runs/run1/latest.pt [stage] [speeds]   (from gym/)"""
+    python -m bodygym.walkgait runs/run1/latest.pt [stage] [speeds] [--arm rifle|pistol]   (from gym/)
+--arm: every walker carries that gun lowered, no shot asked for (the stage's carry), no cover given."""
 import sys, torch
+ARM = sys.argv.pop(sys.argv.index('--arm') + 1) if '--arm' in sys.argv else 'none'
+if '--arm' in sys.argv: sys.argv.remove('--arm')
 from .walkgpu import WalkGpuEnv, DT, qconj
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
@@ -12,7 +15,8 @@ agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
 V = [float(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [0.8, 1.5, 2.0, 2.5, 3.0]; n = 48; N = n * len(V)
 env = WalkGpuEnv(n=N, graphs=False, stage=stage, terrain=False); env.set_stage(stage, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False
-torch.manual_seed(5); obs = env.reset(); env.arm(list(range(N)), 'none'); obs = env._observe(noise=False)
+if ARM != 'none': env.st = dict(env.st, carry=1.0, covshare=0.0)
+torch.manual_seed(5); obs = env.reset(); env.arm(list(range(N)), ARM); obs = env._observe(noise=False)
 v = torch.tensor(V, device=dv).repeat_interleave(n); B = env.bid; z = lambda: torch.zeros(N, device=dv)
 fl, dbl, td, sp, fq, falls = z(), z(), z(), z(), z(), z(); cnt = 0; prev = None; pit = {k: z() for k in ('pelvis', 'chest', 'neck')}; ph = []
 with torch.no_grad():
@@ -30,7 +34,7 @@ with torch.no_grad():
             ph.append(env.qpos[:, 1].clone())
         prev = down.clone()
 ph = torch.stack(ph); T = cnt * DT
-print(sys.argv[1], 'stage', stage)
+print(sys.argv[1], 'stage', stage, 'carrying: ' + ARM)
 print('told | goes | both feet off | both down | steps/s (clock) | step | pelvis rise and fall | pitch forward: pelvis, chest, head | falls of', n, 'in 10 s')
 for i, x in enumerate(V):
     k = slice(i * n, (i + 1) * n); spd = float(sp[k].mean() / cnt); cad = float(td[k].mean() / T)

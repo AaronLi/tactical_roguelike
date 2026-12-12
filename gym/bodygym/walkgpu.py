@@ -1446,6 +1446,7 @@ class WalkGpuEnv:
             tg = torch.where(torch.rand_like(tg) < torch.sigmoid(tg), 1.0, -1.0) if self.st.get('trigp') else tg + 0.25 * torch.randn_like(tg)
             act = torch.cat([act[:, :self.AJ], tg[:, None]], -1)
         a = act.clamp(-1, 1)
+        if self.st.get('carry'): self.want = self.want & False; self.ready = self.ready & False  # (the gait's armed: the gun carried lowered, never a shot asked for; --st armed=0.3,carry=1)
         if self.st.get('jog'):  # (the gun lowered at a jog, no shot asked for)
             fast = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) > 1.8; self.want = self.want & ~fast; self.ready = self.ready & ~fast
         if self.st.get('trigp') and a.shape[1] == self.ACT: a = torch.cat([a[:, :self.AJ], torch.where(a[:, self.AJ:] > 0, 1.0, -1.0)], -1)

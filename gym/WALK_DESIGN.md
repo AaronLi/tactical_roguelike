@@ -885,6 +885,10 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     24% at 2.2 m/s and 30% at 3.0 (16% and 21%). A minute of 256 walkers runs. run4: runs/chain22.sh, 90 min from
     run3, not started. The armed run nowhere on this clock: stage 30's jog to 2.5 m/s (the gun lowered, the walk's
     clock) is theirs, not measured since armed2; the gait expert has no armed walkers.
+    armed2's jog, the gun carried lowered (walkgait --arm, runs/armed2_jog.txt): told 2.5 m/s the rifle goes 2.49 and
+    the pistol 2.44, in the air 1-2% (a fast walk), the chest 12-15 degrees forward, no falls. The gait expert takes
+    the armed's run: run4 has 3 walkers in 10 armed (--st armed=0.3,carry=1: the gun lowered, never a shot asked
+    for), on the gait's clock; the student is to give an armed walker told over a jog to the gait expert.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
