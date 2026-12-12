@@ -57,6 +57,8 @@ ap.add_argument('--cover', default='', help='with --arms, a checkpoint of stage 
 ap.add_argument('--lower', type=int, default=0, help='1, with --arms: the gun told lowered from 5.5 s to 9.5 s of every 10 (no shot asked for then), up otherwise')
 ap.add_argument('--freearm', type=int, default=1, help="0: stage 33's left arm off the gun takes its action from the hold, as before reach11 (for reach10 and older)")
 ap.add_argument('--arms', default='', help='rifle|pistol|none:yaw:pitch a panel')
+ap.add_argument('--unarmed-ckpt', default='', help='a second checkpoint: it moves a panel while that panel is unarmed (the unarmed reach expert under --holstered, as the student is to hand over)')
+ap.add_argument('--holstered', type=int, default=0, help="1, with --arms and --picks: a pistol panel starts with the pistol in its holster (drawn at the panel's first R:P point) and the hands empty; a right hand's request there by an unarmed walker, reached, puts the pistol in the hand (the draw: the env's _take), and by an armed one leaves it in the holster (the env's arm none)")
 ap.add_argument('--carried', type=int, default=0, help="1, with --arms: the gun carried lowered throughout, no shot asked for (the gait expert's armed: the env's carry)")
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
@@ -90,6 +92,9 @@ if tiles:
 if a.retarget: env.aim_yaw, env.aim_pitch = (float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3])  # (and any aim the env draws itself: one gone more than 80 degrees round)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
+if a.unarmed_ckpt:
+    s2 = torch.load(a.unarmed_ckpt, map_location='cuda', weights_only=False); agent2 = Agent(s2['obs'], s2['act'], s2['priv'], s2['hidden'], s2['critic_hidden'], 0.1).cuda(); agent2.load_state_dict(s2['agent'])
+    norm2 = TorchNorm(s2['obs'], 'cuda'); norm2.load(s2['norm'])
 if env.st.get('getup'): env.plevel[:] = 1.0; env.hold = True  # (getting up: no lift)
 obs = env.reset()
 env.pick_auto = False; PK = []; GOT = [0] * K
@@ -128,6 +133,7 @@ def arm(idx):
     for i in idx:
         w, ya, pa = arms[i][0], float(arms[i][1]) * math.pi / 180, float(arms[i][2]) * math.pi / 180
         env.arm([i], w, recoil=float(arms[i][3]) / env.kick if arms[i][3] else None)  # (a 4th number: a shot's impulse, N s)
+        if a.holstered and w == 'pistol': env.arm([i], 'none')
         _, yq = env._heading()
         env.aimw[i] = qrot(yq[i:i + 1], torch.tensor([[math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)]], device='cuda'))[0]
         TGT[i] = env.aimw[i]
@@ -142,7 +148,7 @@ hold(); arm(range(K)); EXPO = [[0.0, 0, 0.0, 0, 0] for _ in range(K)]
 if a.face and arms: face()
 obs = env._observe(noise=False)
 T = int(a.seconds / DT)
-qs, aws, falls, wants, fires = [], [], [0] * K, [], []
+qs, aws, falls, wants, fires = [], [], [0] * K, [], []; PIS = []
 shoot = bool(arms) and bool(env.st.get('shoot'))
 fired = torch.zeros(K, dtype=torch.bool, device='cuda')
 LIVE = []; STR = [1.0] * K; FELL = [None] * K; MOVE = 1.0; RG = torch.Generator(device='cuda'); RG.manual_seed(3); DRIFT = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFL = [torch.zeros(K, device='cuda'), torch.zeros(K, device='cuda')]; OFFI = [torch.zeros(K, 3, device='cuda'), torch.zeros(K, 3, device='cuda')]
@@ -213,7 +219,15 @@ with torch.no_grad():
             obs = env._observe(noise=False)
         if covers: env._cover_tell()
         CMD_IN, DEP_IN, LEAN_IN, WANT_IN = env.cmd.clone(), env.depth.clone(), env.lean.clone(), env.want.clone()  # (what it is told this decision: the labels)
-        obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
+        HB = env.pick & env.holst; DR = env.pick & env.pick_body & ~env.armed & (env.pick_hand > 0)
+        act = agent.actor(norm(obs[:, :s["obs"]]))
+        if a.unarmed_ckpt: act = torch.where(env.armed[:, None], act, agent2.actor(norm2(obs[:, :s2['obs']])))
+        obs, rew, done, info = env.step(act)
+        if a.holstered:  # (the pistol into the holster, and out of it)
+            gt = env.pick_got > 0
+            for i in (gt & HB).nonzero().squeeze(-1).tolist(): env.arm([i], 'none'); env.hand_off[i] = False
+            if bool((gt & DR).any()): env._take((gt & DR).nonzero().squeeze(-1))
+            if bool((gt & (HB | DR)).any()): obs = env._observe(noise=False)
         if shoot: fired |= info['fire']
         if covers:
             for i in range(K):
@@ -231,6 +245,7 @@ with torch.no_grad():
         env.taim[:] = 10 ** 6
         if a.face and arms: face(); obs = env._observe(noise=False)  # (the aim as fed from here on)
         if t % 2 == 1 or not shoot: wants.append(env.want.cpu().numpy().copy()); fires.append(fired.cpu().numpy().copy()); fired.zero_()
+        if t % 2 == 0: PIS.append(env.pistol.cpu().numpy().copy())
         if t % 2 == 0: LIVE.append((CMD_IN.cpu().numpy().copy(), DEP_IN.cpu().numpy().copy(), LEAN_IN.cpu().numpy().copy(), WANT_IN.cpu().numpy().copy(), list(STR), env.ready.cpu().numpy().copy())); qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
 
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
@@ -279,7 +294,8 @@ for f, q in enumerate(qs):
         d, r = ds[i], rs[i]
         d.qpos[:] = q[i]; mujoco.mj_forward(m, d)
         if arms:
-            w = arms[i][0]
+            w = arms[i][0]; inh = not (a.holstered and w == 'pistol') or bool(PIS[min(f, len(PIS) - 1)][i])
+            if not inh: w = 'none'
             for g, b in ((gun_g, "rifle"), (pist_g, "pistol")):
                 m.geom_rgba[g] = [0.12, 0.12, 0.14, 1.0 if w == b else 0.0]; m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
         r.update_scene(d, camera='back' if a.corner or covers else 'side')
@@ -290,6 +306,11 @@ for f, q in enumerate(qs):
             cen = oo + fo * dd + (rr * (ed - sd_ * 1.0) + np.array([0, 1.1, 0]) if kd == 1 else np.array([0, tp / 2, 0]))
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half, cen, np.stack([rr, np.array([0.0, 1.0, 0.0]), fo], 1).flatten(), np.array([0.5, 0.46, 0.4, 0.55], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
+        if arms and a.holstered and arms[i][0] == 'pistol' and not inh:  # (the pistol in its holster)
+            hq = next((h for h in picks[i] if h[0] == 'R' and h[1] == 'P'), None) if picks else None
+            if hq:
+                pb = m.body('pelvis').id; pm = d.xmat[pb].reshape(3, 3); sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+                mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([0.015, 0.09, 0.035]), d.xpos[pb] + pm @ np.array([float(hq[2]), float(hq[3]) - 0.07, -float(hq[4])]), pm.flatten(), np.array([0.12, 0.12, 0.14, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
         if picks and PK[min(f, len(PK) - 1)][0][i]:  # (the item asked for)
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([0.04, 0, 0]), PK[min(f, len(PK) - 1)][1][i].astype(float), np.eye(3).flatten(), np.array([1, 0.85, 0.2, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.6
