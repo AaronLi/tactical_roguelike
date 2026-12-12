@@ -335,6 +335,12 @@ STAGES.append(dict(STAGES[26], name='post', post=True))  # (28; what it is: abov
 #   the height: a runner may be above what is told (a floor only);
 #   told over JOG0, what is paid for nothing (the height, upright, alive, the clock) is paid by the share of the speed made.
 GAIT, TRUNK = 1.0, 4.0
+# (run3's run was a lean caught by quick steps: told 3.0 m/s, 4.6 steps a second of 0.65 m against the clock's 2.9, in the air
+# 19% of the time. Only both feet down cost a runner. Now: a foot down sooner than 0.85 of the clock's stride since it last came
+# down costs STEP_FAST by the shortfall (once, at the touch); the share of the last second in the air pays FLY up to the
+# clock's own (a foot down 0.38 of the stride at 2.2 m/s told and 0.04 less a m/s: 24% in the air at 2.2, 30% at 3.0;
+# before, 0.42 and 0.03 less: 16% and 21%))
+STEP_FAST, FLY = 40.0, 1.0
 STAGES.append(dict(STAGES[27], name='gait', gait=True))
 # Three experts and getting up (an audit of the six, the splits having been made round scoring since found wrong):
 #   the unarmed's gait (29); the armed (30): moving, shooting and cover as one, cover for 4 runs in 10 and the rest as
@@ -612,6 +618,7 @@ class WalkGpuEnv:
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
         self.cov_kind = torch.zeros(n, dtype=L_, device=dv); self.cov_side = z(); self.cov_edge = z(); self.cov_d = z(); self.cov_top = z(); self.cov_o = z(3); self.cov_f = z(3); self.cov_T = z(3); self.cov_n = z(2)
+        self.td_t = torch.full((n, 2), 600.0, device=dv); self.down_prev = torch.ones(n, 2, device=dv); self.fly_ema = z()  # (the run: decisions since each foot last came down, the feet down last decision, the share of the last second in the air)
         self.hand_off = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_expo = z(); self.cov_set = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_since = torch.zeros(n, dtype=L_, device=dv); self.cov_pen = z(); self.cov_x = z(); self.cov_gap = z(); self.cov_clear = torch.ones(n, dtype=torch.bool, device=dv); self.cov_log = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0; self.reach_r = REACH_R0; self.reach_cn = 0; self.reach_cok = 0; self.reach_ra = 0.15; self.reach_an = 0; self.reach_aok = 0; self.reach_can = 0; self.reach_caok = 0; self.pick_dprev = z(); self.pick_prev = torch.zeros(n, dtype=torch.bool, device=dv); self.reach_latch = z(); self.draw_back = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gprev = z(); self.draw_prog = z()
         self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
@@ -1086,6 +1093,7 @@ class WalkGpuEnv:
         for kk in self.MS: self.ms[kk][idx] = 0
         self.cov_set[idx] = False
         self._aims(idx)
+        self.td_t[idx] = 600.0; self.down_prev[idx] = 1.0; self.fly_ema[idx] = 0.0
         self.hand_off[idx] = False; self.pick[idx] = False; self.pick_body[idx] = False; self.draw_back[idx] = False; self.draw_prog[idx] = 0.0; self.pick_near[idx] = 0; self.pick_grace[idx] = 0; self.pick_got[idx] = 0.0; self.draw[idx] = False
         # (walk31 on: four in ten of the unarmed are asked nothing all episode, the others every 5-12 s, not 2-8: asked that often, and
         # told to stand each time, the unarmed all but stopped walking: told 0.8 m/s on the flat, walk28 went 0.46 and walk30 0.16)
@@ -1307,7 +1315,7 @@ class WalkGpuEnv:
     def _gait(self):
         """Stage 29's clock by the speed told: how far it is a run (0 a walk under 1.7 m/s, 1 over 2.1), strides a second, the share of a stride a foot is down."""
         v = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]); g = ((v - 1.7) / 0.4).clamp(0, 1)
-        return g, (1 - g) * (0.62 + 0.27 * v) + g * (1.25 + 0.07 * v) + 0.1 * self.cmd[:, 2].abs(), (1 - g) * (0.66 - 0.04 * v) + g * (0.42 - 0.03 * (v - 2.2))
+        return g, (1 - g) * (0.62 + 0.27 * v) + g * (1.25 + 0.07 * v) + 0.1 * self.cmd[:, 2].abs(), (1 - g) * (0.66 - 0.04 * v) + g * (0.38 - 0.04 * (v - 2.2))
 
     def _clock(self):
         """sin and cos of each leg's phase (the right half a cycle on), and how much each leg is in stance (smooth, duty 0.6)."""
@@ -1717,6 +1725,13 @@ class WalkGpuEnv:
             g_ = self._gait()[0]; mvg = (self.still < 0.5).float(); nd = down.sum(-1)
             self.flight = (nd == 0).float()
             share = torch.where(self.cmd[:, 0] > JOG0, (fwd.clamp_min(0) / self.cmd[:, 0].clamp_min(0.1)).clamp(max=1.0), torch.ones_like(fwd))
+            run_ = mvg * (g_ > 0.5).float(); _, fq, duty = self._gait()
+            touch = (down > 0.5) & (self.down_prev < 0.5); self.td_t = self.td_t + 1  # (a foot coming down: how long since it last did, in the clock's strides)
+            short = (0.85 - self.td_t * DT * fq[:, None]).clamp(0, 0.5) * touch.float()
+            self.td_t = torch.where(touch, torch.zeros_like(self.td_t), self.td_t); self.down_prev = down.clone()
+            self.fly_ema = self.fly_ema + (self.flight - self.fly_ema) * DT  # (over about a second)
+            tgt = (1 - 2 * duty).clamp_min(0.05)
+            rew = rew + run_ * (FLY * (self.fly_ema / tgt).clamp(max=1.0) - STEP_FAST * short.sum(-1))
             rew = rew - mvg * GAIT * torch.where(g_ > 0.5, (nd == 2).float(), self.flight) - 0.7 * (1 - share) * (hk * W['height'] * r_height + W['alive'] + W['upright'] * r_up + W['clock'] * r_clock)
         r_cover = torch.zeros(n, device=dv)
         if self.st.get('cover'):

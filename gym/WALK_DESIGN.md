@@ -880,6 +880,11 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     run3's run, seen by the user: a lean caught by quick steps, not a run with air time. Told 3.0 it takes 4.6
     steps/s of 0.65 m against the clock's 2.9, 19% flight; stage 29 only costs both feet down, and nothing pays
     for time in the air, the clock's rate or the step's length. For the next gait round.
+    Stage 29 from here: a runner's foot down sooner than 0.85 of the clock's stride since it last came down costs
+    (STEP_FAST, at the touch); the share of the last second in the air pays (FLY) up to the clock's, which is now
+    24% at 2.2 m/s and 30% at 3.0 (16% and 21%). A minute of 256 walkers runs. run4: runs/chain22.sh, 90 min from
+    run3, not started. The armed run nowhere on this clock: stage 30's jog to 2.5 m/s (the gun lowered, the walk's
+    clock) is theirs, not measured since armed2; the gait expert has no armed walkers.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
