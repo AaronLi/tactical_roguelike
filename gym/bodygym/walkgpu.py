@@ -1812,7 +1812,10 @@ class WalkGpuEnv:
         ah = self._aim_h()
         self._aims(((self.taim <= 0) | (self.armed & (torch.atan2(ah[:, 0], -ah[:, 2]).abs() > 1.4))).nonzero().squeeze(-1))
         if self.st.get('ready'): self.want = self.want & self.ready  # (a new aim's request too)
-        if self.st.get('pick'): self._picks()
+        if self.st.get('pick'):
+            self._picks()
+            # (never a shot asked for with a reach, or with the hand not yet back on the gun: reach7-11 were asked for both at once)
+            self.want = self.want & ~(self.pick | self.hand_off | self.draw)
         if self.terrain: self._steer()
         obs = self._observe()
         return obs, rew, done, info

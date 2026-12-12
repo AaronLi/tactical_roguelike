@@ -189,6 +189,7 @@ with torch.no_grad():
             env.want[:] = env.armed & (60 <= t % 300 < 240); env.tol[:] = 0.05; env.twant[:] = 10 ** 6
             if not a.carry:  # (the gun up: left to the env it was lowered at random, a shot labelled asked for over it; --lower: told down from 5.5 s to 9.5 s of every 10, no shot asked for then)
                 up = not (a.lower and 330 <= t % 600 < 570); env.ready[:] = up; env.tready[:] = 10 ** 6; env.want[:] = env.want & up
+            env.want[:] = env.want & ~(env.pick | env.hand_off | env.draw)  # (no shot asked for with a reach, or until the hand is back)
         if a.carry:
             ry, rp = ((float(x) * math.pi / 180 for x in a.retarget.split(':')[1:3]) if a.retarget else (0.7, 0.17))
             if MOVE:  # (carrying it: no shot asked for, the aim straight ahead)
