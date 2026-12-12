@@ -898,6 +898,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     line, 79 and 99 degrees in 10 s (the unarmed 15-21): nothing holds their heading, to be looked at.
     Holster (a key, --st holster=1, with stage 33; reach14 queued behind reach13, runs/chain24.sh): see HOL_ANG in
     walkgpu.py. A minute and a half of 256 walkers runs (holstered 0 of 23, untrained). walkreach has a holster row.
+    reach13 (120 min from reach12, the pouches asked for themselves, runs/reach13_measure.txt), within 6 cm in 4 s,
+    standing: the rifle's chest pouch 94%, belt pouch 100%, magazine well 80%, a door's handle 98%; the pistol's 82%,
+    100%, 84%, 92%; in 0.5-1.1 s; the hand back on the gun 98-100%; the aim 3-7 degrees off meanwhile; no falls. The
+    chest pouch 93% on the hand's side, 81% across the middle. (reach12: 33, 2, 3, 39 and 0, 28, 36, 51.) Short of
+    the 97% asked at the chest pouch across the middle and the magazine wells. In the clip a pouch and then the well
+    every 5 s: all reached. The holster, untrained: 0%, the muzzle 47 degrees off down. reach14 runs from it.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
