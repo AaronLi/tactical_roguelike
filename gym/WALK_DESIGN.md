@@ -910,6 +910,14 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     pass (the rifle's handle 3 short). The holster: 55% in 5 s (1.5 s the median), the muzzle 29 degrees off down at
     the end on average, both hands back on the gun after 98%. In the clip (R:P:0.24:-0.05:0 and R:P:0.25:-0.16:0,
     every 5 s) all four asked are holstered in each panel. Not passed: another round.
+    Weak parts: only the get-up model trains with them and is told them (its five inputs); the gait, armed and reach
+    experts have the whole body's gain +-20% and torque +-15%, are told nothing, and never met one weak limb.
+    getup14 told a strength behind the one it has (runs/getup14_lag.txt, 1024 drops a row, no lift; told whole for
+    the first seconds it moves, or throughout): a left leg at 30%: told so 99% stand; told whole for 2 s 88%, for 5 s
+    82%, throughout 43%. Both legs at 50% (96-98%), the right arm at 30% (98-100%), the trunk at 40% (71-76%): the
+    same told or not. Every joint at 50%: told so 29% stand, told whole throughout 59%: told how weak it is it does
+    worse. Whole, told a leg at 30% or all at 50%: 98-100% stand, 0.3 s later. So what it is told matters for one
+    badly hurt leg, where a 2 s lag costs 11 in 100, and misleads it when all of it is weak.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
