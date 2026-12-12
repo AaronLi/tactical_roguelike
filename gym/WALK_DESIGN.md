@@ -873,6 +873,13 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     reaches then stay reach8's, a fourth expert for the student (walkdistill's NAMES and own, not yet done).
     Also for the student: a reach at cover stands the walker up (the reach expert has seen no cover); its trigger
     (0.4 unasked shots a second) would be copied.
+    Tested (a minute of 256 walkers runs; nothing trained): unarmed, reach8 gets the chest pouch 96-98% on either
+    side of the middle in 0.6 s and the belt pouch 100% in 0.5 s (runs/reach8_unarmed_pouch.txt): the body can, no
+    ceiling. reach12 under the new code (its shoulder now seen unrolled, which it never trained with, so the hand's
+    return reads low): rifle chest pouch 33%, a door's handle 39-51%, pistol belt pouch 28%, magazine well 3/36%.
+    run3's run, seen by the user: a lean caught by quick steps, not a run with air time. Told 3.0 it takes 4.6
+    steps/s of 0.65 m against the clock's 2.9, 19% flight; stage 29 only costs both feet down, and nothing pays
+    for time in the air, the clock's rate or the step's length. For the next gait round.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
