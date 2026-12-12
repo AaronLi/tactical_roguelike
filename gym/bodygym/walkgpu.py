@@ -346,7 +346,7 @@ STAGES.append(dict(STAGES[24], name='reach', armed=0.5, armgrab=True))
 # 32: the student's (walkdistill.py): every expert's situation in one stage. Half armed; the unarmed told to walk and run
 # on the gait's clock (gaitun: the armed keep the walk's clock, the one their expert learned on), runs 6 commands in 10;
 # cover for 3 runs in 10 of the armed; reaches asked of both as in stage 31, 5-12 s apart.
-STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=True, post=True, covshare=0.3, jog=3.0, run=True, runshare=0.6, often=False))
+STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=True, post=True, covshare=0.3, jog=3.0, run=True, runshare=0.6, often=False, regrab=True, freearm=True))  # (regrab, freearm: as the reach expert's stage 33, or its left arm's actions are read wrongly)
 # The reach expert from the armed one (33): reach7 and reach8, from a model that had never held a gun, took the hand off
 # it and left it 15-19 cm away, 42 cm from a chest pouch, through 4 hours at -5.5 a decision. Stage 31 with cover's five
 # inputs kept (no cover given: covshare 0), so the armed expert's 308 inputs fit.
@@ -354,7 +354,12 @@ STAGES.append(dict(STAGES[31], name='student', gait=True, gaitun=True, cover=Tru
 # the gun (0-4%): off the gun it was paid 11.1 a decision against 12.1 on it, and a walker whose hand is off is asked nothing
 # more, so each armed walker had one request an episode. regrab: asked again with the hand still off; the gun's terms at 0.4
 # and the gap's near width a cost until the hand is back)
-STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0, regrab=True, freearm=True))
+STAGES.append(dict(STAGES[31], name='reacharmed', cover=True, post=True, covshare=0.0, regrab=True, freearm=True, pouch=True))
+# (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
+# quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
+# under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
+# from 15 cm (reach_ra: reach_r came down on the unarmed's results alone, and the armed met 6 cm from the first). And with
+# freearm the left shoulder is seen as it is told: unrolled while the hand is off the gun)
 # (reach10, regrab: the hand back on the gun 78-98%, the pouches still 0%, the palm 21-30 cm short. freearm: an armed arm's
 # action is a turn from the hold, an unarmed arm's from hanging; with the hand off the gun the left arm's is the unarmed's)
 # (stage 17 on, 'armstops': the upper arm also stops 45 degrees across the body's middle, and turned 80 degrees either way
@@ -555,6 +560,11 @@ class WalkGpuEnv:
         self.roll_q = torch.tensor(rq, device=dv); self.roll_v = torch.ones(self.mjm.nv - 6, device=dv)
         for nm in ('uarmL', 'uarmR'):
             da = next(j['da'] for j in self.J if j['name'] == nm) - 6; self.roll_v[da] = -1.0; self.roll_v[da + 2] = -1.0
+        self.roll_qR = self.roll_q.clone(); self.roll_vR = self.roll_v.clone(); oL = 0  # (the right shoulder alone seen rolled: freearm)
+        for j in Jl:
+            if j['name'] == 'uarmL': break
+            oL += 6 if j['type'] == 'ball' else 1
+        self.roll_qR[oL:oL + 3] = 1.0; daL = next(j['da'] for j in self.J if j['name'] == 'uarmL') - 6; self.roll_vR[daL] = 1.0; self.roll_vR[daL + 2] = 1.0
         self.pose_arm = torch.tensor([bn.index('uarmL'), bn.index('uarmR')], device=dv); self.pose_trunk = torch.tensor([bn.index('spine'), bn.index('chest')], device=dv)
         f3 = lambda v: torch.tensor(v, device=dv, dtype=torch.float32)
         self.legseg = [(self.bid[b + 'L'], self.bid[b + 'R'], f3(a), f3(e), r) for b, a, e, r in LEGSEG]
@@ -603,7 +613,7 @@ class WalkGpuEnv:
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
         self.cov_kind = torch.zeros(n, dtype=L_, device=dv); self.cov_side = z(); self.cov_edge = z(); self.cov_d = z(); self.cov_top = z(); self.cov_o = z(3); self.cov_f = z(3); self.cov_T = z(3); self.cov_n = z(2)
         self.hand_off = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_expo = z(); self.cov_set = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_since = torch.zeros(n, dtype=L_, device=dv); self.cov_pen = z(); self.cov_x = z(); self.cov_gap = z(); self.cov_clear = torch.ones(n, dtype=torch.bool, device=dv); self.cov_log = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0; self.reach_r = REACH_R0; self.reach_cn = 0; self.reach_cok = 0; self.pick_dprev = z(); self.pick_prev = torch.zeros(n, dtype=torch.bool, device=dv); self.reach_latch = z(); self.draw_back = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gprev = z(); self.draw_prog = z()
+        self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0; self.reach_r = REACH_R0; self.reach_cn = 0; self.reach_cok = 0; self.reach_ra = 0.15; self.reach_an = 0; self.reach_aok = 0; self.reach_can = 0; self.reach_caok = 0; self.pick_dprev = z(); self.pick_prev = torch.zeros(n, dtype=torch.bool, device=dv); self.reach_latch = z(); self.draw_back = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gprev = z(); self.draw_prog = z()
         self.pick_x0 = z(2); self.pick_depth = z(); self.pick_low = PICK_LOW0; self.pick_islow = torch.zeros(n, dtype=torch.bool, device=dv); self.low_n = 0; self.low_ok = 0; self.pick_grace = torch.zeros(n, dtype=L_, device=dv); self.pick_got = z(); self.pick_d = z(); self.pick_auto = True; self.pick_n = 0; self.pick_ok = 0
         self.draw = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gap = z(); self.draw_join = z(); self.pick_arms = True; self.draw_n = 0; self.draw_ok = 0; self.look_deg = 0.0; self.trig_draw = True; self.pick_wait = torch.zeros(n, dtype=torch.bool, device=dv); self.jog_level = 0.0; self.jog_e = 0.0; self.jog_c = 0; self.jog_ratio = 0.0  # (asked and picked up, counted since the trainer last read them)
         self.aimw = z(3); self.taim = torch.zeros(n, dtype=L_, device=dv); self.twant = torch.zeros(n, dtype=L_, device=dv); self.asked = torch.zeros(n, dtype=L_, device=dv)
@@ -709,6 +719,11 @@ class WalkGpuEnv:
         ar = torch.arange(self.n, device=self.dev); b = torch.where(self.pick_anchor == 2, torch.where(self.pistol, self.pist, self.gun), torch.where(self.pick_anchor == 1, self.bid['chest'], self.bid['pelvis']))  # (2: the gun's own frame)
         self.pick_p = torch.where((self.pick & self.pick_body)[:, None], self.xpos[ar, b] + qrot(self.xquat[ar, b], self.pick_off), self.pick_p)
 
+    def _rr(self):
+        """How near counts as there, a walker: a point on the body (the armed's own radius with pouch), an item."""
+        rb = torch.where(self.armed & bool(self.st.get('pouch')), self.reach_ra, self.reach_r) if self.st.get('pouch') else torch.full((self.n,), float(self.reach_r), device=self.dev)
+        return torch.where(self.pick_body, rb, torch.full_like(rb, PICK_R))
+
     def _let_go(self, m):
         """The armed among these: the left hand off the gun (the rifle's forend, the pistol's grip), what the gun's terms paid held (reach_latch)."""
         let = m & self.armed
@@ -725,7 +740,7 @@ class WalkGpuEnv:
         self.pick_off = torch.where(m[:, None], off, self.pick_off); self.pick_anchor = torch.where(m, anchor, self.pick_anchor)
         self.pick_depth = torch.where(m, torch.zeros_like(self.pick_depth), self.pick_depth)
         self.pick_hand = torch.where(m, hand, self.pick_hand); self.pick = self.pick | m; self.pick_near = torch.where(m, 0, self.pick_near)
-        self.tpick = torch.where(m, (120 + 120 * self._rand(n)).long() if secs is None else torch.full_like(self.tpick, int(secs / DT)), self.tpick)
+        self.tpick = torch.where(m, torch.where(self.armed & bool(self.st.get('pouch')), 240 + 120 * self._rand(n), 120 + 120 * self._rand(n)).long() if secs is None else torch.full_like(self.tpick, int(secs / DT)), self.tpick)
         self._let_go(m)
         if self.st.get('grab'):  # (told to stand, as for a point in the world)
             self.pick_x0 = torch.where(m[:, None], self.qpos[:, [0, 2]], self.pick_x0); self.pick_wait = self.pick_wait | m
@@ -735,7 +750,7 @@ class WalkGpuEnv:
     def _picks(self):
         """Picking up: the item taken when the palm has been on it PICK_T decisions, the request dropped when its time is out; new requests."""
         n = self.n; self.tpick -= 1; self.pick_grace = (self.pick_grace - 1).clamp_min(0)
-        self.pick_near = torch.where(self.pick & (self.pick_d < torch.where(self.pick_body, self.reach_r, PICK_R)), self.pick_near + 1, torch.zeros_like(self.pick_near))
+        self.pick_near = torch.where(self.pick & (self.pick_d < self._rr()), self.pick_near + 1, torch.zeros_like(self.pick_near))
         got = self.pick & (self.pick_near >= PICK_T); end = got | (self.pick & (self.tpick <= 0))
         self.pick_got = got.float(); self.pick_ok += int(got.sum()); self.reach_ok += int((got & self.pick_body).sum())
         back = end & self.armed & self.hand_off; self.hand_off = self.hand_off & ~end  # (the hand that left the gun: back to it)
@@ -743,6 +758,10 @@ class WalkGpuEnv:
         was_back = self.draw_back.clone(); self.draw_back = self.draw_back | back
         grab = bool(self.st.get('grab')); wend = end & (~self.pick_body | grab)
         self.reach_cok += int((got & self.pick_body & ~self.armed).sum()); self.reach_cn += int((end & self.pick_body & ~self.armed).sum())
+        ab = self.pick_body & self.armed; self.reach_aok += int((got & ab).sum()); self.reach_an += int((end & ab).sum()); self.reach_caok += int((got & ab).sum()); self.reach_can += int((end & ab).sum())
+        if self.reach_can >= 2000 and not self.hold:  # (the armed's radius: 1 cm in when half of the last 2,000 got there)
+            if self.reach_caok > 0.5 * self.reach_can: self.reach_ra = max(PICK_R, self.reach_ra - 0.01)
+            self.reach_can = self.reach_caok = 0
         if self.reach_cn >= 2000 and not self.hold:
             if self.reach_cok > 0.5 * self.reach_cn: self.reach_r = max(PICK_R, self.reach_r - 0.01)
             self.reach_cn = self.reach_cok = 0
@@ -786,6 +805,12 @@ class WalkGpuEnv:
             if ag:  # (the gun's magazine well, a quarter of the armed's)
                 gp_ = body & self.armed & (self._rand(n) < 0.25); anchor = torch.where(gp_, 2, anchor)
                 off = torch.where(gp_[:, None], torch.where(self.pistol[:, None], torch.tensor(PMAG, device=self.dev).expand(n, 3), torch.tensor(RMAG, device=self.dev).expand(n, 3)) + 0.01 * (self._rand(n, 3) * 2 - 1), off)
+            if self.st.get('pouch'):  # (the armed's: a chest pouch and a belt pouch a quarter each, as walkreach asks; the well 22 in 100 more)
+                u = self._rand(n); am = body & self.armed; r3 = self._rand(n, 3); cp = am & (u < 0.25); bp = am & (u >= 0.25) & (u < 0.5); gp2 = am & (u >= 0.5) & (u < 0.72)
+                anchor = torch.where(cp, 1, torch.where(bp, 0, torch.where(gp2, 2, anchor)))
+                off = torch.where(cp[:, None], torch.stack([-0.1 + 0.2 * r3[:, 0], 0.15 * r3[:, 1], torch.full((n,), -0.18, device=self.dev)], -1), off)
+                off = torch.where(bp[:, None], torch.stack([torch.full((n,), -0.2, device=self.dev), -0.05 + 0.1 * r3[:, 1], -0.05 + 0.1 * r3[:, 2]], -1), off)
+                off = torch.where(gp2[:, None], torch.where(self.pistol[:, None], torch.tensor(PMAG, device=self.dev).expand(n, 3), torch.tensor(RMAG, device=self.dev).expand(n, 3)) + 0.01 * (r3 * 2 - 1), off)
             if bool(body.any()): self.ask_reach(body, hand, anchor, off)
             m = m & ~body
             if not bool(m.any()): return
@@ -1321,7 +1346,8 @@ class WalkGpuEnv:
         if self.compat: jv = jv.clone(); jv[:, self.hip_da.reshape(-1)] = hipw.reshape(n, -1)
         if self.st.get('shoulder'):  # (an arm in a hold: its shoulder seen in the rig's frame, as its action is told, _apply: half a turn about the arm's length)
             held = ((self.armed & ~self.pistol) | (self.armed & self.pistol & bool(self.st.get('shoot'))))[:, None]
-            jq = torch.where(held, jq * self.roll_q, jq); jv = torch.where(held, jv * self.roll_v, jv)
+            fa = (self.hand_off | self.draw)[:, None] & bool(self.st.get('pouch'))  # (the left arm told as an unarmed one: seen as one)
+            jq = torch.where(held, jq * torch.where(fa, self.roll_qR, self.roll_q), jq); jv = torch.where(held, jv * torch.where(fa, self.roll_vR, self.roll_v), jv)
         if noise and self.st['dr']:
             jq = jq + (self._rand(n, jq.shape[1]) * 2 - 1) * 0.01; jv = jv + (self._rand(n, jv.shape[1]) * 2 - 1) * 0.1
         sc, _ = self._clock()
@@ -1639,7 +1665,7 @@ class WalkGpuEnv:
                 # (reach4: a request only ever costs, and nothing but being on the point ends the cost: the way there (4 a metre), the
                 # approach (15 cm wide), a last pull narrower than the 6 cm it is picked up within (4 cm: the palm to settle at 2-3 cm,
                 # not on the edge, where reach3's sat at 4-5 cm on the body and 7 on the ground), and 1 while it is outside that 6 cm)
-                r_pick = 20.0 * self.pick_got - pk * (4.0 * d.clamp(max=1.0) + 1.5 * (1 - torch.exp(-(d / 0.15) ** 2)) + 1.5 * (1 - torch.exp(-(d / 0.04) ** 2)) + 1.0 * (d > torch.where(self.pick_body, self.reach_r, PICK_R)).float() + 12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
+                r_pick = 20.0 * self.pick_got - pk * (4.0 * d.clamp(max=1.0) + 1.5 * (1 - torch.exp(-(d / 0.15) ** 2)) + 1.5 * (1 - torch.exp(-(d / 0.04) ** 2)) + 1.0 * (d > self._rr()).float() + 12.0 * moved * pkw + 3.0 * p_other * (~self.armed).float())
             self.pick_dprev = d; self.pick_prev = self.pick.clone()
             sh = self.xpos[:, [self.bid['uarmL'], self.bid['uarmR']]][torch.arange(n, device=dv), (self.pick_hand > 0).long()]
             r_pick = r_pick - pk * 10.0 * ((sh - self.pick_p).norm(dim=-1) - ARM_REACH).clamp(0, 0.6)

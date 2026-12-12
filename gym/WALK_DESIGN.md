@@ -857,6 +857,22 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     reach11 (freearm, no shot with a reach; 120 min from reach10): the rifle's magazine well 39% (0), a door's handle
     21-38%, the pistol's magazine well 70%, belt pouch 2-6%, chest pouch 0-1%; the hand back on the gun 96-99%;
     unarmed pick-ups 98-100%; in training the armed's aim 22 degrees off. reach12: 120 min from reach11.
+    reach12: stopped at 108 of 120 min for the GPU (the checkpoint kept, not measured); in training the points on
+    the body reached rose from 38% to about 52%, the armed and the unarmed together.
+    A second reader (code and logs alone) found no term that makes a pouch a losing reach, and five things against
+    the armed's pouches: 2 in 100 of their requests were on a chest pouch and under 1 on a belt pouch (the magazine
+    well, one point, a fifth); 2-4 s for a point on the body against a door's handle's 4-6 and walkreach's 4
+    (reach11's chest reaches took 3.2 s); freearm changed how the left arm is told but not how its shoulder is
+    seen; the 6 cm radius from the first step (reach_r comes down on the unarmed's results); and half the chest
+    pouch asked for is across the middle from the left hand, which the body may not reach (unarmed: half the
+    time). Stage 33 from here (pouch): the pouches asked for themselves, 4-6 s, the shoulder seen as told, the
+    armed's own radius from 15 cm (reach_ra), the armed's reaches counted apart in the log. Stage 32 has regrab
+    and freearm too (without them the reach expert's left arm would be read wrongly by the student). Not smoke
+    tested (no GPU). Next: walkreach --unarmed on reach8 (the chest pouch by side: what the body can do), then
+    reach13: runs/chain21.sh, from reach12, the armed alone (--st armed=1.0), --init-std 0.2, 120 min; the unarmed's
+    reaches then stay reach8's, a fourth expert for the student (walkdistill's NAMES and own, not yet done).
+    Also for the student: a reach at cover stands the walker up (the reach expert has seen no cover); its trigger
+    (0.4 unasked shots a second) would be copied.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
