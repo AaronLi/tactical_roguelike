@@ -88,6 +88,7 @@ if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
 env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
 env.like(s['stage'])
+from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 if not a.freearm: env.st = dict(env.st, freearm=False)
 if a.carried: env.st = dict(env.st, carry=1.0)
 if not covers: env.st = dict(env.st, covshare=0.0)  # (no cover asked for: none given by the reset. armed1's and armed2's clips had a panel sent to cover no one drew: it turned to the threat and stood)
@@ -320,7 +321,8 @@ xml = xml.replace('<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/>',
                   '<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/><camera name="side" mode="trackcom" pos="3.2 0.15 -0.4" xyaxes="0 0 -1 0 1 0"/><camera name="back" mode="trackcom" pos="0 0.1 3.8" xyaxes="1 0 0 0 1 0"/><camera name="close" mode="trackcom" pos="-1.9 0.05 -1.5" xyaxes="-0.565 0 0.825 0.036 0.999 0.025"/>', 1)
 GUNBOX = '<geom type="box" size="0.02 0.04 0.2" pos="0 0 -0.12" mass="3" contype="0" conaffinity="0"/>'
 assert GUNBOX in xml  # (the rifle drawn whole: the env's is its middle 40 cm; the stock to 15 cm behind the grip (STOCK), the barrel to the muzzle 65 cm ahead)
-xml = xml.replace(GUNBOX, GUNBOX + '<geom type="box" size="0.016 0.035 0.04" pos="0 -0.015 0.115" mass="0.001" contype="0" conaffinity="0"/><geom type="box" size="0.009 0.009 0.165" pos="0 0.012 -0.485" mass="0.001" contype="0" conaffinity="0"/>', 1)
+SB = (0.085, 0.165, 0.11, -0.43) if G == 'kv47' else (0.04, 0.115, 0.165, -0.485)  # (the KV-47: its butt 25 cm behind the origin, its muzzle 54 cm ahead)
+xml = xml.replace(GUNBOX, GUNBOX + f'<geom type="box" size="0.016 0.035 {SB[0]}" pos="0 -0.015 {SB[1]}" mass="0.001" contype="0" conaffinity="0"/><geom type="box" size="0.009 0.009 {SB[2]}" pos="0 0.012 {SB[3]}" mass="0.001" contype="0" conaffinity="0"/>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
@@ -387,7 +389,7 @@ for f, q in enumerate(qs):
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([0.015, 0.09, 0.035]), d.xpos[pb] + pm @ np.array([float(hq[2]), float(hq[3]) - 0.07, -float(hq[4])]), pm.flatten(), np.array([0.12, 0.12, 0.14, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
         if a.reload and arms and arms[i][0] in ('rifle', 'pistol'):  # (the magazines: in the gun, in the hand, falling)
             ev = [e[0] for e in RL['ev'][i]] + [10 ** 9] * 6; pis_ = arms[i][0] == 'pistol'; gb = m.body('pistol' if pis_ else 'gun').id; hb_ = m.body('handL').id
-            gm = d.xmat[gb].reshape(3, 3); well = d.xpos[gb] + gm @ np.array(PMAG if pis_ else RMAG); hm = d.xmat[hb_].reshape(3, 3); half_ = np.array([0.009, 0.05, 0.016] if pis_ else [0.012, 0.06, 0.024])
+            gm = d.xmat[gb].reshape(3, 3); well = d.xpos[gb] + gm @ np.array(PMAG if pis_ else env.g_mag[i].tolist()); hm = d.xmat[hb_].reshape(3, 3); half_ = np.array([0.009, 0.05, 0.016] if pis_ else [0.012, 0.06, 0.024])
             def mag(cen, mat, col):
                 sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half_, cen, mat.flatten(), np.array(col, dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.4

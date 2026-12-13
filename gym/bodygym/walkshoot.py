@@ -28,6 +28,7 @@ CELLS = [(w, v, t) for w in ('rifle', 'pistol') for v in (0.0, 0.8) for t in TOL
 K, n = len(CELLS), a.n
 env = WalkGpuEnv(n=K * n, stage=2, terrain=False); env.set_stage(2, 0.0); env.energy_k = 1.0
 env.like(s['stage']); env.st = dict(env.st, armed=1.0); env.hold_tol = True
+from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 c = torch.tensor([[v, 0.0, 0.0] for _, v, _ in CELLS], device='cuda').repeat_interleave(n, 0)
 tol = torch.tensor([t for _, _, t in CELLS], device='cuda').repeat_interleave(n, 0)
 gen = torch.Generator(device='cuda'); gen.manual_seed(7)

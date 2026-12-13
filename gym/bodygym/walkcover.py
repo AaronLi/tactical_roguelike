@@ -6,6 +6,7 @@ from .ppo_mj import TorchNorm
 s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent']); agent.bern = 1
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1024; env = WalkGpuEnv(n=N, seed=3, stage=28, graphs=False, terrain=False); env.set_stage(28, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False
+from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 norm = TorchNorm(env.OBS, 'cuda'); norm.load(s['norm']); obs = env.reset(); A = {}; falls = 0
 def add(k, m, x):
     a = A.setdefault(k, [0.0, 0]); a[0] += float(x[m].sum()); a[1] += int(m.sum())

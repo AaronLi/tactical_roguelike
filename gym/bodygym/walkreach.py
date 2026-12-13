@@ -13,7 +13,8 @@ s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
 KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle", 'holster'); n = 96; N = n * 2 * len(KIND)
-ST = s['stage'] if s['stage'] in (31, 33, 36) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06; env.reach_ra = 0.06; UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
+ST = s['stage'] if s['stage'] in (31, 33, 36, 39) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06; env.reach_ra = 0.06; UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
+from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
 if not UN: env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol')
 else: env.arm(idx.tolist(), 'none')
@@ -27,7 +28,7 @@ with torch.no_grad():
             hand = -torch.ones(N, device=dv); r3 = lambda: torch.rand(N, device=dv)
             off = torch.stack([-0.1 + 0.2 * r3(), 0.0 + 0.15 * r3(), -0.18 * torch.ones(N, device=dv)], -1)                                   # chest
             off = torch.where((kind == 1)[:, None], torch.stack([-0.2 * torch.ones(N, device=dv), -0.05 + 0.1 * r3(), -0.05 + 0.1 * r3()], -1), off)   # belt, the left side
-            off = torch.where((kind == 2)[:, None], torch.where(pis[:, None], torch.tensor(PMAG, device=dv).expand(N, 3), torch.tensor(RMAG, device=dv).expand(N, 3)), off)
+            off = torch.where((kind == 2)[:, None], torch.where(pis[:, None], torch.tensor(PMAG, device=dv).expand(N, 3), env.g_mag), off)
             anchor = torch.where(kind == 0, 1, torch.where(kind == 1, 0, 2)); offx = off[:, 0].clone(); muz = torch.zeros(N, device=dv)
             hol = (kind == 4) & pis & (not UN); hand = torch.where(hol, 1.0, hand); anchor = torch.where(hol, 0, anchor)  # (the pistol to its holster, the gun hand, 5 s)
             off = torch.where(hol[:, None], torch.stack([0.22 + 0.05 * r3(), -0.2 + 0.2 * r3(), -0.04 + 0.1 * r3()], -1), off)

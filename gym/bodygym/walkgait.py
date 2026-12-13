@@ -15,6 +15,7 @@ agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
 V = [float(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [0.8, 1.5, 2.0, 2.5, 3.0]; n = 48; N = n * len(V)
 env = WalkGpuEnv(n=N, graphs=False, stage=stage, terrain=False); env.set_stage(stage, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False
+from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 if ARM != 'none': env.st = dict(env.st, carry=1.0, covshare=0.0)
 torch.manual_seed(5); obs = env.reset(); env.arm(list(range(N)), ARM); obs = env._observe(noise=False)
 v = torch.tensor(V, device=dv).repeat_interleave(n); B = env.bid; z = lambda: torch.zeros(N, device=dv)
