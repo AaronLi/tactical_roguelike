@@ -3,6 +3,8 @@ it: a chest pouch, a belt pouch, the gun's magazine well, a door's handle; how m
 many have the hand back on the gun 3 s after the request ends, the aim's error meanwhile, falls.
     python -m bodygym.walkreach runs/reach7/latest.pt   (from gym/)"""
 import sys, torch
+WEAK = sys.argv.pop(sys.argv.index('--weak') + 1).split(':') if '--weak' in sys.argv else None  # (--weak part:K: every walker's part at K of its strength throughout, told where the stage tells: the env's weaken)
+if WEAK: sys.argv.remove('--weak')
 from .walkgpu import WalkGpuEnv, DT, RMAG, PMAG
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
@@ -32,6 +34,7 @@ with torch.no_grad():
             env.ask_reach(kind < 3, hand, anchor, off, secs=4); env.ask_reach(hol, hand, anchor, off, secs=5)
             th = -(0.2 + 0.8 * r3()); r = 0.35 + 0.25 * r3()
             env.ask_pick(kind == 3, hand, torch.stack([r * th.sin(), 0.9 + 0.25 * r3(), -r * th.cos()], -1), secs=4); obs = env._observe(noise=False)
+        if WEAK: env.weaken(idx, WEAK[0], float(WEAK[1]))
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
         fell |= done & info['fell']
         if t >= 60:
@@ -40,7 +43,7 @@ with torch.no_grad():
             if env.pick.any():
                 bore = qrot(env._gunq(), env.enz.expand(N, 3)); aim += torch.rad2deg(torch.acos((bore * env._aim_eff()).sum(-1).clamp(-1, 1))) * env.pick.float(); na += 1
     back = (env.eq[:, 0] > 0) | (env.eq[:, 1] > 0)
-print(sys.argv[1]); print('chest pouch by side: the hand\'s (x < 0)', f'{100 * got[(kind == 0) & (offx < 0)].float().mean():.0f}%', 'across the middle (x > 0)', f'{100 * got[(kind == 0) & (offx > 0)].float().mean():.0f}%'); print('gun, asked | reached | in (median) | hand back on the gun 3 s after | the aim off while reaching | fell')
+print(sys.argv[1], 'weak: ' + ':'.join(WEAK) if WEAK else ''); print('chest pouch by side: the hand\'s (x < 0)', f'{100 * got[(kind == 0) & (offx < 0)].float().mean():.0f}%', 'across the middle (x > 0)', f'{100 * got[(kind == 0) & (offx > 0)].float().mean():.0f}%'); print('gun, asked | reached | in (median) | hand back on the gun 3 s after | the aim off while reaching | fell')
 for w, wn in ((False, 'none' if UN else 'rifle'), (True, 'none' if UN else 'pistol')):
     for k, kn in enumerate(KIND):
         m = (kind == k) & (pis == w)

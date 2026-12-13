@@ -945,6 +945,14 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     and falls 2.0-4.0 times a walker in 12 s (armed2 0.44-0.55 m/s, 0.4-1.1 falls): the top of its range, not passed.
     A part weak and told, a shot asked, 12 s: a leg at 30%, falls a walker 0-0.08 (armed2 0.5-1.3); the trunk at 50%
     the rifle hits 33-37% (armed2 8-13%). Snapshot: models/armed3.pt, tag expert-armed-armed3; armed2 kept.
+    reach16 (stage 36, 120 min from reach15, runs/reach16_measure.txt, reach16_hurt.txt; walkreach --weak part:K):
+    whole, the magazine well is lost: the rifle's 56% (reach15 95%), the pistol's 69% (92%), the aim 9-11 degrees
+    off meanwhile; the rest 90-100%, the holster 96%. Not passed, not snapshotted: reach15 stays the reach expert.
+    A part weak: with the off arm at 30% reach16 has the hand back on the gun 94-100% (reach15, never told, 35-76%)
+    and reaches the chest pouch 91-92% (64-74%), the well about half; the gun arm at 30% the rifle's hand is back
+    21-50% (reach15 0-2%), the pistol's 82-99%; a leg at 40%: no falls (reach15 1-16 of 96 a row); the trunk at 50%:
+    hand back 91-99% (58-88%). To be retrained after the others' round: the well's share of requests, or a tighter
+    radius on it, is what to look at.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
