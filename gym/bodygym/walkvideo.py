@@ -318,6 +318,9 @@ xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builti
 xml = xml.replace('<geom name="floor"', '<geom name="floor" material="grid"', 1)
 xml = xml.replace('<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/>',
                   '<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/><camera name="side" mode="trackcom" pos="3.2 0.15 -0.4" xyaxes="0 0 -1 0 1 0"/><camera name="back" mode="trackcom" pos="0 0.1 3.8" xyaxes="1 0 0 0 1 0"/><camera name="close" mode="trackcom" pos="-1.9 0.05 -1.5" xyaxes="-0.565 0 0.825 0.036 0.999 0.025"/>', 1)
+GUNBOX = '<geom type="box" size="0.02 0.04 0.2" pos="0 0 -0.12" mass="3" contype="0" conaffinity="0"/>'
+assert GUNBOX in xml  # (the rifle drawn whole: the env's is its middle 40 cm; the stock to 15 cm behind the grip (STOCK), the barrel to the muzzle 65 cm ahead)
+xml = xml.replace(GUNBOX, GUNBOX + '<geom type="box" size="0.016 0.035 0.04" pos="0 -0.015 0.115" mass="0.001" contype="0" conaffinity="0"/><geom type="box" size="0.009 0.009 0.165" pos="0 0.012 -0.485" mass="0.001" contype="0" conaffinity="0"/>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
