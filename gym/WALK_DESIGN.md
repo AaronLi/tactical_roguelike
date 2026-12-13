@@ -926,7 +926,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     Snapshots (gym/models, tags expert-gait-run5, expert-armed-armed2, expert-reach-reach14): run5, armed2, reach14,
     reach8. Hurt (stages 34-36, HURT_V in walkgpu.py): the three experts hit once an episode in 3 of 10 walkers, one
     part to 30-80%, told of it 0-0.5 s late in five inputs after cover's (313 inputs). A minute of 256 walkers runs
-    in each. runs/chain27.sh: run6 (90 min from run5), armed3 (120 from armed2), reach16 (120 from reach15); not started.
+    in each. runs/chain27.sh: run6 (90 min from run5), armed3 (120 from armed2), reach16 (120 from reach15).
+    reach15 (120 min from reach14 in three sittings, the same settings, runs/reach15_measure.txt): the holster 98%
+    in 0.7 s (reach14 55% in 1.5 s), the muzzle 29 degrees off down still; the rifle's chest and belt 100%, well 95%
+    (100), handle 98% (94); the pistol's chest 100%, belt 95%, well 92% (100), handle 99%; the hand back 98-100%, no
+    falls. Holstered start, draw, reload from the belt, back to the holster (walkvideo --holstered 1, reach8 moving
+    the unarmed): 8 of 8, belt and thigh holsters. Snapshot: models/reach15.pt, tag expert-reach-reach15.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

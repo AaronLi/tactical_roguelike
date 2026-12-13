@@ -71,4 +71,5 @@ it committed. `walk21.pt` is the newest (stage 11, not yet a snapshot; code at 3
 | `run5.pt` | `run5/latest.pt` | 2026-12-12 |
 | `armed2.pt` | `armed2/latest.pt` | 2026-12-12 |
 | `reach14.pt` | `reach14/latest.pt` | 2026-12-12 |
+| `reach15.pt` | `reach15/latest.pt` | 2026-12-13 |
 | `reach8.pt` | `reach8/latest.pt` | 2026-12-12 |
