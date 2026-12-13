@@ -986,3 +986,8 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
   terrain-tile curriculum.
 - Miki et al. (2022), *Learning robust perceptive locomotion for quadrupedal robots in the wild*. A height-scan
   encoder with a teacher-student setup and scan noise.
+
+armed5 (stage 38, the general gun, 150 min from armed4), measured 2026-12-13 (runs/armed5_measure.txt): not passed, by the left corner alone.
+Cover, clear to shoot, KV-47 / each walker its own gun: corner open right 93 / 94%, open left 88 / 87% (the mark 90), low wall 95 / 92%; seen hidden 3-4%; no falls.
+Told 0.8: rifle 0.78-0.79, pistol 0.80, falls 0-0.12 a walker in 12 s. Told 1.2: 1.13-1.16, falls 0.44-0.81 (armed3 2.0-4.0). Standing, shot asked, hits: KV-47 86%, own guns 75%, pistol 54%.
+Not snapshotted; to be trained again after reach17 and run7 (the tools: GUN=kv47 / GUN=vary, bodygym/gunset.py).
