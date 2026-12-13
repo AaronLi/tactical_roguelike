@@ -953,6 +953,16 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     21-50% (reach15 0-2%), the pistol's 82-99%; a leg at 40%: no falls (reach15 1-16 of 96 a row); the trunk at 50%:
     hand back 91-99% (58-88%). To be retrained after the others' round: the well's share of requests, or a tighter
     radius on it, is what to look at.
+    Any rifle (stages 37-39, GUNS and KV47 in walkgpu.py): the rear hand was never learned or told: the gun is a part
+    of the right hand. The support hand is joined to a site of the gun; the stock's place on the chest and the eye on
+    the sights were learned for one rifle (the butt 15 cm behind the origin, the support 39 cm ahead). Now each
+    walker's rifle is its own, drawn each episode (butt 13-30 cm, support 25-42 cm, the magazine well 5-25 cm ahead
+    and 8-20 below), the butt and the support told in two inputs (315), the support site each world's own
+    (site_pos): a walker given the game's KV-47 (butt 25, support 31) has its palm joined 30.9 cm ahead, the old
+    rifle's 38.9. A minute of 256 walkers runs in each stage. runs/chain29.sh: armed4 (stage 38, 120 min from
+    armed3), reach17 (stage 39, 120 from reach15, --st well=0.35: the well's share of the armed's requests, 0.22
+    before), run7 (stage 37, 60 from run6). walkvideo --reload (the reload as points asked in turn, the magazines
+    drawn) and the rifle drawn whole.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
