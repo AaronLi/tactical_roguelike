@@ -963,6 +963,15 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     armed3), reach17 (stage 39, 120 from reach15, --st well=0.35: the well's share of the armed's requests, 0.22
     before), run7 (stage 37, 60 from run6). walkvideo --reload (the reload as points asked in turn, the magazines
     drawn) and the rifle drawn whole.
+    The general gun (the same stages, GUNS in walkgpu.py; seven inputs, 320): the firing hand's place on the gun (the
+    gun's body moved in the hand, each world's own body_pos), the support point's height, a pistol's support point,
+    the sight's height and the mass told too, for rifles and pistols alike. Set on 16 walkers of each (the hand 6 cm
+    further forward and 2 lower, the KV-47's butt and support, a pistol's support 8 cm ahead): the firing palm
+    moves by that in the gun's frame, the support palms join at the points given, the inputs read as set; a minute
+    of 256 walkers runs in each stage (reach15 falls more at first on stage 39). chain29's reach17 and run7 were
+    taken off before they began; armed4 (the rifle's butt and support alone) runs on. runs/chain30.sh after it:
+    armed5 (stage 38, 150 min from armed4), reach17 (stage 39, 150 from reach15, well=0.35), run7 (stage 37, 60
+    from run6).
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

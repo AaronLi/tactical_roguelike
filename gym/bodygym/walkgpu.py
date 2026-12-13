@@ -299,7 +299,17 @@ RSUP, RMAG, PMAG = (-0.01, -0.028, -0.39), (0.0, -0.12, -0.10), (0.0, -0.10, 0.0
 # reach is. The rear hand is not asked anything: the gun is a part of the right hand (the grip 4 cm ahead of the origin
 # and 8 below, as the game's guns have it). KV47: the game's ak (assets/models/parts/ak: the wooden stock's butt, the
 # support and the magazine from its index.json and its files' extents; the handle on the right, 8.5 cm of travel).
-GUNS = dict(butt=(0.13, 0.30), sup=(0.25, 0.42), magy=(-0.20, -0.08), magz=(0.05, 0.25))
+# The general gun (the same key, from armed5 on; seven inputs, the first two as above): a gun is its numbers, a rifle's and a
+# pistol's alike, each walker's own every episode. The firing hand's place on it (grip: m further forward along the gun and
+# m lower than the model's; the gun's body moved in the hand, each world's own body_pos); the support point (a rifle's
+# ahead of the origin and below the bore; a pistol's, psup, in its frame); the sight line's height over the bore (sight,
+# added to SIGHT's); the butt (the stocked alone: a gun with none is held out, the pistol's hold); its mass (told now;
+# drawn as before). Told, times ten and zero at the model's own: the butt, the support ahead, the grip forward, the grip
+# lower, the support's height, the sight's height; and the mass over its class's (3.5 kg, 1 kg) less one.
+# Not yet: an unstocked gun with its support far forward (a stockless SMG: the pistol's hold is at arm's length), the
+# barrel's length (recoil's lever), the gun's turn in the hand.
+GUNS = dict(butt=(0.13, 0.30), sup=(0.25, 0.42), magy=(-0.20, -0.08), magz=(0.05, 0.25), gripf=(-0.03, 0.08), gripd=(-0.02, 0.03), supy=(-0.06, -0.01),
+            psupz=(0.0, 0.10), psupy=(-0.08, -0.03), sight=(-0.02, 0.04), psight=(-0.01, 0.02))
 KV47 = dict(butt=0.25, sup=0.309, mag=(0.0, -0.13, -0.22), handle=(0.0255, 0.011, -0.232), travel=0.085, muzzle=0.54)
 LEG_HIP, LEG_KNEE, LEG_ANKLE = 230.0, 250.0, 230.0  # (the game's body: 150, 150, 120; times the strength drawn, 0.875 at the mean)
 # (reach5 stands with its chest 41 degrees forward, asked or not (walk32 unarmed: -4), and reaches a point at 0.9-1.1 m
@@ -508,8 +518,10 @@ class WalkGpuEnv:
             setattr(self.m, field, wp.array(np.repeat(a.numpy(), n, 0), dtype=a.dtype, device=a.device))
             return wp.to_torch(getattr(self.m, field))
         self.bmass, self.binert, self.gfric = batch('body_mass'), batch('body_inertia'), batch('geom_friction')
-        self.spos = batch('site_pos'); self.sup_site = mjm.site('support').id  # (guns: each world's rifle its own support point)
+        self.spos = batch('site_pos'); self.sup_site = mjm.site('support').id; self.psup_site = mjm.site('psupport').id  # (guns: each world's gun its own support point)
+        self.bpos = batch('body_pos'); self.gpos0 = {b: (torch.tensor(mjm.body_pos[mjm.body(b).id], device=dv, dtype=torch.float32), torch.tensor(mjm.body_quat[mjm.body(b).id], device=dv, dtype=torch.float32)) for b in ('gun', 'pistol')}  # (and its own place in the firing hand)
         self.g_butt = torch.full((n,), STOCK[0][2], device=dv); self.g_sup = torch.full((n,), -RSUP[2], device=dv); self.g_mag = torch.tensor(RMAG, device=dv).expand(n, 3).clone()
+        self.g_supy = torch.full((n,), RSUP[1], device=dv); self.g_psup = torch.tensor(PSUP, device=dv).expand(n, 3).clone(); self.g_grip = torch.zeros(n, 2, device=dv); self.g_sh = torch.zeros(n, device=dv)
         self.bmass0, self.binert0, self.gfric0 = self.bmass[0].clone(), self.binert[0].clone(), self.gfric[0].clone()
         self.fric_g = torch.tensor([g for g in range(mjm.ngeom) if mjm.geom_bodyid[g] == 0] + [mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
         self.bid = {mjm.body(i).name: i for i in range(mjm.nbody)}
@@ -571,7 +583,7 @@ class WalkGpuEnv:
         if STAGES[stage].get('hurt'):  # (each part's strength: the trunk, the legs, the arms; cover's five first, zeros where there is none)
             if not STAGES[stage].get('cover'): mo.scalar(5)
             mo.scalar(1).swap(1).swap(1)
-        if STAGES[stage].get('guns'): mo.scalar(2)                   # (the rifle's butt and support point, see GUNS)
+        if STAGES[stage].get('guns'): mo.scalar(7)                   # (the gun's numbers, see GUNS)
         self.OBS = mo.size
         if gu: self.ARMED = mo.size - 1  # (the trainer's armed test: the ready input, 0 for the unarmed)
         # (the shouldered hold's arms, for the rifle carriers' action (stage 8): which hinges and balls, and their values)
@@ -820,8 +832,8 @@ class WalkGpuEnv:
         if self.pick_auto and self.pick_arms and self.st.get('shoot') and self.st.get('take', True):  # (a pistol picked up)
             take = got & (self.pick_hand > 0) & ~self.armed & (self._rand(n) < 0.5)
             if bool(take.any()): self._take(take.nonzero().squeeze(-1))
-        hl = self.bid['handL']; sup = self.xpos[:, self.pist] + qrot(self.xquat[:, self.pist], torch.tensor(PSUP, device=self.dev).expand(n, 3))
-        sup = torch.where(self.pistol[:, None], sup, self.xpos[:, self.gun] + qrot(self.xquat[:, self.gun], torch.stack([torch.full_like(self.g_sup, RSUP[0]), torch.full_like(self.g_sup, RSUP[1]), -self.g_sup], -1)))
+        hl = self.bid['handL']; sup = self.xpos[:, self.pist] + qrot(self.xquat[:, self.pist], self.g_psup)
+        sup = torch.where(self.pistol[:, None], sup, self.xpos[:, self.gun] + qrot(self.xquat[:, self.gun], torch.stack([torch.full_like(self.g_sup, RSUP[0]), self.g_supy, -self.g_sup], -1)))
         gap = (self.xpos[:, hl] + qrot(self.xquat[:, hl], torch.tensor([0.0, -0.035, 0.0], device=self.dev).expand(n, 3)) - sup).norm(dim=-1)
         join = self.draw & (gap < DRAW_R)
         if bool(join.any()):
@@ -1017,7 +1029,7 @@ class WalkGpuEnv:
         sg = lambda k: torch.where(self.pistol, SIGHT['pistol'][k], SIGHT['rifle'][k])
         sh = torch.where(self.pistol, torch.zeros_like(self.g_butt), self.g_butt - STOCK[0][2])  # (a longer stock: the eye that much further behind the origin)
         along = (sg(1) + sh - e[:, 2]).clamp_min(0) + (e[:, 2] - sg(2) - sh).clamp_min(0)
-        err = torch.sqrt(e[:, 0] ** 2 + (e[:, 1] - sg(0)) ** 2 + along ** 2)
+        err = torch.sqrt(e[:, 0] ** 2 + (e[:, 1] - sg(0) - self.g_sh) ** 2 + along ** 2)
         gaze = torch.acos((qrot(self.xquat[:, nk], self.enz.expand(n, 3)) * qrot(gq, self.enz.expand(n, 3))).sum(-1).clamp(-1, 1))
         return err, gaze
 
@@ -1112,9 +1124,12 @@ class WalkGpuEnv:
             at = torch.where(hit, torch.where(self._rand(k) < 0.3, torch.zeros(k, device=dv), 840 * self._rand(k)).long(), torch.full((k,), 10 ** 9, dtype=torch.long, device=dv))
             self.hurt_at[idx] = at; self.hurt_tell[idx] = at + (30 * self._rand(k)).long()
         if self.st.get('guns') and not self.hold:  # (this episode's rifle)
-            rg_ = lambda q: q[0] + (q[1] - q[0]) * self._rand(k)
-            self.g_butt[idx] = rg_(GUNS['butt']); self.g_sup[idx] = rg_(GUNS['sup']); self.spos[idx, self.sup_site, 2] = -self.g_sup[idx]
-            self.g_mag[idx] = torch.stack([torch.zeros(k, device=dv), rg_(GUNS['magy']), -rg_(GUNS['magz'])], -1)
+            rg_ = lambda q: GUNS[q][0] + (GUNS[q][1] - GUNS[q][0]) * self._rand(k)
+            self.g_butt[idx] = rg_('butt'); self.g_sup[idx] = rg_('sup'); self.g_supy[idx] = rg_('supy')
+            self.g_mag[idx] = torch.stack([torch.zeros(k, device=dv), rg_('magy'), -rg_('magz')], -1)
+            self.g_psup[idx] = torch.stack([torch.full((k,), PSUP[0], device=dv), rg_('psupy'), -rg_('psupz')], -1)
+            self.g_grip[idx] = torch.stack([rg_('gripf'), rg_('gripd')], -1); self.g_sh[idx] = torch.where(self.pistol[idx], rg_('psight'), rg_('sight'))
+            self._gunfit(idx)
         if not self.terrain: self._commands(idx)
         nb = self.mjm.nbody
         if self.st['dr']:  # (domain randomization from stage 2, §6: the motors' gains and limits, each link's mass, the feet's friction, a decision's delay)
@@ -1202,11 +1217,23 @@ class WalkGpuEnv:
         self.push_big[idx] = big; self.had_push[idx] = self.had_push[idx] | big
         self.push_b[idx] = body.long(); self.push_left[idx] = dur.long()
 
-    def rifle(self, i, butt, sup, mag=None):
-        """For tools: walker i's rifle (see GUNS): the butt's distance behind the origin, the support point's ahead of it, the
-        magazine well's place in the gun's frame."""
-        self.g_butt[i] = butt; self.g_sup[i] = sup; self.spos[i, self.sup_site, 2] = -sup
-        if mag is not None: self.g_mag[i] = torch.tensor(mag, device=self.dev)
+    def _gunfit(self, idx):
+        """These walkers' guns' numbers into their worlds' models: the support sites, the guns' places in the firing hand."""
+        sp = self.spos[idx]; sp[:, self.sup_site, 1] = self.g_supy[idx]; sp[:, self.sup_site, 2] = -self.g_sup[idx]; sp[:, self.psup_site] = self.g_psup[idx]; self.spos[idx] = sp
+        k = self.g_grip[idx].shape[0]; off = torch.stack([torch.zeros(k, device=self.dev), self.g_grip[idx][:, 1], self.g_grip[idx][:, 0]], -1)  # (the hand further forward and lower on the gun: the gun's origin back and up in the hand)
+        bp = self.bpos[idx]
+        for b, bi_ in (('gun', self.gun), ('pistol', self.pist)): bp[:, bi_] = self.gpos0[b][0] + qrot(self.gpos0[b][1].expand(k, 4), off)
+        self.bpos[idx] = bp
+
+    def rifle(self, i, butt=None, sup=None, mag=None, grip=None, supy=None, sight=None, psup=None):
+        """For tools: walkers i's (a tensor of indices) gun (see GUNS): a rifle's butt behind the origin, its support point ahead
+        of it and its height, the magazine well's place in the gun's frame; the firing hand (forward, lower); the sight's
+        height over the class's; a pistol's support point in its frame."""
+        for t_, v in ((self.g_butt, butt), (self.g_sup, sup), (self.g_supy, supy), (self.g_sh, sight)):
+            if v is not None: t_[i] = v
+        for t_, v in ((self.g_mag, mag), (self.g_grip, grip), (self.g_psup, psup)):
+            if v is not None: t_[i] = torch.tensor(v, device=self.dev)
+        self._gunfit(i)
 
     def weaken(self, i, part, k):
         """For tools: walker i's joints of a part at k of their strength (1 whole). part: all, legs, legL, legR, armL,
@@ -1463,8 +1490,9 @@ class WalkGpuEnv:
             hu = [tl_(g) for g in ('trunk', 'legL', 'legR', 'armL', 'armR')]
         gn = []
         if self.st.get('guns'):
-            rf = (self.armed & ~self.pistol).float()
-            gn = [torch.stack([(self.g_butt - STOCK[0][2]) * 10 * rf, (self.g_sup + RSUP[2]) * 10 * rf], -1)]
+            rf = (self.armed & ~self.pistol).float(); af = self.armed.float(); pi_ = self.pistol
+            gn = [torch.stack([(self.g_butt - STOCK[0][2]) * 10 * rf, torch.where(pi_, -self.g_psup[:, 2] + PSUP[2], self.g_sup + RSUP[2]) * 10 * af, self.g_grip[:, 0] * 10 * af, self.g_grip[:, 1] * 10 * af,
+                              torch.where(pi_, self.g_psup[:, 1] - PSUP[1], self.g_supy - RSUP[1]) * 10 * af, self.g_sh * 10 * af, (self.gunkg / torch.where(pi_, 1.0, 3.5) - 1) * af], -1)]
         return torch.cat([(qp[:, 1] - gp)[:, None], grav, v, w, jq, jv, self.last[:, :self.AJ], self.filt[:, :self.AJ], self.cmd, sc, self.still[:, None], scan.clamp(-1.5, 0.5), dep,
                           self._aim_h(seen) * rdy, p_in, a_in,
                           aim_g, w_in, t_in, (self.cool.float() / gap)[:, None] * armed, self.last[:, self.AJ:], self.sigma[:, None] * 10, self.lean[:, None], kin, rdy * armed] + pk + cv + hu + gn, -1)
