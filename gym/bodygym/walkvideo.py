@@ -62,7 +62,7 @@ ap.add_argument('--scene', default='', help="S:YAW,... a panel, with --holstered
 ap.add_argument('--hits', default='', help="--scene: T:part:PCT a panel, / between several: at T seconds a bullet from the threat hits that part (legL, legR, armL, armR, trunk): its joints at PCT percent of their strength from then (the env's weaken), a knock of 0.2 m/s along the bullet's way on the pelvis (a leg) or the chest, a red mark on it")
 ap.add_argument('--holster-at', default='0.24:-0.05:0', help='--scene: the holster, right:up:ahead of the pelvis, m')
 ap.add_argument('--gait-ckpt', default=''); ap.add_argument('--armed-ckpt', default='')
-ap.add_argument('--reload', type=int, default=0, help="1, with --arms and --picks: a panel's points are a reload, asked once in turn, each as the one before is reached (or 3 s on): the magazine well (the magazine out in the hand), a place to let it fall, the pouch (a new one in the hand), the well (it goes in), then the rest (the charging handle, pulled). The magazines are drawn")
+ap.add_argument('--reload', type=int, default=0, help="1, with --arms and --picks: a panel's points are a reload, asked once in turn, each as the one before is reached (or 3 s on): the magazine well (the magazine let go: it falls from the gun), the pouch (a new one in the hand), the well (it goes in), then the rest (the charging handle, pulled). The magazines are drawn")
 ap.add_argument('--holstered', type=int, default=0, help="1, with --arms and --picks: a pistol panel starts with the pistol in its holster (drawn at the panel's first R:P point) and the hands empty; a right hand's request there by an unarmed walker, reached, puts the pistol in the hand (the draw: the env's _take), and by an armed one leaves it in the holster (the env's arm none)")
 ap.add_argument('--carried', type=int, default=0, help="1, with --arms: the gun carried lowered throughout, no shot asked for (the gait expert's armed: the env's carry)")
 ap.add_argument('--w', type=int, default=480)
@@ -224,12 +224,13 @@ with torch.no_grad():
         if a.then and a.face:
             since = torch.where(FACED >= 0, t * DT - FACED, torch.full_like(FACED, -1.0))
             env.depth[:] = (since >= 0).float(); env.want[:] = env.armed & (since >= 1.5)
-        if picks and a.reload:
-            for i in range(K):
-                if RL['seq'][i] < len(picks[i]) and t == RL['nxt'][i]:
-                    h = picks[i][RL['seq'][i]]; mk = torch.zeros(K, dtype=torch.bool, device='cuda'); mk[i] = True
-                    env.ask_reach(mk, torch.full((K,), -1.0 if h[0] == 'L' else 1.0, device='cuda'), torch.full((K,), 1 if h[1] == 'C' else 2 if h[1] == 'G' else 0, device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])]] * K, device='cuda'), secs=3.0)
-                    RL['due'][i] = t + int(3.0 / DT); obs = env._observe(noise=False)
+        def rl_ask(i):  # (the reload's next point, asked of panel i)
+            h = picks[i][RL['seq'][i]]; mk = torch.zeros(K, dtype=torch.bool, device='cuda'); mk[i] = True
+            env.ask_reach(mk, torch.full((K,), -1.0 if h[0] == 'L' else 1.0, device='cuda'), torch.full((K,), 1 if h[1] == 'C' else 2 if h[1] == 'G' else 0, device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])]] * K, device='cuda'), secs=3.0)
+            RL['due'][i] = t + int(3.0 / DT)
+        if picks and a.reload and t == 60:
+            for i in range(K): rl_ask(i)
+            obs = env._observe(noise=False)
         if picks and not a.reload and t >= 60 and (t - 60) % int(a.pick_every / DT) == 0:
             pn = [h[((t - 60) // int(a.pick_every / DT)) % len(h)] for h in picks]
             hd = torch.tensor([-1.0 if h[0] == 'L' else 1.0 for h in pn], device='cuda'); onb = torch.tensor([h[1] in ('P', 'C', 'G') for h in pn], device='cuda')
@@ -289,7 +290,8 @@ with torch.no_grad():
             for i in range(K):
                 k = RL['seq'][i]
                 if k < len(picks[i]) and RL['nxt'][i] <= t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
-                    RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1))); RL['seq'][i] += 1; RL['nxt'][i] = t + 1 + int(0.3 / DT)
+                    RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1))); RL['seq'][i] += 1
+                    if RL['seq'][i] < len(picks[i]): rl_ask(i); obs = env._observe(noise=False)  # (the next at once: the hand does not start back to the gun between)
         if picks:
             for i in range(K): GOT[i] += int(env.pick_got[i])
             if t % 2 == 0: PK.append((env.pick.cpu().numpy().copy(), env.pick_p.cpu().numpy().copy()))
@@ -315,7 +317,7 @@ xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builti
 <worldbody><light pos="0 6 4" dir="0 -1 -0.5" directional="true" castshadow="false"/>''', 1)
 xml = xml.replace('<geom name="floor"', '<geom name="floor" material="grid"', 1)
 xml = xml.replace('<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/>',
-                  '<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/><camera name="side" mode="trackcom" pos="3.2 0.15 -0.4" xyaxes="0 0 -1 0 1 0"/><camera name="back" mode="trackcom" pos="0 0.1 3.8" xyaxes="1 0 0 0 1 0"/><camera name="close" mode="trackcom" pos="-1.3 0.45 -1.1" xyaxes="-0.569 0 0.822 0.052 0.998 0.036"/>', 1)
+                  '<body name="pelvis" pos="0 0.95 0"><freejoint name="root"/><camera name="side" mode="trackcom" pos="3.2 0.15 -0.4" xyaxes="0 0 -1 0 1 0"/><camera name="back" mode="trackcom" pos="0 0.1 3.8" xyaxes="1 0 0 0 1 0"/><camera name="close" mode="trackcom" pos="-1.9 0.05 -1.5" xyaxes="-0.565 0 0.825 0.036 0.999 0.025"/>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
@@ -335,7 +337,7 @@ if arms: sub = [f'{w} aim {y} {p}' + (f', {k} N s a shot' if k else '') if w != 
 told = [f'told fwd {c[0]:g} side {c[1]:g} turn {c[2]:g}' for c in cmds] if cmds else [f'told {v:.1f} m/s' for v in speeds]
 # (the labels: what each panel's model is told as it goes, ten times a second: forward, sideways (+ its right), turn (rad/s), crouch, lean, a shot asked for)
 gunl = [(f'{w} {k} Ns' if k else w) if w != 'none' else 'unarmed' for w, y, p, k in arms] if arms else [''] * K
-RLN = ('magazine out', 'dropping it', 'new magazine', 'magazine in', 'to the handle', 'racking', 'done')
+RLN = ('magazine out', 'new magazine', 'magazine in', 'to the handle', 'racking', 'done')
 def rl_lab(f, i):
     if not a.reload or f < 30: return ''
     k = sum(1 for e in RL['ev'][i] if e[0] <= f)
@@ -386,12 +388,11 @@ for f, q in enumerate(qs):
                 sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half_, cen, mat.flatten(), np.array(col, dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.4
             OLD, NEW = [0.9, 0.35, 0.1, 1], [0.2, 0.8, 0.35, 1]
-            if f < ev[0]: mag(well, gm, OLD)
-            elif f < ev[1]: mag(d.xpos[hb_], hm, OLD); RL['rel'][i] = (d.xpos[hb_].copy(), hm.copy())
+            if f < ev[0]: mag(well, gm, OLD); RL['rel'][i] = (well.copy(), gm.copy())  # (let go at the well: it falls from the gun)
             elif RL['rel'][i] is not None:
-                tau = (f - ev[1]) / 30.0; c_ = RL['rel'][i][0].copy(); c_[1] = max(0.02, c_[1] - 4.9 * tau * tau); mag(c_, RL['rel'][i][1] if c_[1] > 0.02 else np.array([[1.0, 0, 0], [0, 0, 1], [0, 1, 0]]), OLD)
-            if ev[2] <= f < ev[3]: mag(d.xpos[hb_], hm, NEW)
-            elif f >= ev[3]: mag(well, gm, NEW)
+                tau = (f - ev[0]) / 30.0; c_ = RL['rel'][i][0].copy(); c_[1] = max(0.02, c_[1] - 4.9 * tau * tau); mag(c_, RL['rel'][i][1] if c_[1] > 0.02 else np.array([[1.0, 0, 0], [0, 0, 1], [0, 1, 0]]), OLD)
+            if ev[1] <= f < ev[2]: mag(d.xpos[hb_], hm, NEW)
+            elif f >= ev[2]: mag(well, gm, NEW)
         if picks and PK[min(f, len(PK) - 1)][0][i]:  # (the item asked for)
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([0.04, 0, 0]), PK[min(f, len(PK) - 1)][1][i].astype(float), np.eye(3).flatten(), np.array([1, 0.85, 0.2, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.6
