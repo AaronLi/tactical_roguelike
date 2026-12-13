@@ -323,10 +323,16 @@ GUNBOX = '<geom type="box" size="0.02 0.04 0.2" pos="0 0 -0.12" mass="3" contype
 assert GUNBOX in xml  # (the rifle drawn whole: the env's is its middle 40 cm; the stock to 15 cm behind the grip (STOCK), the barrel to the muzzle 65 cm ahead)
 SB = (0.085, 0.165, 0.11, -0.43) if G == 'kv47' else (0.04, 0.115, 0.165, -0.485)  # (the KV-47: its butt 25 cm behind the origin, its muzzle 54 cm ahead)
 xml = xml.replace(GUNBOX, GUNBOX + f'<geom type="box" size="0.016 0.035 {SB[0]}" pos="0 -0.015 {SB[1]}" mass="0.001" contype="0" conaffinity="0"/><geom type="box" size="0.009 0.009 {SB[2]}" pos="0 0.012 {SB[3]}" mass="0.001" contype="0" conaffinity="0"/>', 1)
+if G == 'kv47':  # (the game's own KV-47, its default build: gym/gun_obj.mjs writes it from the baked parts; the magazine left out of a reload's clip, drawn by hand there)
+    import json; gd = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'guns'); parts = [p for p in json.load(open(os.path.join(gd, 'ak.json'))) if not (a.reload and '_mag_' in p['file'])]
+    xml = xml.replace(old_gun := xml[xml.index(GUNBOX):xml.index('<site name="support"')], GUNBOX + ''.join(f'<geom type="mesh" mesh="kv{k}" rgba="{p["rgb"][0]} {p["rgb"][1]} {p["rgb"][2]} 1" mass="0.001" contype="0" conaffinity="0"/>' for k, p in enumerate(parts)), 1)
+    assert xml.count('<worldbody>') == 1; xml = xml.replace('<worldbody>', '<asset>' + ''.join(f'<mesh name="kv{k}" file="{os.path.join(gd, p["file"]).replace(os.sep, "/")}" inertia="shell"/>' for k, p in enumerate(parts)) + '</asset><worldbody>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
-gun_g, pist_g = sub_of('gun'), sub_of('pistol')
+gun_g, pist_g = sub_of('gun'), sub_of('pistol'); GC = m.geom_rgba.copy()  # (each gun geom's own colour: the boxes dark, a mesh its part's)
+for g_ in gun_g + pist_g:
+    if m.geom_type[g_] != mujoco.mjtGeom.mjGEOM_MESH: GC[g_] = [0.12, 0.12, 0.14, 0.0 if G == 'kv47' and g_ in gun_g else 1.0]
 if not arms:  # (nothing carried: neither gun drawn)
     m.geom_rgba[gun_g + pist_g, 3] = 0.0; m.site_rgba[:, 3] = 0.0
 out = a.out or os.path.join(os.path.dirname(a.ckpt), f'walk_{"alone" if assist == 0 else "assist"}.mp4')
@@ -368,7 +374,7 @@ for f, q in enumerate(qs):
             w = arms[i][0]; inh = not (a.holstered and w == 'pistol') or bool(PIS[min(f, len(PIS) - 1)][i])
             if not inh: w = 'none'
             for g, b in ((gun_g, "rifle"), (pist_g, "pistol")):
-                m.geom_rgba[g] = [0.12, 0.12, 0.14, 1.0 if w == b else 0.0]; m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
+                m.geom_rgba[g] = GC[g] * np.array([1, 1, 1, 1.0 if w == b else 0.0], dtype=np.float32); m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
         r.update_scene(d, camera='close' if a.reload else 'back' if a.corner or covers else 'side')  # (close: from ahead and the left, the off hand's side)
         if covers and int(env.cov_kind[i]) > 0:  # (the cover, and the line to the threat)
             fo = env.cov_f[i].cpu().numpy().astype(float); oo = env.cov_o[i].cpu().numpy().astype(float); rr = np.array([-fo[2], 0.0, fo[0]]); dd = float(env.cov_d[i]); kd = int(env.cov_kind[i])

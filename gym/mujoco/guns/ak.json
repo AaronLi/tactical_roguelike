@@ -1,0 +1,92 @@
+[
+ {
+  "file": "ak_gun_3b3b37.obj",
+  "material": "gun_3b3b37",
+  "rgb": [
+   0.231,
+   0.231,
+   0.216
+  ],
+  "tris": 2890
+ },
+ {
+  "file": "ak_gun_a7adb4.obj",
+  "material": "gun_a7adb4",
+  "rgb": [
+   0.655,
+   0.678,
+   0.706
+  ],
+  "tris": 1156
+ },
+ {
+  "file": "ak_gun_252a32.obj",
+  "material": "gun_252a32",
+  "rgb": [
+   0.145,
+   0.165,
+   0.196
+  ],
+  "tris": 4752
+ },
+ {
+  "file": "ak_gun_41464d.obj",
+  "material": "gun_41464d",
+  "rgb": [
+   0.255,
+   0.275,
+   0.302
+  ],
+  "tris": 268
+ },
+ {
+  "file": "ak_gun_8b4023.obj",
+  "material": "gun_8b4023",
+  "rgb": [
+   0.545,
+   0.251,
+   0.137
+  ],
+  "tris": 1466
+ },
+ {
+  "file": "ak_gun_5b3019.obj",
+  "material": "gun_5b3019",
+  "rgb": [
+   0.357,
+   0.188,
+   0.098
+  ],
+  "tris": 56
+ },
+ {
+  "file": "ak_gun_25272b.obj",
+  "material": "gun_25272b",
+  "rgb": [
+   0.145,
+   0.153,
+   0.169
+  ],
+  "tris": 236
+ },
+ {
+  "file": "ak_mag_3b3b37.obj",
+  "material": "mag_3b3b37",
+  "rgb": [
+   0.231,
+   0.231,
+   0.216
+  ],
+  "tris": 1918
+ },
+ {
+  "file": "ak_mag_bb933d.obj",
+  "material": "mag_bb933d",
+  "rgb": [
+   0.733,
+   0.576,
+   0.239
+  ],
+  "tris": 1100
+ }
+]
