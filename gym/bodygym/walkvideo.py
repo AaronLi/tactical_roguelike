@@ -337,11 +337,12 @@ if arms: sub = [f'{w} aim {y} {p}' + (f', {k} N s a shot' if k else '') if w != 
 told = [f'told fwd {c[0]:g} side {c[1]:g} turn {c[2]:g}' for c in cmds] if cmds else [f'told {v:.1f} m/s' for v in speeds]
 # (the labels: what each panel's model is told as it goes, ten times a second: forward, sideways (+ its right), turn (rad/s), crouch, lean, a shot asked for)
 gunl = [(f'{w} {k} Ns' if k else w) if w != 'none' else 'unarmed' for w, y, p, k in arms] if arms else [''] * K
-RLN = ('magazine out', 'new magazine', 'magazine in', 'to the handle', 'racking', 'done')
+def rl_idx(i):  # (a reload's points: the first chest point is the pouch, the well's point after it is the magazine going in)
+    ig = next((k for k, h in enumerate(picks[i]) if h[1] == 'C'), 1); return ig, next((k for k, h in enumerate(picks[i]) if k > ig and h == picks[i][0]), ig + 1)
 def rl_lab(f, i):
     if not a.reload or f < 30: return ''
-    k = sum(1 for e in RL['ev'][i] if e[0] <= f)
-    return '  ' + (RLN[min(k, len(RLN) - 1)] if k < len(picks[i]) else 'done')
+    k = sum(1 for e in RL['ev'][i] if e[0] <= f); ig, ii = rl_idx(i)
+    return '  ' + ('magazine out' if k == 0 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii else 'magazine in' if k == ii else 'racking' if k < len(picks[i]) else 'done')
 def lab(f, i):
     c, dp, ln, wn, sg_, rd_ = LIVE[min(f, len(LIVE) - 1)]
     return (f'fwd {c[i][0]:+.2f}  side {c[i][1]:+.2f}  turn {c[i][2]:+.2f}', f'{gunl[i]}  crouch {dp[i]:.1f}  lean {ln[i]:+.1f}' + ('  SHOT ASKED' if wn[i] else '') + ('' if rd_[i] else '  NOT READY') + (f'  {weak[i][0]} {sg_[i] * 100:.0f} pct' if weak and weak[i][0] != 'none' else '') + rl_lab(f, i))
@@ -391,8 +392,12 @@ for f, q in enumerate(qs):
             if f < ev[0]: mag(well, gm, OLD); RL['rel'][i] = (well.copy(), gm.copy())  # (let go at the well: it falls from the gun)
             elif RL['rel'][i] is not None:
                 tau = (f - ev[0]) / 30.0; c_ = RL['rel'][i][0].copy(); c_[1] = max(0.02, c_[1] - 4.9 * tau * tau); mag(c_, RL['rel'][i][1] if c_[1] > 0.02 else np.array([[1.0, 0, 0], [0, 0, 1], [0, 1, 0]]), OLD)
-            if ev[1] <= f < ev[2]: mag(d.xpos[hb_], hm, NEW)
-            elif f >= ev[2]: mag(well, gm, NEW)
+            ig, ii = rl_idx(i); hp_ = picks[i][ig]; cb_ = m.body('chest').id; cm_ = d.xmat[cb_].reshape(3, 3); pp_ = d.xpos[cb_] + cm_ @ np.array([float(hp_[2]), float(hp_[3]) - 0.05, -float(hp_[4]) + 0.03])
+            sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1  # (the pouch on the chest, the new magazine standing in it)
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half_ * np.array([1.6, 0.8, 1.4]), pp_, cm_.flatten(), np.array([0.35, 0.33, 0.25, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
+            if f < ev[ig]: mag(pp_ + cm_ @ np.array([0.0, 0.04, 0.0]), cm_, NEW)
+            elif f < ev[ii]: mag(d.xpos[hb_], hm, NEW)
+            else: mag(well, gm, NEW)
         if picks and PK[min(f, len(PK) - 1)][0][i]:  # (the item asked for)
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([0.04, 0, 0]), PK[min(f, len(PK) - 1)][1][i].astype(float), np.eye(3).flatten(), np.array([1, 0.85, 0.2, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.6
