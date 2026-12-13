@@ -938,6 +938,13 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     walk and told at once, 48 walkers a row, 10 s after: a leg at 40% told 1.2 m/s: none fall (run5 13); a leg at
     30%: none (run5 47); a leg at 70% or the trunk at 50% at 2.5: none in either, run6 a little slower (2.39 and
     2.36; run5 2.51, 2.44). Snapshot: models/run6.pt, tag expert-gait-run6.
+    armed3 (stage 35, 120 min from armed2, runs/armed3_measure.txt, armed3_hurt.txt; the tools' normaliser fills
+    a model's inputs its stage lacks with zeros): whole: clear to shoot 93/93% at corners, 93% at the low wall, seen
+    hidden 2/3/4% (armed2 94/88/94, 3/2/4); standing shots hit more (the rifle within 2.9 degrees 69%, armed2 45%).
+    walkspeed: told 0.8 it goes 0.79-0.84 (armed2 0.38-0.54), back 0.48 of 0.6 (0.24), but told 1.2 it goes 0.95-1.05
+    and falls 2.0-4.0 times a walker in 12 s (armed2 0.44-0.55 m/s, 0.4-1.1 falls): the top of its range, not passed.
+    A part weak and told, a shot asked, 12 s: a leg at 30%, falls a walker 0-0.08 (armed2 0.5-1.3); the trunk at 50%
+    the rifle hits 33-37% (armed2 8-13%). Snapshot: models/armed3.pt, tag expert-armed-armed3; armed2 kept.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 

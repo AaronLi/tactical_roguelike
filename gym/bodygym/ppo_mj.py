@@ -104,6 +104,7 @@ class TorchNorm:
         self.count = tot
 
     def __call__(self, x):
+        if x.shape[-1] < self.mean.shape[-1]: x = torch.cat([x, x.new_zeros(*x.shape[:-1], self.mean.shape[-1] - x.shape[-1])], -1)  # (a tool's stage with fewer inputs than the model's: the rest zeros, as a later stage's are when whole)
         return ((x - self.mean.float()) / (self.var.float() + 1e-8).sqrt()).clamp(-self.clip, self.clip)
 
     def state(self):
