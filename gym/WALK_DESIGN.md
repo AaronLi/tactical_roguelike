@@ -932,6 +932,12 @@ trained together in a last stage, so the walker learns to carry a gun and an aim
     (100), handle 98% (94); the pistol's chest 100%, belt 95%, well 92% (100), handle 99%; the hand back 98-100%, no
     falls. Holstered start, draw, reload from the belt, back to the holster (walkvideo --holstered 1, reach8 moving
     the unarmed): 8 of 8, belt and thigh holsters. Snapshot: models/reach15.pt, tag expert-reach-reach15.
+    run6 (stage 34, 90 min from run5, runs/run6_measure.txt, run6_hurt.txt): whole, as run5: 0.8 goes 0.79, 1.5
+    1.52, 2.0 2.00 (12% in the air), 2.5 2.47 (21%), 3.0 2.92 (27%; run5 3.04), no falls; the rifle carried 2.50
+    (14%) and 2.89 (22%), the pistol 2.52 (17%) and 2.92 (24%), no falls (run5 one). A part weakened at 5 s of a
+    walk and told at once, 48 walkers a row, 10 s after: a leg at 40% told 1.2 m/s: none fall (run5 13); a leg at
+    30%: none (run5 47); a leg at 70% or the trunk at 50% at 2.5: none in either, run6 a little slower (2.39 and
+    2.36; run5 2.51, 2.44). Snapshot: models/run6.pt, tag expert-gait-run6.
 7. `js/heightscan.js` and the shared JSON spec; a parity test on terrain tiles; a box-built test level in the game.
 8. The rest of stage 5 (gear loads, strength tiers); teacher→student distillation; wasm fine-tuning; shipped in the browser and timed per suspect.
 
