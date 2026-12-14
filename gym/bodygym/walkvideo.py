@@ -167,7 +167,7 @@ def arm(idx):
     if not arms: return
     for i in idx:
         w, ya, pa = arms[i][0], float(arms[i][1]) * math.pi / 180, float(arms[i][2]) * math.pi / 180
-        env.arm([i], w, recoil=float(arms[i][3]) / env.kick if arms[i][3] else None)  # (a 4th number: a shot's impulse, N s)
+        x5 = a.arms.split(',')[i].split(':')[4:5]; env.arm([i], w, kg=float(x5[0]) if x5 else None, recoil=float(arms[i][3]) / env.kick if arms[i][3] else None)  # (a 4th number: a shot's impulse, N s; a 5th: the gun's mass, kg)
         if a.holstered and w == 'pistol': env.arm([i], 'none')
         _, yq = env._heading()
         env.aimw[i] = qrot(yq[i:i + 1], torch.tensor([[math.sin(ya) * math.cos(pa), math.sin(pa), -math.cos(ya) * math.cos(pa)]], device='cuda'))[0]
