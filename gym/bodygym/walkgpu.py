@@ -492,7 +492,7 @@ class WalkGpuEnv:
             # by equalities switched on and off (mag_weld, mag_pin): welded in the left hand as it is gripped, pinned to the palm, pinned at two
             # points on the gun's front lip (a hinge across it), welded in the gun (latched), welded on the chest (in its pouch). A magazine's
             # frame is the gun's when it is seated)
-            xml = xml.replace('</worldbody>', ''.join(f'<body name="mag{k}" pos="{0.4 + 0.2 * k} 0.4 -0.7"><freejoint name="mag{k}_j"/><geom name="gmag{k}" type="box" pos="{MAGC[0]} {MAGC[1]} {MAGC[2]}" size="0.012 0.095 0.03" mass="0.45"/></body>' for k in (0, 1)) + '</worldbody>', 1)
+            xml = xml.replace('</worldbody>', ''.join(f'<body name="mag{k}" pos="{0.4 + 0.2 * k} 0.4 -0.7"><freejoint name="mag{k}_j"/><geom name="gmag{k}" type="box" pos="{MAGC[0]} {MAGC[1]} {MAGC[2]}" size="0.012 0.095 0.03" mass="0.45" priority="1" solref="0.025 1"/></body>' for k in (0, 1)) + '</worldbody>', 1)
             eqs = ''.join(f'<weld name="mag{k}_grip" body1="handL" body2="mag{k}" active="false" solref="0.02 1"/><connect name="mag{k}_ball" body1="handL" body2="mag{k}" anchor="0 -0.06 0" active="false" solref="0.02 1"/>'
                           f'<connect name="mag{k}_lipa" body1="gun" body2="mag{k}" anchor="0 0 0" active="false" solref="0.01 1"/><connect name="mag{k}_lipb" body1="gun" body2="mag{k}" anchor="0 0 0" active="false" solref="0.01 1"/>'
                           f'<weld name="mag{k}_latch" body1="gun" body2="mag{k}" active="false" solref="0.01 1"/><weld name="mag{k}_pouch" body1="chest" body2="mag{k}" active="false" solref="0.01 1"/>' for k in (0, 1))

@@ -311,6 +311,8 @@ with torch.no_grad():
                 elif g_['st1'] == 'hand' and float(gap1[i]) < a.mag_catch and g_['st0'] == 'dropped':
                     env.mag_weld(1, 'grip', ix, False); env.mag_pin(1, 'lip', ix, True); env.mag_pin(1, 'ball', ix, True); g_['st1'] = 'lip'; g_['log'].append((now, f"new: caught on the lip from {float(gap1[i]) * 100:.1f} cm, turned {math.degrees(2 * math.acos(min(1.0, abs(float((env.xquat[i, env.gun] * env.xquat[i, env.bid['mag1']]).sum()))))):.0f} deg from seated"))
                 elif g_['st1'] == 'lip' and ((abs(d1_) < 4 and k >= ii_) or k > ii_): env.mag_pin(1, 'lip', ix, False); env.mag_pin(1, 'ball', ix, False); env.mag_weld(1, 'latch', ix, True, exact=True); g_['st1'] = 'in'; g_['log'].append((now, f'new: latched from {d1_:.0f} deg out'))
+            for i in range(K):  # (the old magazine once let go: where its middle is and how fast, each decision)
+                if MG[i]['st0'] == 'dropped': mb0 = env.bid['mag0']; v_ = env.mag_da[0]; MG[i].setdefault('fall', []).append((round(t * DT, 2), [round(float(x), 2) for x in env.xipos[i, mb0]], [round(float(x), 1) for x in env.qvel[i, v_:v_ + 3]], round(float(env.qvel[i, v_ + 3:v_ + 6].norm()), 1)))
         def bz_step(i):  # (--bezier: the leg from the last point on the chest to the first on the gun after it: the point asked moves along a curve)
             if True:
                 k = RL['seq'][i]
@@ -535,6 +537,8 @@ print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
 if a.reload: print('the hooked magazine in the hand frame at the last of the carry:', RL.get('cal'), 'the pouch one at the first:', RL.get('cal0'))
 if a.reload and a.mag_phys: print('the magazines:', [g_['log'] for g_ in MG])
+if a.reload and a.mag_phys and os.environ.get('MAG_FALL'):
+    for e in MG[0].get('fall', [])[:int(os.environ['MAG_FALL'])]: print('  old magazine: s, middle (x right of the start, y up, z), speed m/s, spin rad/s:', *e)
 if a.reload and a.mag_tip: print("the magazine's top off the gun's lip at the last of the carry, cm:", RL.get('tip'), '; turned from the hooked way, degrees:', RL.get('tipang'))
 if a.reload: print('reload, a panel: each point (reached, at s, the palm off it then, cm):', [[(e[1], e[2], e[3]) for e in ev] for ev in RL['ev']])
 if a.scene: print('the pistol in the hand at, s:', SC['drawn'], 'the first shot at:', SC['first'], 'shots:', SC['shots'])
