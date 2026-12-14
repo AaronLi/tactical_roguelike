@@ -115,6 +115,12 @@ if a.patrol:
     PT = a.patrol.split(':'); PD, PV, PSD = float(PT[0]), float(PT[1]), (-1.0 if PT[2] == 'left' else 1.0); sG, actG = load2(a.gait_ckpt); sA, actA = load2(a.armed_ckpt)
     fx_ = lambda st_: dict(st_, hurt=st_.get('hurt') or 1e-12, guns=True)  # (as gunset.fix: the gun's inputs fed)
     ST_R = env.st; ST_G = fx_(dict(STAGES[sG['stage']], covshare=0.0, armed=1.0, carry=1.0)); ST_A = fx_(dict(STAGES[sA['stage']], armed=1.0)); PA = dict(ph='run', t0=0, shots=0, log=[(0, 'running to the corner')])
+    if len(PT) > 3:  # (DIST:SPEED:SIDE:CROUCH: behind the corner and out of it at this crouch depth, not the stage's 0 hidden and 0.24-0.40 out)
+        tell0_ = env._cover_tell
+        def tell_():
+            tell0_()
+            if PA['ph'] in ('hide', 'shoot', 'back'): env.depth[:] = float(PT[3])
+        env._cover_tell = tell_
 if a.scene:
     SCN = [[float(x) for x in c.split(':')] for c in a.scene.split(',')]; sG, actG = load2(a.gait_ckpt); sA, actA = load2(a.armed_ckpt); HAT = [float(x) for x in a.holster_at.split(':')]
     HITS = [[(float(h.split(':')[0]), h.split(':')[1], float(h.split(':')[2])) for h in x.split('/') if h] for x in a.hits.split(',')] if a.hits else [[] for _ in range(K)]

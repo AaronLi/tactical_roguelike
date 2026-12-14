@@ -1049,3 +1049,8 @@ The head while a rifle is carried (2026-12-14): run7's looks 4-6 degrees up walk
 lookpath: the armed that are not ready (carried, the low ready, over 1.8 m/s) are paid as the unarmed, the head to the way told; standing, straight ahead.
 chain33: run8 (stage 37, 60 min from run7, lookpath=1), then reach20 (stage 40, the hand's turn asked in half the armed left hand's reaches on a body,
 150 min from reach19, its keys). The lean back's cost (back) is not in either.
+
+A corner peeked from a crouch (2026-12-14): the stage tells 0 hidden and 0.24-0.40 out; armed6 told a crouch at a corner all the while (512 x 12 s,
+KV-47): 0.6: seen hidden 3%, clear to shoot 93%, the pelvis 0.72 / 0.82 m; 1.0: 4%, 87%, 0.60 / 0.64 m; as trained 3%, 98%, 0.93 / 0.92; no falls.
+walkvideo --patrol DIST:SPEED:SIDE:CROUCH holds that crouch behind the corner and out: at 1.0 its 30 shots take 7.1 s (4.2 standing). Next armed
+round: a share of the corners told a deep crouch, to bring clear to shoot over 90%.
