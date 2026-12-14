@@ -68,6 +68,7 @@ ap.add_argument('--carried', type=int, default=0, help="1, with --arms: the gun 
 ap.add_argument('--reach-r', type=float, default=0.08, help='--reload: the palm within this of a point (m), a fifth of a second, counts as reached')
 ap.add_argument('--bezier', type=float, default=0.0, help="--reload: seconds; the leg from the last point on the chest to the gun's point after it is a curve the asked point moves along in that time (eased), not a jump")
 ap.add_argument('--bezier-ctl', default='0.10:-0.06:-0.10:-0.04', help='--bezier: how far the curve leaves the chest point upward (m), and where it comes to the gun point from: right:up:ahead of it (m)')
+ap.add_argument('--mag-tip', type=int, default=0, help="1, with --bezier: the magazine is drawn as the hand holds it, and the curve's end moves so that its top comes to the gun's front lip")
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -114,6 +115,8 @@ if a.scene:
     ST_R = env.st; ST_G = dict(STAGES[sG['stage']], covshare=0.0); SC = dict(ph=0, t1=0, shots=[0] * K, drawn=[None] * K, first=[None] * K)
 if env.st.get('getup'): env.plevel[:] = 1.0; env.hold = True  # (getting up: no lift)
 obs = env.reset()
+_u, _, _vt = np.linalg.svd(np.array([[-0.81, -0.23, -0.54], [-0.31, -0.62, 0.72], [-0.5, 0.75, 0.43]]) + np.array([[-0.47, 0.24, -0.85], [-0.77, -0.59, 0.25], [-0.44, 0.77, 0.46]]))
+GRIP = _u @ _vt  # (--mag-tip: the magazine's turn in the left hand's frame, held by its middle in the palm: midway between how reach18's hand met it in the pouch and at the gun's lip, 35 degrees apart)
 env.pick_auto = False; PK = []; GOT = [0] * K; RL = dict(seq=[0] * K, nxt=[60] * K, due=[0] * K, ev=[[] for _ in range(K)], rel=[None] * K, hg=[{} for _ in range(K)])
 if a.reload: env.reach_r = a.reach_r; env.reach_ra = a.reach_r; print('a point counts as reached within, m:', a.reach_r)
 # (facing -z, the camera's right; told a fixed speed, no turning)
@@ -300,6 +303,11 @@ with torch.no_grad():
                     ing = lambda o: qrot(qconj(gq)[None], (cx + qrot(cq[None], o[None])[0] - gx)[None])[0]  # (a point of the chest's frame, in the gun's)
                     BZ = [float(x) for x in a.bezier_ctl.split(':')]
                     p0 = ing(v3(picks[i][k - 1])); p1 = ing(v3(picks[i][k - 1], (0.0, BZ[0], 0.0))); p3 = v3(picks[i][k]); p2 = v3(picks[i][k], (BZ[1], BZ[2], BZ[3]))
+                    if a.mag_tip:  # (the curve's end is where the palm must be for the carried magazine's top, held as the hand holds it now, to be at the gun's front lip)
+                        hb2 = env.bid['handL']; hq = env.xquat[i, hb2]; LIPt = torch.tensor([0.0, -0.012, -0.158], device='cuda'); CENt = torch.tensor([0.0, -0.12, -0.235], device='cuda')
+                        tipw = qrot(hq[None], (torch.tensor(GRIP, dtype=torch.float32, device='cuda') @ (LIPt - CENt))[None])[0]; ctl_ = p2 - p3  # (from the palm to the magazine's top, as held now)
+                        p3 = LIPt - qrot(qconj(gq)[None], tipw[None])[0]; p2 = p3 + ctl_
+                        RL['tip'] = round(float((gx + qrot(gq[None], LIPt[None])[0] - (env._palm()[i, 0] + tipw)).norm()) * 100, 1)
                     env.pick_anchor[i] = 2; env.pick_off[i] = (1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u * u * p2 + u ** 3 * p3
                     if u < 1: env.pick_near[i] = 0; RL['due'][i] = max(RL['due'][i], t + 90); env.tpick[i] = max(int(env.tpick[i]), 120)
                     env._body_pts()
@@ -446,13 +454,17 @@ for f, q in enumerate(qs):
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([0.022, 0.07, 0.045]), pp_, cm_.flatten(), np.array([0.35, 0.33, 0.25, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
                 if f < ev[ig]: part('_mag_', pp_ + cm_ @ np.array([0.0, 0.06, 0.0]) - cm_ @ CEN, cm_)
                 elif f < ev[ii - 1]:  # (carried: it turns from how it stood in the pouch to how it hooks on, by how far the hand has come, and comes off the palm onto the lip at the last; the hand's own turn is not asked for and not shown)
+                    if a.mag_tip:
+                        Rh_ = hm @ GRIP; RL['tipang'] = round(math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(Rh_.T @ rocked(1.0)[1]) - 1) / 2)))), 0); part('_mag_', d.xpos[hb_] + hm @ np.array([0.0, -0.06, 0.0]) - Rh_ @ CEN, Rh_); continue_tip = True
+                    else: continue_tip = False
+                    RL['cal'] = np.round(hm.T @ rocked(1.0)[1], 2).tolist(); RL['cal0'] = RL.get('cal0') or np.round(hm.T @ cm_, 2).tolist()
                     of_, Rf_ = rocked(1.0); grip = of_ + Rf_ @ CEN; dd = float(np.linalg.norm(d.xpos[hb_] - grip)); d0 = RL.setdefault('d0', {}).setdefault(i, max(dd, 0.06))
                     sp = float(np.clip(1.0 - (dd - 0.05) / max(d0 - 0.05, 1e-3), 0.0, 1.0)); sp = sp * sp * (3 - 2 * sp)
                     qa, qb = np.zeros(4), np.zeros(4); mujoco.mju_mat2Quat(qa, cm_.flatten()); mujoco.mju_mat2Quat(qb, Rf_.flatten())
                     if float(qa @ qb) < 0: qb = -qb
                     th_ = math.acos(min(1.0, float(qa @ qb))); qm = ((math.sin((1 - sp) * th_) * qa + math.sin(sp * th_) * qb) / math.sin(th_)) if th_ > 1e-4 else qb
                     Rm = np.zeros(9); mujoco.mju_quat2Mat(Rm, qm / np.linalg.norm(qm)); Rm = Rm.reshape(3, 3); w_ = sp ** 3
-                    part('_mag_', (1 - w_) * (d.xpos[hb_] - Rm @ CEN) + w_ * of_, Rm)
+                    if not continue_tip: part('_mag_', (1 - w_) * (d.xpos[hb_] - Rm @ CEN) + w_ * of_, Rm)
                 elif f < ev[ii]: o_, R_ = rocked(1.0 - went(ii - 1)); part('_mag_', o_, R_)
                 else: part('_mag_', gp_, gm)
                 back = KV47['travel'] * (went(n_ - 2) if ev[n_ - 2] <= f < ev[n_ - 1] else max(0.0, 1.0 - (f - ev[n_ - 1]) / 2.0) if f >= ev[n_ - 1] else 0.0)  # (let go: it runs home)
@@ -497,6 +509,8 @@ for f, q in enumerate(qs):
 ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
+if a.reload: print('the hooked magazine in the hand frame at the last of the carry:', RL.get('cal'), 'the pouch one at the first:', RL.get('cal0'))
+if a.reload and a.mag_tip: print("the magazine's top off the gun's lip at the last of the carry, cm:", RL.get('tip'), '; turned from the hooked way, degrees:', RL.get('tipang'))
 if a.reload: print('reload, a panel: each point (reached, at s, the palm off it then, cm):', [[(e[1], e[2], e[3]) for e in ev] for ev in RL['ev']])
 if a.scene: print('the pistol in the hand at, s:', SC['drawn'], 'the first shot at:', SC['first'], 'shots:', SC['shots'])
 if covers: print('cover, a panel: seen of it hidden / out to shoot / clear to shoot:', [(round(e[0] / max(e[1], 1), 2), round(e[2] / max(e[3], 1), 2), round(e[4] / max(e[3], 1), 2)) for e in EXPO])
