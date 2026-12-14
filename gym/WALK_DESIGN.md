@@ -1043,3 +1043,9 @@ stage 40, 418 of 520 turns made at the first tolerance (0.6 rad).
 reach19 measured 2026-12-14 (runs/reach19_measure.txt): passes, kept as the reach expert (models/reach19.pt, tag expert-reach-reach19). Within 6 cm,
 KV-47 / varied guns: every old row 98-100% (the holster 100 / 100, reach18 93), about the gun 98 / 98 rifle and 97 / 96 pistol (reach18 77, 50), before
 the chest 100 / 100 and 96 / 97 (83, 76); hand back 99-100%, no falls. Within 4 cm, KV-47: rifle 92-100%, pistol 85-100% (reach18 at 4 cm: 32-97%).
+
+The head while a rifle is carried (2026-12-14): run7's looks 4-6 degrees up walking and 1 up running, over a chest 10-18 degrees down (the unarmed's
+7-10 down). The cause: the armed's head is paid to face the aim, and a gun carried is told none (the env still draws one, 35 degrees up or down). The key
+lookpath: the armed that are not ready (carried, the low ready, over 1.8 m/s) are paid as the unarmed, the head to the way told; standing, straight ahead.
+chain33: run8 (stage 37, 60 min from run7, lookpath=1), then reach20 (stage 40, the hand's turn asked in half the armed left hand's reaches on a body,
+150 min from reach19, its keys). The lean back's cost (back) is not in either.
