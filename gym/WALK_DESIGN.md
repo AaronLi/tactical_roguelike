@@ -1001,3 +1001,9 @@ run7 (stage 37, the general gun, 60 min from run6), measured 2026-12-13 (runs/ru
 Unarmed: 0.8 -> 0.79, 1.5 -> 1.55, 2.0 -> 2.01 (18% in the air), 2.5 -> 2.55 (27%), 3.0 -> 3.02 (31%), no falls.
 KV-47 carried: 2.56 (21%), 2.95 (25%); each its own rifle 2.55, 2.93; pistol 2.51, 2.87; no falls of 48 in 10 s.
 chain31: armed6 (from armed5, 120 min), reach18 (from reach17, well=0.25, 120 min): the two that missed, trained again.
+
+armed6 (stage 38, the general gun, 120 min from armed5), measured 2026-12-13 (runs/armed6_measure.txt): passes cover, kept as the armed expert
+(models/armed6.pt, tag expert-armed-armed6). Clear to shoot, KV-47 / varied guns: open right 95 / 95%, open left 93 / 92% (armed5 88 / 87),
+low wall 95 / 93%; seen of it while hidden 3-4%; no falls in 512 x 20 s. Speed: told 0.8 walks 0.80 with rifle and pistol, falls 0-0.02 a walker
+in 12 s; told 1.2 walks 1.15-1.18, falls 0.12-0.71 (still open). Standing shot hits: KV-47 91%, varied rifles 85%, pistol 76-79% (armed5 86 / 75 / 54).
+reach18 running behind it.
