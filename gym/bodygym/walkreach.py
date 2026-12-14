@@ -12,8 +12,8 @@ from .mjgpu import qrot
 s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
-KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle", 'holster'); n = 96; N = n * 2 * len(KIND)
-ST = s['stage'] if s['stage'] in (31, 33, 36, 39) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = 0.06; env.reach_ra = 0.06; UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
+KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle", 'holster', 'about the gun', 'before the chest'); import os; RR = float(os.environ.get('REACH_R', 0.06)); n = 96; N = n * 2 * len(KIND)
+ST = s['stage'] if s['stage'] in (31, 33, 36, 39) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = RR; env.reach_ra = RR; print('reached: the palm within', RR, 'm'); UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
 from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
 if not UN: env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol')
@@ -32,7 +32,10 @@ with torch.no_grad():
             anchor = torch.where(kind == 0, 1, torch.where(kind == 1, 0, 2)); offx = off[:, 0].clone(); muz = torch.zeros(N, device=dv)
             hol = (kind == 4) & pis & (not UN); hand = torch.where(hol, 1.0, hand); anchor = torch.where(hol, 0, anchor)  # (the pistol to its holster, the gun hand, 5 s)
             off = torch.where(hol[:, None], torch.stack([0.22 + 0.05 * r3(), -0.2 + 0.2 * r3(), -0.04 + 0.1 * r3()], -1), off)
-            env.ask_reach(kind < 3, hand, anchor, off, secs=4); env.ask_reach(hol, hand, anchor, off, secs=5)
+            lo = torch.where(pis[:, None], torch.tensor([-0.10, -0.20, -0.20], device=dv), torch.tensor([-0.12, -0.25, -0.45], device=dv)); hi = torch.where(pis[:, None], torch.tensor([0.10, 0.10, 0.05], device=dv), torch.tensor([0.12, 0.15, 0.05], device=dv))
+            off = torch.where((kind == 5)[:, None], lo + (hi - lo) * torch.rand(N, 3, device=dv), off); anchor = torch.where(kind == 5, 2, torch.where(kind == 6, 1, anchor))
+            off = torch.where((kind == 6)[:, None], torch.stack([-0.30 + 0.55 * r3(), -0.10 + 0.45 * r3(), -0.15 - 0.30 * r3()], -1), off)
+            env.ask_reach((kind < 3) | (kind >= 5), hand, anchor, off, secs=4); env.ask_reach(hol, hand, anchor, off, secs=5)
             th = -(0.2 + 0.8 * r3()); r = 0.35 + 0.25 * r3()
             env.ask_pick(kind == 3, hand, torch.stack([r * th.sin(), 0.9 + 0.25 * r3(), -r * th.cos()], -1), secs=4); obs = env._observe(noise=False)
         if WEAK: env.weaken(idx, WEAK[0], float(WEAK[1]))

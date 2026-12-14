@@ -824,7 +824,7 @@ class WalkGpuEnv:
         self.reach_cok += int((got & self.pick_body & ~self.armed).sum()); self.reach_cn += int((end & self.pick_body & ~self.armed).sum())
         ab = self.pick_body & self.armed; self.reach_aok += int((got & ab).sum()); self.reach_an += int((end & ab).sum()); self.reach_caok += int((got & ab).sum()); self.reach_can += int((end & ab).sum())
         if self.reach_can >= 2000 and not self.hold:  # (the armed's radius: 1 cm in when half of the last 2,000 got there)
-            if self.reach_caok > 0.5 * self.reach_can: self.reach_ra = max(PICK_R, self.reach_ra - 0.01)
+            if self.reach_caok > 0.5 * self.reach_can: self.reach_ra = max(self.st.get('rmin', PICK_R), self.reach_ra - 0.01)  # (rmin, a key: reach19's 4 cm)
             self.reach_can = self.reach_caok = 0
         if self.reach_cn >= 2000 and not self.hold:
             if self.reach_cok > 0.5 * self.reach_cn: self.reach_r = max(PICK_R, self.reach_r - 0.01)
@@ -875,6 +875,15 @@ class WalkGpuEnv:
                 off = torch.where(cp[:, None], torch.stack([-0.1 + 0.2 * r3[:, 0], 0.15 * r3[:, 1], torch.full((n,), -0.18, device=self.dev)], -1), off)
                 off = torch.where(bp[:, None], torch.stack([torch.full((n,), -0.2, device=self.dev), -0.05 + 0.1 * r3[:, 1], -0.05 + 0.1 * r3[:, 2]], -1), off)
                 off = torch.where(gp2[:, None], torch.where(self.pistol[:, None], torch.tensor(PMAG, device=self.dev).expand(n, 3), self.g_mag) + 0.01 * (r3 * 2 - 1), off)
+            if self.st.get('wide'):  # (reach19 on: the armed's off hand anywhere, this share of its requests (a key): six in ten about the gun, in its own
+                # frame (a rifle: 12 cm either side, 25 below to 15 above the bore, 5 behind the receiver's rear to 45 ahead; a pistol: 10 either
+                # side, 20 below to 10 above, 5 behind to 20 ahead), the rest before the chest (30 cm to the hand's side to 25 across, 10 below
+                # to 35 above its joint, 15-45 ahead). The reload's way over the rifle to the far side's handle stalled 10 cm off, never asked)
+                wd = body & self.armed & (self._rand(n) < self.st['wide']); r3 = self._rand(n, 3); wg = wd & (self._rand(n) < 0.6); wc = wd & ~wg
+                lo = torch.where(self.pistol[:, None], torch.tensor([-0.10, -0.20, -0.20], device=self.dev), torch.tensor([-0.12, -0.25, -0.45], device=self.dev))
+                hi = torch.where(self.pistol[:, None], torch.tensor([0.10, 0.10, 0.05], device=self.dev), torch.tensor([0.12, 0.15, 0.05], device=self.dev))
+                anchor = torch.where(wg, 2, torch.where(wc, 1, anchor)); off = torch.where(wg[:, None], lo + (hi - lo) * r3, off)
+                off = torch.where(wc[:, None], torch.stack([-0.30 + 0.55 * r3[:, 0], -0.10 + 0.45 * r3[:, 1], -0.15 - 0.30 * r3[:, 2]], -1), off)
             if self.st.get('holster'):  # (a pistol to its holster, the gun hand: see HOL_ANG)
                 hp = body & self.armed & self.pistol & (self._rand(n) < 0.35); r3 = self._rand(n, 3)
                 hand = torch.where(hp, 1.0, hand); anchor = torch.where(hp, 0, anchor)

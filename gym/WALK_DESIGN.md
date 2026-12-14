@@ -1013,3 +1013,9 @@ reach18 (stage 39, the general gun, well=0.25, 120 min from reach17), measured 2
 99 / 99 (reach17 83 / 85); pistol chest 99 / 99, belt 94 / 96, well 94 / 94, handle 99 / 99, holster 93 / 93 (reach15 98: the one row down). Hand
 back on the gun 100%; no falls. KV-47 reload: all 10 points reached between 1.2 s and 3.3 s, no fall. With run7 and armed6 the general gun's three
 experts are all kept; the student is next.
+
+reach19 (chain32, 2026-12-14; stage 39 from reach18, 150 min, well=0.25, wide=0.4, rmin=0.04): the off hand anywhere. A reload's points counted at 8 cm
+(walkvideo --reach-r; the clips before had counted the armed's at 15 cm, reach_ra's start) took 3.3 s, and at 6 cm stalled 10 cm off the point over
+the rifle on the way to the far side's handle: never asked. wide: that share of the armed's requests drawn in a box about the gun (its own frame)
+or before the chest; rmin: the armed's radius comes in to 4 cm, not 6. walkreach has the two as rows (REACH_R sets its radius). reach18 before:
+about the gun 77% rifle, 50% pistol; before the chest 83%, 76% (KV-47, 6 cm).
