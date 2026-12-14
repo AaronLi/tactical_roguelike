@@ -270,6 +270,7 @@ with torch.no_grad():
             if t == 0:  # (the corner: DIST ahead of where it starts, the wall 1 m past the place to stand, its edge 26 cm to the open side; the threat 12 m on)
                 f0 = qrot(yq_, torch.tensor([[0.0, 0.0, -1.0]], device='cuda').expand(K, 3)); o = pos.clone(); o[:, 1] = 0.0; o = o + f0 * PD
                 PA['f0'] = f0; PA['o'] = o; PA['T'] = o + torch.tensor([0.0, 1.3, 0.0], device='cuda') + f0 * 12.0
+            env.t.clamp_(max=900)  # (the env ends an episode at 20 s and draws a new one: the patrol is one take)
             f0, o = PA['f0'], PA['o']  # (the corner and the threat kept as they were set: a reset or a new aim of the env's draws its own)
             env.cov_kind[:] = 1; env.cov_side[:] = PSD; env.cov_edge[:] = PSD * 0.26; env.cov_d[:] = 1.0; env.cov_top[:] = 1.4; env.cov_o[:] = o; env.cov_f[:] = f0; env.cov_n[:] = 0.0; env.cov_T[:] = PA['T']; left = ((o - pos) * f0).sum(-1); ph = PA['ph']; now = round(t * DT, 2); ix0 = torch.arange(K, device='cuda')
             def go(nm, txt): PA['ph'] = nm; PA['t0'] = t; PA['log'].append((now, txt))
@@ -286,13 +287,15 @@ with torch.no_grad():
                 if ph == 'hide' and t - PA['t0'] > 90: go('shoot', 'out to shoot')
                 elif ph == 'shoot' and (PA['shots'] >= 30 or t - PA['t0'] > 600): go('back', f"back behind it, {PA['shots']} shots")
                 elif ph == 'back' and t - PA['t0'] > 75: go('reload', 'reloading'); RL['t0'] = t + 1
-            if PA['ph'] in ('reload', 'pickup', 'stow', 'done'):
+            if PA['ph'] == 'lower':  # (the gait expert, standing: its carry, the gun lowered in both hands)
+                env.cov_kind[:] = 0; env.st = ST_G; env.cmd[:] = 0.0; env.still[:] = 1.0; env.freq[:] = env.stride(env.cmd); env.lean[:] = 0.0; env.depth[:] = 0.0; env.want[:] = False; env.ready[:] = False; env.tready[:] = 10 ** 6  # (the env ends an episode at 20 s: keep the clip under it)
+            if PA['ph'] in ('reload', 'wait', 'pickup', 'stow', 'done'):
                 env.cov_kind[:] = 0  # (the reach expert has seen no cover: told of none)
                 env.st = ST_R; env.cmd[:] = 0.0; env.still[:] = 1.0; env.freq[:] = env.stride(env.cmd); env.lean[:] = 0.0; env.want[:] = False; env.ready[:] = True; env.tready[:] = 10 ** 6; env.depth[:] = torch.where(env.pick, env.pick_depth, ZK)
                 busy = bool((env.pick | env.hand_off | env.draw)[0]); mb0 = env.bid['mag0']
                 if PA['ph'] == 'reload' and RL['seq'][0] >= len(picks[0]) and not busy and t - PA['t0'] > 90:  # (the dropped magazine: where it lies, from the pelvis in the heading's frame)
-                    rel = qrot(qconj(yq_), env.xipos[:, mb0] - pos); env.ask_pick(torch.ones(K, dtype=torch.bool, device='cuda'), -torch.ones(K, device='cuda'), torch.stack([rel[:, 0], torch.full((K,), 0.03, device='cuda'), rel[:, 2]], -1), secs=6)
-                    go('pickup', f'to the magazine on the floor, {float(rel[0, [0, 2]].norm()):.2f} m off')
+                    go('wait', 'reloaded')  # (the magazine off the floor: not with reach18 or reach19, see WALK_DESIGN)
+                if PA['ph'] == 'wait' and t - PA['t0'] > 45: go('lower', 'rifle lowered')
                 if PA['ph'] == 'pickup' and PA.get('got'):
                     env.mag_weld(0, 'grip', ix0, True); hC = next(h_ for h_ in picks[0] if h_[1] == 'C'); PA['got'] = False
                     env.ask_reach(torch.ones(K, dtype=torch.bool, device='cuda'), -torch.ones(K, device='cuda'), torch.ones(K, dtype=torch.long, device='cuda'), torch.tensor([[float(hC[2]), float(hC[3]) + 0.06, -float(hC[4])]], device='cuda').expand(K, 3).contiguous(), secs=5); go('stow', 'picked up; to the pouch')
@@ -328,7 +331,7 @@ with torch.no_grad():
         if obs.shape[1] < s['obs']: obs = torch.nn.functional.pad(obs, (0, s['obs'] - obs.shape[1]))  # (--scene, the gait's stage: fewer inputs)
         act = agent.actor(norm(obs[:, :s["obs"]]))
         if a.unarmed_ckpt: act = torch.where(env.armed[:, None], act, agent2.actor(norm2(obs[:, :s2['obs']])))
-        if a.patrol: act = actG(obs) if PA['ph'] == 'run' else actA(obs) if PA['ph'] in ('hide', 'shoot', 'back') else act
+        if a.patrol: act = actG(obs) if PA['ph'] in ('run', 'lower') else actA(obs) if PA['ph'] in ('hide', 'shoot', 'back') else act
         if a.scene:
             if SC['ph'] == 0: act = actG(obs)
             else: act = torch.where((env.armed & ~(env.pick | env.hand_off | env.draw))[:, None], actA(obs), act)
