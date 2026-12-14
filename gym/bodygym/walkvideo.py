@@ -65,6 +65,7 @@ ap.add_argument('--gait-ckpt', default=''); ap.add_argument('--armed-ckpt', defa
 ap.add_argument('--reload', type=int, default=0, help="1, with --arms and --picks: a panel's points are a reload, asked once in turn, each as the one before is reached (or 3 s on): the magazine well (the magazine let go: it falls from the gun), the pouch (a new one in the hand), the well (it goes in), then the rest (the charging handle, pulled). The magazines are drawn")
 ap.add_argument('--holstered', type=int, default=0, help="1, with --arms and --picks: a pistol panel starts with the pistol in its holster (drawn at the panel's first R:P point) and the hands empty; a right hand's request there by an unarmed walker, reached, puts the pistol in the hand (the draw: the env's _take), and by an armed one leaves it in the holster (the env's arm none)")
 ap.add_argument('--carried', type=int, default=0, help="1, with --arms: the gun carried lowered throughout, no shot asked for (the gait expert's armed: the env's carry)")
+ap.add_argument('--reach-r', type=float, default=0.08, help='--reload: the palm within this of a point (m), a fifth of a second, counts as reached')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -112,7 +113,7 @@ if a.scene:
 if env.st.get('getup'): env.plevel[:] = 1.0; env.hold = True  # (getting up: no lift)
 obs = env.reset()
 env.pick_auto = False; PK = []; GOT = [0] * K; RL = dict(seq=[0] * K, nxt=[60] * K, due=[0] * K, ev=[[] for _ in range(K)], rel=[None] * K, hg=[{} for _ in range(K)])
-if a.reload: env.reach_r = 0.08
+if a.reload: env.reach_r = a.reach_r; env.reach_ra = a.reach_r; print('a point counts as reached within, m:', a.reach_r)
 # (facing -z, the camera's right; told a fixed speed, no turning)
 YAWS = torch.tensor([float(x) * math.pi / 180 for x in a.yaws.split(',')] if a.yaws else [0.0] * K, device='cuda')
 def place(i):
@@ -291,7 +292,7 @@ with torch.no_grad():
             for i in range(K):
                 k = RL['seq'][i]
                 if k < len(picks[i]) and RL['nxt'][i] <= t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
-                    RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1))); RL['seq'][i] += 1
+                    RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1), round(float(env.pick_d[i]) * 100, 1))); RL['seq'][i] += 1
                     if RL['seq'][i] < len(picks[i]): rl_ask(i); obs = env._observe(noise=False)  # (the next at once: the hand does not start back to the gun between)
         if picks:
             for i in range(K): GOT[i] += int(env.pick_got[i])
@@ -468,7 +469,7 @@ for f, q in enumerate(qs):
 ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
-if a.reload: print('reload, a panel: each point (reached, at s):', [[(e[1], e[2]) for e in ev] for ev in RL['ev']])
+if a.reload: print('reload, a panel: each point (reached, at s, the palm off it then, cm):', [[(e[1], e[2], e[3]) for e in ev] for ev in RL['ev']])
 if a.scene: print('the pistol in the hand at, s:', SC['drawn'], 'the first shot at:', SC['first'], 'shots:', SC['shots'])
 if covers: print('cover, a panel: seen of it hidden / out to shoot / clear to shoot:', [(round(e[0] / max(e[1], 1), 2), round(e[2] / max(e[3], 1), 2), round(e[4] / max(e[3], 1), 2)) for e in EXPO])
 if weak: print('first fall, a panel (seconds, percent of strength then):', FELL)
