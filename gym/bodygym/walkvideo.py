@@ -18,7 +18,7 @@ import mujoco
 import numpy as np
 import torch
 
-from .walkgpu import WalkGpuEnv, DT, STAGES, RMAG, PMAG, KV47
+from .walkgpu import WalkGpuEnv, DT, STAGES, RMAG, PMAG, KV47, MAGC, MAGLIP
 from .terrain import KINDS
 from .walkppo import Agent
 from .mjgpu import qrot, qconj
@@ -69,6 +69,8 @@ ap.add_argument('--reach-r', type=float, default=0.08, help='--reload: the palm 
 ap.add_argument('--bezier', type=float, default=0.0, help="--reload: seconds; the leg from the last point on the chest to the gun's point after it is a curve the asked point moves along in that time (eased), not a jump")
 ap.add_argument('--bezier-ctl', default='0.10:-0.06:-0.10:-0.04', help='--bezier: how far the curve leaves the chest point upward (m), and where it comes to the gun point from: right:up:ahead of it (m)')
 ap.add_argument('--mag-tip', type=int, default=0, help="1, with --bezier: the magazine is drawn as the hand holds it, and the curve's end moves so that its top comes to the gun's front lip")
+ap.add_argument('--mag-phys', type=int, default=0, help="1, with --reload, --bezier and GUN=kv47: the magazines are bodies (the env's mags). The old one is unlatched and pinned to the palm when the hand reaches it, hinged on the gun's front lip, and let go rocked out; the new one is welded in the hand from the pouch, caught on the lip when its top comes within --mag-catch of it (the hinge), and latched when rocked home")
+ap.add_argument('--mag-catch', type=float, default=0.05)
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -89,7 +91,7 @@ picks = [[y.split(':') for y in x.split('/')] for x in a.picks.split(',')] if a.
 covers = a.cover.split(',') if a.cover else []
 K = max(len(speeds), len(depths), len(pushes), len(arms), len(leans), len(weak), len(picks), len(covers))
 if len(speeds) < K: speeds = speeds + [speeds[-1]] * (K - len(speeds))
-env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
+env = WalkGpuEnv(n=K, graphs=False, stage=stage, terrain=bool(tiles), stock=bool(a.stock), mags=bool(a.mag_phys))  # (flat panels on the flat: a terrain env puts each on a tile, off the drawn floor)
 env.set_stage(stage, assist)
 env.like(s['stage'])
 from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
@@ -235,6 +237,11 @@ with torch.no_grad():
             h = picks[i][RL['seq'][i]]; mk = torch.zeros(K, dtype=torch.bool, device='cuda'); mk[i] = True
             env.ask_reach(mk, torch.full((K,), -1.0 if h[0] == 'L' else 1.0, device='cuda'), torch.full((K,), 1 if h[1] == 'C' else 2 if h[1] == 'G' else 0, device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])]] * K, device='cuda'), secs=3.0)
             RL['due'][i] = t + int(3.0 / DT)
+        if a.mag_phys and picks and a.reload and t == 0:  # (the old magazine seated and latched; the new one welded on the chest where its pouch is drawn)
+            MG = [dict(st0='in', st1='pouch', log=[]) for _ in range(K)]
+            for i in range(K):
+                ix = torch.tensor([i], device='cuda'); env.mag_seat(0, ix); h = next(h_ for h_ in picks[i] if h_[1] == 'C'); cb = env.bid['chest']; cq = env.xquat[ix, cb]
+                env.mag_put(1, ix, env.xpos[ix, cb] + qrot(cq, torch.tensor([[float(h[2]), float(h[3]) + 0.01, -float(h[4]) + 0.03]], device='cuda') - torch.tensor([MAGC], device='cuda')), cq); env.mag_weld(1, 'pouch', ix, True)
         if picks and a.reload and t == 60:
             for i in range(K): rl_ask(i)
             obs = env._observe(noise=False)
@@ -293,6 +300,17 @@ with torch.no_grad():
         if covers:
             for i in range(K):
                 e = EXPO[i]; w_ = bool(WANT_IN[i]); e[0 if not w_ else 2] += float(env.cov_expo[i]); e[1 if not w_ else 3] += 1; e[4] += int(w_ and bool(env.cov_clear[i]))
+        if a.mag_phys and picks and a.reload:
+            rk0, _ = env.mag_rock(0); rk1, gap1 = env.mag_rock(1)
+            for i in range(K):
+                ix = torch.tensor([i], device='cuda'); g_ = MG[i]; k = RL['seq'][i]; ig_ = next(c for c, h_ in enumerate(picks[i]) if h_[1] == 'C'); ii_ = next(c for c, h_ in enumerate(picks[i]) if c > ig_ and h_[1:] == picks[i][0][1:])
+                d0_, d1_ = math.degrees(float(rk0[i])), math.degrees(float(rk1[i])); now = round(t * DT, 2)
+                if g_['st0'] == 'in' and k >= 1: env.mag_weld(0, 'latch', ix, False); env.mag_pin(0, 'lip', ix, True); env.mag_pin(0, 'ball', ix, True); g_['st0'] = 'rock'; g_['log'].append((now, 'old: unlatched, in the palm'))
+                elif g_['st0'] == 'rock' and (abs(d0_) > 24 or k >= 2): env.mag_pin(0, 'lip', ix, False); env.mag_pin(0, 'ball', ix, False); g_['st0'] = 'dropped'; g_['log'].append((now, f'old: let go, rocked {d0_:.0f} deg'))
+                if g_['st1'] == 'pouch' and k >= ig_ + 1: env.mag_weld(1, 'pouch', ix, False); env.mag_weld(1, 'grip', ix, True); g_['st1'] = 'hand'; g_['log'].append((now, 'new: gripped'))
+                elif g_['st1'] == 'hand' and float(gap1[i]) < a.mag_catch and g_['st0'] == 'dropped':
+                    env.mag_weld(1, 'grip', ix, False); env.mag_pin(1, 'lip', ix, True); env.mag_pin(1, 'ball', ix, True); g_['st1'] = 'lip'; g_['log'].append((now, f"new: caught on the lip from {float(gap1[i]) * 100:.1f} cm, turned {math.degrees(2 * math.acos(min(1.0, abs(float((env.xquat[i, env.gun] * env.xquat[i, env.bid['mag1']]).sum()))))):.0f} deg from seated"))
+                elif g_['st1'] == 'lip' and ((abs(d1_) < 4 and k >= ii_) or k > ii_): env.mag_pin(1, 'lip', ix, False); env.mag_pin(1, 'ball', ix, False); env.mag_weld(1, 'latch', ix, True, exact=True); g_['st1'] = 'in'; g_['log'].append((now, f'new: latched from {d1_:.0f} deg out'))
         def bz_step(i):  # (--bezier: the leg from the last point on the chest to the first on the gun after it: the point asked moves along a curve)
             if True:
                 k = RL['seq'][i]
@@ -303,13 +321,16 @@ with torch.no_grad():
                     ing = lambda o: qrot(qconj(gq)[None], (cx + qrot(cq[None], o[None])[0] - gx)[None])[0]  # (a point of the chest's frame, in the gun's)
                     BZ = [float(x) for x in a.bezier_ctl.split(':')]
                     p0 = ing(v3(picks[i][k - 1])); p1 = ing(v3(picks[i][k - 1], (0.0, BZ[0], 0.0))); p3 = v3(picks[i][k]); p2 = v3(picks[i][k], (BZ[1], BZ[2], BZ[3]))
-                    if a.mag_tip:  # (the curve's end is where the palm must be for the carried magazine's top, held as the hand holds it now, to be at the gun's front lip)
+                    if a.mag_phys:  # (the curve's end: the palm moved by what the carried magazine's top lacks of the gun's front lip, as it is held now; caught, where the palm is)
+                        LIPt = torch.tensor(MAGLIP, device='cuda'); mb1 = env.bid['mag1']; lipw = env.xpos[i, mb1] + qrot(env.xquat[i, mb1][None], LIPt[None])[0]; ctl_ = p2 - p3; pg_ = qrot(qconj(gq)[None], (env._palm()[i, 0] - gx)[None])[0]
+                        p3 = pg_ + (LIPt - qrot(qconj(gq)[None], (lipw - gx)[None])[0] if MG[i]['st1'] == 'hand' else 0.0); p2 = p3 + ctl_
+                    elif a.mag_tip:  # (the curve's end is where the palm must be for the carried magazine's top, held as the hand holds it now, to be at the gun's front lip)
                         hb2 = env.bid['handL']; hq = env.xquat[i, hb2]; LIPt = torch.tensor([0.0, -0.012, -0.158], device='cuda'); CENt = torch.tensor([0.0, -0.12, -0.235], device='cuda')
                         tipw = qrot(hq[None], (torch.tensor(GRIP, dtype=torch.float32, device='cuda') @ (LIPt - CENt))[None])[0]; ctl_ = p2 - p3  # (from the palm to the magazine's top, as held now)
                         p3 = LIPt - qrot(qconj(gq)[None], tipw[None])[0]; p2 = p3 + ctl_
                         RL['tip'] = round(float((gx + qrot(gq[None], LIPt[None])[0] - (env._palm()[i, 0] + tipw)).norm()) * 100, 1)
                     env.pick_anchor[i] = 2; env.pick_off[i] = (1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u * u * p2 + u ** 3 * p3
-                    if u < 1: env.pick_near[i] = 0; RL['due'][i] = max(RL['due'][i], t + 90); env.tpick[i] = max(int(env.tpick[i]), 120)
+                    if u < 1 or (a.mag_phys and MG[i]['st1'] == 'hand' and (t - t0) * DT < a.bezier + 2.5): env.pick_near[i] = 0; RL['due'][i] = max(RL['due'][i], t + 90); env.tpick[i] = max(int(env.tpick[i]), 120)  # (a carried magazine: the leg lasts until its top is caught on the lip, 2.5 s at most)
                     env._body_pts()
                     RL.setdefault('bzp', []).append((t // 2, i, (gx + qrot(gq[None], env.pick_off[i][None])[0]).tolist()))
         if picks and a.reload:
@@ -357,6 +378,8 @@ if G == 'kv47':  # (the game's own KV-47, its default build: gym/gun_obj.mjs wri
     import json; gd = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'guns'); parts = [p for p in json.load(open(os.path.join(gd, 'ak.json'))) ]; KVP = parts; fixed = lambda p: not (a.reload and ('_mag_' in p['file'] or '_bolt_' in p['file']))  # (a reload's clip moves the magazine and the bolt itself)
     xml = xml.replace(old_gun := xml[xml.index(GUNBOX):xml.index('<site name="support"')], GUNBOX + ''.join(f'<geom type="mesh" mesh="kv{k}" rgba="{p["rgb"][0]} {p["rgb"][1]} {p["rgb"][2]} 1" mass="0.001" contype="0" conaffinity="0"/>' for k, p in enumerate(parts) if fixed(p)), 1)
     assert xml.count('<worldbody>') == 1; xml = xml.replace('<worldbody>', '<asset>' + ''.join(f'<mesh name="kv{k}" file="{os.path.join(gd, p["file"]).replace(os.sep, "/")}" inertia="shell"/>' for k, p in enumerate(parts)) + '</asset><worldbody>', 1)
+if a.mag_phys:  # (the env's two magazines, drawn as the game's; the old one tinted)
+    assert G == 'kv47'; xml = xml.replace('</worldbody>', ''.join(f'<body name="mag{j}"><freejoint name="mag{j}_j"/><geom type="box" size="0.001 0.001 0.001" mass="0.45" rgba="0 0 0 0" contype="0" conaffinity="0"/>' + ''.join(f'<geom type="mesh" mesh="kv{k}" rgba="{" ".join(str(c) for c in ((0.75, 0.3, 0.12) if j == 0 else p["rgb"]))} 1" mass="0.001" contype="0" conaffinity="0"/>' for k, p in enumerate(KVP) if '_mag_' in p['file']) + '</body>' for j in (0, 1)) + '</worldbody>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
@@ -433,6 +456,7 @@ for f, q in enumerate(qs):
             if G == 'kv47' and not pis_ and len(picks[i]) >= 7:  # (the KV-47's own magazine and bolt: rocked out about its front lip, dropped; the new one hooked by the lip and rocked in; the handle pulled back with the hand)
                 ig, ii = rl_idx(i); n_ = len(picks[i]); gp_ = d.xpos[gb]; hg = gm.T @ (d.xpos[hb_] - gp_); ROCK, LIP, CEN = math.radians(28), np.array([0.0, -0.012, -0.158]), np.array([0.0, -0.12, -0.235])
                 def part(key, org, R, tint=None):
+                    if a.mag_phys and key == '_mag_': return  # (they are bodies)
                     for k_, p_ in enumerate(KVP):
                         if key not in p_['file']: continue
                         mi = m.mesh(f'kv{k_}').id; q_ = np.zeros(9); mujoco.mju_quat2Mat(q_, m.mesh_quat[mi]); sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
@@ -510,6 +534,7 @@ ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
 if a.reload: print('the hooked magazine in the hand frame at the last of the carry:', RL.get('cal'), 'the pouch one at the first:', RL.get('cal0'))
+if a.reload and a.mag_phys: print('the magazines:', [g_['log'] for g_ in MG])
 if a.reload and a.mag_tip: print("the magazine's top off the gun's lip at the last of the carry, cm:", RL.get('tip'), '; turned from the hooked way, degrees:', RL.get('tipang'))
 if a.reload: print('reload, a panel: each point (reached, at s, the palm off it then, cm):', [[(e[1], e[2], e[3]) for e in ev] for ev in RL['ev']])
 if a.scene: print('the pistol in the hand at, s:', SC['drawn'], 'the first shot at:', SC['first'], 'shots:', SC['shots'])

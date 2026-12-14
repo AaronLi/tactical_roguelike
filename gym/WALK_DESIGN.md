@@ -1019,3 +1019,12 @@ reach19 (chain32, 2026-12-14; stage 39 from reach18, 150 min, well=0.25, wide=0.
 the rifle on the way to the far side's handle: never asked. wide: that share of the armed's requests drawn in a box about the gun (its own frame)
 or before the chest; rmin: the armed's radius comes in to 4 cm, not 6. walkreach has the two as rows (REACH_R sets its radius). reach18 before:
 about the gun 77% rifle, 50% pistol; before the chest 83%, 76% (KV-47, 6 cm).
+
+The magazines as bodies (2026-12-14, WalkGpuEnv mags=True, for tools; no walker trained with them): two free boxes of 0.45 kg that touch the floor alone,
+held by equalities switched per world (mag_weld, mag_pin; eq_data is each world's own): welded in the left hand as gripped, pinned to the palm, pinned at
+two points across the gun's front lip (the hinge), welded in the gun (the latch), welded on the chest (the pouch). walkvideo --mag-phys runs a reload with
+them: the old one unlatched and pinned to the palm at the first point, let go past 24 degrees out or at the second point; the new one welded in the hand at
+the pouch, the curve's end moved by what its top lacks of the lip, caught on the lip within --mag-catch (6 cm), latched within 4 degrees of home. The
+rock-out point has to lie on the hinge's arc (G:0:-0.087:0.268: the first point turned 28 degrees about the lip), or the pinned hand cannot get there.
+reach18, 8 cm: let go at 18 degrees, caught from 5.3 cm 23 degrees off, latched at 2.98 s, all seven points reached, no fall. No stop past home yet (it
+latched 4 degrees past), the hand passes through the gun, the bolt is still drawn.

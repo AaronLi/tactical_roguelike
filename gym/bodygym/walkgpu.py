@@ -310,6 +310,7 @@ RSUP, RMAG, PMAG = (-0.01, -0.028, -0.39), (0.0, -0.12, -0.10), (0.0, -0.10, 0.0
 # barrel's length (recoil's lever), the gun's turn in the hand.
 GUNS = dict(butt=(0.13, 0.30), sup=(0.25, 0.42), magy=(-0.20, -0.08), magz=(0.05, 0.25), gripf=(-0.03, 0.08), gripd=(-0.02, 0.03), supy=(-0.06, -0.01),
             psupz=(0.0, 0.10), psupy=(-0.08, -0.03), sight=(-0.02, 0.04), psight=(-0.01, 0.02))
+MAGC, MAGLIP = (0.0, -0.125, -0.235), (0.0, -0.012, -0.158)  # (the KV-47's magazine in the gun's frame: its middle, where a hand holds it; its front lip, which it rocks about)
 KV47 = dict(butt=0.25, sup=0.309, mag=(0.0, -0.13, -0.22), handle=(0.0255, 0.011, -0.232), travel=0.085, muzzle=0.54)
 LEG_HIP, LEG_KNEE, LEG_ANKLE = 230.0, 250.0, 230.0  # (the game's body: 150, 150, 120; times the strength drawn, 0.875 at the mean)
 # (reach5 stands with its chest 41 degrees forward, asked or not (walk32 unarmed: -4), and reaches a point at 0.9-1.1 m
@@ -446,7 +447,7 @@ def rot6(q):
 
 
 class WalkGpuEnv:
-    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False, walls=None):
+    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False, walls=None, mags=False):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
         self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
         self.T = Terrain(device)
@@ -486,6 +487,16 @@ class WalkGpuEnv:
             assert a in xml and b in xml
             xml = xml.replace(a, a.replace('<geom ', '<geom name="gchest" ')).replace(b, '<geom name="gstock" type="sphere" pos="0 0 0.02" size="0.025" mass="0" contype="0" conaffinity="0"/>' + b)
             xml = xml.replace('</contact>', '<pair geom1="gstock" geom2="gchest"/></contact>') if '</contact>' in xml else xml.replace('</mujoco>', '<contact><pair geom1="gstock" geom2="gchest"/></contact></mujoco>')
+        self.mags = bool(mags)
+        if mags:  # (for tools, no walker trained with them: two magazines as bodies of their own, each a box that touches the floor alone; held
+            # by equalities switched on and off (mag_weld, mag_pin): welded in the left hand as it is gripped, pinned to the palm, pinned at two
+            # points on the gun's front lip (a hinge across it), welded in the gun (latched), welded on the chest (in its pouch). A magazine's
+            # frame is the gun's when it is seated)
+            xml = xml.replace('</worldbody>', ''.join(f'<body name="mag{k}" pos="{0.4 + 0.2 * k} 0.4 -0.7"><freejoint name="mag{k}_j"/><geom name="gmag{k}" type="box" pos="{MAGC[0]} {MAGC[1]} {MAGC[2]}" size="0.012 0.095 0.03" mass="0.45"/></body>' for k in (0, 1)) + '</worldbody>', 1)
+            eqs = ''.join(f'<weld name="mag{k}_grip" body1="handL" body2="mag{k}" active="false" solref="0.02 1"/><connect name="mag{k}_ball" body1="handL" body2="mag{k}" anchor="0 -0.06 0" active="false" solref="0.02 1"/>'
+                          f'<connect name="mag{k}_lipa" body1="gun" body2="mag{k}" anchor="0 0 0" active="false" solref="0.01 1"/><connect name="mag{k}_lipb" body1="gun" body2="mag{k}" anchor="0 0 0" active="false" solref="0.01 1"/>'
+                          f'<weld name="mag{k}_latch" body1="gun" body2="mag{k}" active="false" solref="0.01 1"/><weld name="mag{k}_pouch" body1="chest" body2="mag{k}" active="false" solref="0.01 1"/>' for k in (0, 1))
+            assert '</equality>' in xml; xml = xml.replace('</equality>', eqs + '</equality>', 1)
         if self.terrain: xml = self.T.xml(xml)  # (every tile's boxes in the one world)
         mjm = mujoco.MjModel.from_xml_string(xml)
         for j in J:
@@ -498,7 +509,7 @@ class WalkGpuEnv:
         self.mjm = mjm
         mjd = mujoco.MjData(mjm)
         mujoco.mj_setConst(mjm, mjd)
-        self.mass = float(mjm.body_mass[1:].sum())
+        self.mass = float(mjm.body_mass[1:].sum()) - (0.9 if mags else 0.0)
         mujoco.mj_forward(mjm, mjd)
         # (standing height: the pelvis lowered until the lowest point of a foot is on the floor)
         low = min(mjd.geom_xpos[mjm.geom(nm).id][1] - (mjm.geom_size[mjm.geom(nm).id][0] if mjm.geom_type[mjm.geom(nm).id] == mujoco.mjtGeom.mjGEOM_CAPSULE else mjm.geom_size[mjm.geom(nm).id][1])
@@ -506,12 +517,13 @@ class WalkGpuEnv:
         self.h0 = float(mjd.qpos[1] - low)
         self.qpos0 = torch.tensor(mjd.qpos, device=dv, dtype=torch.float32); self.qpos0[1] = self.h0
         self.m = mjw.put_model(mjm)
-        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=96 if STAGES[stage].get('armtouch') else 64 if walls or STAGES[stage].get('getup') else 32, njmax=448 if STAGES[stage].get('armtouch') else 320 if walls or STAGES[stage].get('getup') else 224 if self.terrain else 160)  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
+        self.d = mjw.put_data(mjm, mjd, nworld=n, nconmax=(96 if STAGES[stage].get('armtouch') else 64 if walls or STAGES[stage].get('getup') else 32) + (16 if mags else 0), njmax=(448 if STAGES[stage].get('armtouch') else 320 if walls or STAGES[stage].get('getup') else 224 if self.terrain else 160) + (64 if mags else 0))  # (on stairs a world can need 133 rows; past njmax they are dropped; the legs' contacts and the two-hand hold add some)
         t = wp.to_torch
         self.qpos, self.qvel, self.xpos, self.xquat, self.gxpos = t(self.d.qpos), t(self.d.qvel), t(self.d.xpos), t(self.d.xquat), t(self.d.geom_xpos)
         self.qfrc, self.xfrc = t(self.d.qfrc_applied), t(self.d.xfrc_applied)
         self.xipos = t(self.d.xipos)
         self.eq = t(self.d.eq_active)  # (the two-hand hold, each world's own)
+        self.nvw = 6 + sum(j['nv'] for j in J)  # (the walker's own speeds: a magazine's come after them)
         # (per-world model fields, for the randomization: each world its own masses, inertias and friction)
         def batch(field):
             a = getattr(self.m, field)
@@ -525,6 +537,9 @@ class WalkGpuEnv:
         self.bmass0, self.binert0, self.gfric0 = self.bmass[0].clone(), self.binert[0].clone(), self.gfric[0].clone()
         self.fric_g = torch.tensor([g for g in range(mjm.ngeom) if mjm.geom_bodyid[g] == 0] + [mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')], device=dv)
         self.bid = {mjm.body(i).name: i for i in range(mjm.nbody)}
+        if mags:
+            self.eqd = batch('eq_data'); self.eqi = {mjm.eq(i).name: i for i in range(mjm.neq)}
+            self.mag_qa = [int(mjm.jnt_qposadr[mjm.joint(f'mag{k}_j').id]) for k in (0, 1)]; self.mag_da = [int(mjm.jnt_dofadr[mjm.joint(f'mag{k}_j').id]) for k in (0, 1)]
         self.gid = {nm: mjm.geom(nm).id for nm in ('heelL', 'soleL', 'foreL', 'heelR', 'soleR', 'foreR')}
         self.gun = self.bid['gun']; self.gun_kg0 = float(mjm.body_mass[self.gun])
         self.pist = self.bid['pistol']; self.pist_kg0 = float(mjm.body_mass[self.pist])
@@ -615,7 +630,7 @@ class WalkGpuEnv:
             self.hip_qa = L([[J[i]['qa'] for i in t3] for t3 in hp]); self.hip_da = L([[J[i]['da'] - 6 for i in t3] for t3 in hp])
             self.hip_h = L([[self.H.index(i) for i in t3] for t3 in hp]); self.hip_a = L([[slots[i][0] for i in t3] for t3 in hp]); self.hip_rng = 125 * D2R
             self.hip_first = {t3[0]: k for k, t3 in enumerate(hp)}; self.hip_rest = {i for t3 in hp for i in t3[1:]}
-        self.roll_q = torch.tensor(rq, device=dv); self.roll_v = torch.ones(self.mjm.nv - 6, device=dv)
+        self.roll_q = torch.tensor(rq, device=dv); self.roll_v = torch.ones(self.nvw - 6, device=dv)
         for nm in ('uarmL', 'uarmR'):
             da = next(j['da'] for j in self.J if j['name'] == nm) - 6; self.roll_v[da] = -1.0; self.roll_v[da + 2] = -1.0
         self.roll_qR = self.roll_q.clone(); self.roll_vR = self.roll_v.clone(); oL = 0  # (the right shoulder alone seen rolled: freearm)
@@ -734,6 +749,55 @@ class WalkGpuEnv:
         # the clock (§4.3): a stride a cycle, quicker the faster (about 1 Hz, 2 steps a second, at 1.3 m/s)
         self.freq[idx] = self.stride(c)
         self.tcmd[idx] = (180 + 180 * self._rand(k)).long()  # (3 to 6 s)
+
+    # ---- the magazines as bodies (mags=True, for tools)
+    def _mag_rel(self, b1, k, idx):
+        """Magazine k's place and turn in body b1's frame, now."""
+        mb = self.bid[f'mag{k}']; q1 = self.xquat[idx, b1]
+        return qrot(qconj(q1), self.xpos[idx, mb] - self.xpos[idx, b1]), qmul(qconj(q1), self.xquat[idx, mb])
+
+    def _eq_on(self, name, idx, on):
+        e = self.eq.clone(); e[idx, self.eqi[name]] = bool(on); self.eq[:] = e
+
+    def mag_put(self, k, idx, p, q):
+        """Magazine k of these walkers set down at p, turned q (world), still."""
+        a, v, mb = self.mag_qa[k], self.mag_da[k], self.bid[f'mag{k}']
+        qp = self.qpos[idx]; qp[:, a:a + 3] = p; qp[:, a + 3:a + 7] = q; self.qpos[idx] = qp; qv = self.qvel[idx]; qv[:, v:v + 6] = 0; self.qvel[idx] = qv
+        xp = self.xpos[idx]; xp[:, mb] = p; self.xpos[idx] = xp; xq = self.xquat[idx]; xq[:, mb] = q; self.xquat[idx] = xq  # (so that what is asked next sees it there)
+
+    def mag_weld(self, k, name, idx, on=True, exact=False):
+        """Magazine k welded: 'grip' (in the left hand), 'pouch' (on the chest), 'latch' (in the gun), as it lies now; exact: as seated."""
+        b1 = self.bid[dict(grip='handL', pouch='chest', latch='gun')[name]]; e = self.eqi[f'mag{k}_{name}']
+        if on:
+            rp, rq = self._mag_rel(b1, k, idx); A = torch.tensor(MAGC, device=self.dev).expand(len(idx), 3)
+            if exact: rp = torch.zeros_like(rp); rq = torch.zeros_like(rq); rq[:, 0] = 1
+            dd = self.eqd[idx]; dd[:, e, 0:3] = A; dd[:, e, 3:6] = rp + qrot(rq, A); dd[:, e, 6:10] = rq; dd[:, e, 10] = 1.0; self.eqd[idx] = dd
+        self._eq_on(f'mag{k}_{name}', idx, on)
+
+    def mag_pin(self, k, name, idx, on=True):
+        """Magazine k pinned: 'ball' (to the left palm, where the palm is on it now) or 'lip' (its front lip to the gun's, two points across: a hinge)."""
+        mb = self.bid[f'mag{k}']
+        if name == 'ball':
+            e = self.eqi[f'mag{k}_ball']
+            if on:
+                dd = self.eqd[idx]; dd[:, e, 0:3] = torch.tensor([0.0, -0.06, 0.0], device=self.dev); dd[:, e, 3:6] = qrot(qconj(self.xquat[idx, mb]), self._palm()[idx, 0] - self.xpos[idx, mb]); self.eqd[idx] = dd
+            self._eq_on(f'mag{k}_ball', idx, on)
+        else:
+            for sgn, nm in ((-1.0, 'lipa'), (1.0, 'lipb')):
+                e = self.eqi[f'mag{k}_{nm}']; P = torch.tensor([MAGLIP[0] + 0.02 * sgn, MAGLIP[1], MAGLIP[2]], device=self.dev)
+                if on: dd = self.eqd[idx]; dd[:, e, 0:3] = P; dd[:, e, 3:6] = P; self.eqd[idx] = dd
+                self._eq_on(f'mag{k}_{nm}', idx, on)
+
+    def mag_seat(self, k, idx):
+        """Magazine k seated in these walkers' rifles and latched, nothing else holding it."""
+        self.mag_put(k, idx, self.xpos[idx, self.gun], self.xquat[idx, self.gun])
+        for nm in ('grip', 'pouch'): self.mag_weld(k, nm, idx, False)
+        self.mag_pin(k, 'ball', idx, False); self.mag_pin(k, 'lip', idx, False); self.mag_weld(k, 'latch', idx, True, exact=True)
+
+    def mag_rock(self, k):
+        """How far magazine k is rocked out of the gun about the front lip (rad), and its lip's distance from the gun's (m)."""
+        mb = self.bid[f'mag{k}']; q = qmul(qconj(self.xquat[:, self.gun]), self.xquat[:, mb]); q = torch.where(q[:, :1] < 0, -q, q); L = torch.tensor(MAGLIP, device=self.dev).expand(self.n, 3)
+        return 2 * torch.atan2(q[:, 1], q[:, 0]), (self.xpos[:, self.gun] + qrot(self.xquat[:, self.gun], L) - self.xpos[:, mb] - qrot(self.xquat[:, mb], L)).norm(dim=-1)
 
     def _palm(self):
         """The palms' centres ([n, 2, 3]: left, right)."""
@@ -1447,7 +1511,7 @@ class WalkGpuEnv:
         parts = []
         bi = hi = 0
         if self.compat:  # (each hip as the ball it stands for: R = Rx Rz Ry; its turn rate in the thigh's own frame)
-            ang = qp[:, self.hip_qa]; rate = qv[:, 6:][:, self.hip_da]
+            ang = qp[:, self.hip_qa]; rate = qv[:, 6:self.nvw][:, self.hip_da]
             ex, ey_, ez = (torch.tensor(v, device=self.dev) for v in ([1.0, 0, 0], [0.0, 1, 0], [0.0, 0, 1]))
             qx, qz, qy = from_rotvec(ang[..., 0:1] * ex), from_rotvec(ang[..., 1:2] * ez), from_rotvec(ang[..., 2:3] * ey_)
             hipq = rot6(qmul(qmul(qx, qz), qy))
@@ -1457,7 +1521,7 @@ class WalkGpuEnv:
             if self.compat and i in self.hip_first: parts.append(hipq[:, self.hip_first[i]])
             elif j['type'] == 'ball': parts.append(jb[:, bi]); bi += 1
             else: parts.append(qp[:, j['qa']:j['qa'] + 1])
-        jq = torch.cat(parts, -1); jv = qv[:, 6:]
+        jq = torch.cat(parts, -1); jv = qv[:, 6:self.nvw]
         if self.compat: jv = jv.clone(); jv[:, self.hip_da.reshape(-1)] = hipw.reshape(n, -1)
         if self.st.get('shoulder'):  # (an arm in a hold: its shoulder seen in the rig's frame, as its action is told, _apply: half a turn about the arm's length)
             held = ((self.armed & ~self.pistol) | (self.armed & self.pistol & bool(self.st.get('shoot'))))[:, None]
@@ -1900,7 +1964,7 @@ class WalkGpuEnv:
                 r_front = KNEE * self.tired * knee * ((qp[:, 1] - 0.3) / 0.2).clamp(0, 1) * (~stood).float() - FRONT * lifted * (front_up.clamp_min(0) + 2.0 * hands_back)
             rew = (r_front + 3.0 * (head / 1.5).clamp(0, 1) + 1.0 * (qp[:, 1] / self.h0).clamp(0, 1) + 0.5 * (1 + chest_up) / 2 + 0.5 * (1 + pel_up) / 2
                    + stood.float() * (2.0 + 1.5 * r_vel + 1.0 * r_height) - 2.0 * S['effort'] - 0.15 * (cw - 2.5).clamp(0, 6) ** 2 - W['smooth'] * p_smooth - W['limits'] * p_lim - W['twist'] * p_twist - W['legs'] * p_legs  # (the twist: without it getup1 stood with its upper arms turned round, the forearms pointing back)
-                   - 0.0005 * (qv[:, 6:] ** 2).sum(-1).clamp(max=2000.0)
+                   - 0.0005 * (qv[:, 6:self.nvw] ** 2).sum(-1).clamp(max=2000.0)
                    - W['pose'] * p_pose - 6.0 * p_hip - self.tired * (TIRED_W * S['work'] + 2.0 * S['effort']) - stood.float() * (3.0 * hands_back + 1.5 * S['effort'])) * (self.settle <= 0).float() * 0.25
             down_now = ~stood; fell = torch.zeros_like(fell)
         rew = torch.where(fell, torch.full_like(rew, -W['fall']), rew)
