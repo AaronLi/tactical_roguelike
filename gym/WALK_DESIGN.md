@@ -1039,3 +1039,7 @@ with reach18. The left hand of a rifle's holder, a point 25-45 cm ahead: 0.8 m u
 15-33 cm), 6-7 of 48 fell at 0.15 m and under.
 Stage 40 (reachturn: the hand's turn asked, 4 inputs) and the key back (the lean back's cost) are written and smoke-tested, not trained: reach18 driving
 stage 40, 418 of 520 turns made at the first tolerance (0.6 rad).
+
+reach19 measured 2026-12-14 (runs/reach19_measure.txt): passes, kept as the reach expert (models/reach19.pt, tag expert-reach-reach19). Within 6 cm,
+KV-47 / varied guns: every old row 98-100% (the holster 100 / 100, reach18 93), about the gun 98 / 98 rifle and 97 / 96 pistol (reach18 77, 50), before
+the chest 100 / 100 and 96 / 97 (83, 76); hand back 99-100%, no falls. Within 4 cm, KV-47: rifle 92-100%, pistol 85-100% (reach18 at 4 cm: 32-97%).
