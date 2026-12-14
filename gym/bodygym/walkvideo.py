@@ -71,6 +71,7 @@ ap.add_argument('--bezier-ctl', default='0.10:-0.06:-0.10:-0.04', help='--bezier
 ap.add_argument('--mag-tip', type=int, default=0, help="1, with --bezier: the magazine is drawn as the hand holds it, and the curve's end moves so that its top comes to the gun's front lip")
 ap.add_argument('--mag-phys', type=int, default=0, help="1, with --reload, --bezier and GUN=kv47: the magazines are bodies (the env's mags). The old one is unlatched and pinned to the palm when the hand reaches it, hinged on the gun's front lip, and let go rocked out; the new one is welded in the hand from the pouch, caught on the lip when its top comes within --mag-catch of it (the hinge), and latched when rocked home")
 ap.add_argument('--mag-catch', type=float, default=0.05)
+ap.add_argument('--patrol', default='', help="DIST:SPEED:SIDE, one panel, with --arms rifle, GUN=kv47, --gait-ckpt, --armed-ckpt, --reload, --picks, --bezier and --mag-phys: it runs DIST m at SPEED to a corner open on SIDE (the gait expert, the rifle carried), stops behind it, peeks and shoots 30 rounds (the armed expert), goes back behind it, reloads (the checkpoint given), picks the dropped magazine up off the floor and puts it in the pouch on its chest")
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -110,6 +111,10 @@ if a.unarmed_ckpt:
 def load2(pth):
     s_ = torch.load(pth, map_location='cuda', weights_only=False); ag_ = Agent(s_['obs'], s_['act'], s_['priv'], s_['hidden'], s_['critic_hidden'], 0.1).cuda(); ag_.load_state_dict(s_['agent'])
     n_ = TorchNorm(s_['obs'], 'cuda'); n_.load(s_['norm']); return s_, (lambda o: ag_.actor(n_(torch.nn.functional.pad(o, (0, max(0, s_['obs'] - o.shape[1])))[:, :s_['obs']])))  # (inputs its stage has not: zeros, as it trained)
+if a.patrol:
+    PT = a.patrol.split(':'); PD, PV, PSD = float(PT[0]), float(PT[1]), (-1.0 if PT[2] == 'left' else 1.0); sG, actG = load2(a.gait_ckpt); sA, actA = load2(a.armed_ckpt)
+    fx_ = lambda st_: dict(st_, hurt=st_.get('hurt') or 1e-12, guns=True)  # (as gunset.fix: the gun's inputs fed)
+    ST_R = env.st; ST_G = fx_(dict(STAGES[sG['stage']], covshare=0.0, armed=1.0, carry=1.0)); ST_A = fx_(dict(STAGES[sA['stage']], armed=1.0)); PA = dict(ph='run', t0=0, shots=0, log=[(0, 'running to the corner')])
 if a.scene:
     SCN = [[float(x) for x in c.split(':')] for c in a.scene.split(',')]; sG, actG = load2(a.gait_ckpt); sA, actA = load2(a.armed_ckpt); HAT = [float(x) for x in a.holster_at.split(':')]
     HITS = [[(float(h.split(':')[0]), h.split(':')[1], float(h.split(':')[2])) for h in x.split('/') if h] for x in a.hits.split(',')] if a.hits else [[] for _ in range(K)]
@@ -120,6 +125,7 @@ obs = env.reset()
 _u, _, _vt = np.linalg.svd(np.array([[-0.81, -0.23, -0.54], [-0.31, -0.62, 0.72], [-0.5, 0.75, 0.43]]) + np.array([[-0.47, 0.24, -0.85], [-0.77, -0.59, 0.25], [-0.44, 0.77, 0.46]]))
 GRIP = _u @ _vt  # (--mag-tip: the magazine's turn in the left hand's frame, held by its middle in the palm: midway between how reach18's hand met it in the pouch and at the gun's lip, 35 degrees apart)
 env.pick_auto = False; PK = []; GOT = [0] * K; RL = dict(seq=[0] * K, nxt=[60] * K, due=[0] * K, ev=[[] for _ in range(K)], rel=[None] * K, hg=[{} for _ in range(K)])
+if a.patrol: RL['t0'] = -1
 if a.reload: env.reach_r = a.reach_r; env.reach_ra = a.reach_r; print('a point counts as reached within, m:', a.reach_r)
 # (facing -z, the camera's right; told a fixed speed, no turning)
 YAWS = torch.tensor([float(x) * math.pi / 180 for x in a.yaws.split(',')] if a.yaws else [0.0] * K, device='cuda')
@@ -242,7 +248,7 @@ with torch.no_grad():
             for i in range(K):
                 ix = torch.tensor([i], device='cuda'); env.mag_seat(0, ix); h = next(h_ for h_ in picks[i] if h_[1] == 'C'); cb = env.bid['chest']; cq = env.xquat[ix, cb]
                 env.mag_put(1, ix, env.xpos[ix, cb] + qrot(cq, torch.tensor([[float(h[2]), float(h[3]) + 0.01, -float(h[4]) + 0.03]], device='cuda') - torch.tensor([MAGC], device='cuda')), cq); env.mag_weld(1, 'pouch', ix, True)
-        if picks and a.reload and t == 60:
+        if picks and a.reload and t == RL.get('t0', 60):
             for i in range(K): rl_ask(i)
             obs = env._observe(noise=False)
         if picks and not a.reload and t >= 60 and (t - 60) % int(a.pick_every / DT) == 0:
@@ -253,6 +259,41 @@ with torch.no_grad():
                 env.ask_reach(onb, hd, torch.tensor([1 if h[1] == 'C' else 2 if h[1] == 'G' else 0 for h in pn], device='cuda'), torch.tensor([[float(h[2]), float(h[3]), -float(h[4])] if h[1] in ('P', 'C', 'G') else [0.0, 0.0, 0.0] for h in pn], device='cuda'), secs=min(4.0, a.pick_every - 0.5))
             obs = env._observe(noise=False)
         if covers: env._cover_tell()
+        if a.patrol:
+            _, yq_ = env._heading(); env.tcmd[:] = 10 ** 6; env.taim[:] = 10 ** 6; env.twant[:] = 10 ** 6; ZK = torch.zeros(K, device='cuda'); pos = env.qpos[:, 0:3]
+            if t == 0:  # (the corner: DIST ahead of where it starts, the wall 1 m past the place to stand, its edge 26 cm to the open side; the threat 12 m on)
+                f0 = qrot(yq_, torch.tensor([[0.0, 0.0, -1.0]], device='cuda').expand(K, 3)); o = pos.clone(); o[:, 1] = 0.0; o = o + f0 * PD
+                PA['f0'] = f0; PA['o'] = o; PA['T'] = o + torch.tensor([0.0, 1.3, 0.0], device='cuda') + f0 * 12.0
+            f0, o = PA['f0'], PA['o']  # (the corner and the threat kept as they were set: a reset or a new aim of the env's draws its own)
+            env.cov_kind[:] = 1; env.cov_side[:] = PSD; env.cov_edge[:] = PSD * 0.26; env.cov_d[:] = 1.0; env.cov_top[:] = 1.4; env.cov_o[:] = o; env.cov_f[:] = f0; env.cov_n[:] = 0.0; env.cov_T[:] = PA['T']; left = ((o - pos) * f0).sum(-1); ph = PA['ph']; now = round(t * DT, 2); ix0 = torch.arange(K, device='cuda')
+            def go(nm, txt): PA['ph'] = nm; PA['t0'] = t; PA['log'].append((now, txt))
+            if ph == 'run':
+                env.st = ST_G; to = (o - pos) * torch.tensor([1.0, 0.0, 1.0], device='cuda'); to = torch.where((left > 1.5)[:, None], to / to.norm(dim=-1, keepdim=True).clamp_min(1e-6), f0)
+                v_ = qrot(qconj(yq_), to); err = -torch.atan2(v_[:, 0], -v_[:, 2]); sp = (left * 1.3).clamp(0.4, PV)
+                env.cmd[:] = torch.stack([sp, ZK, (2.0 * err).clamp(-1.5, 1.5)], -1); env.still[:] = 0.0; env.freq[:] = env.stride(env.cmd); env.want[:] = False; env.depth[:] = 0.0; env.lean[:] = 0.0
+                aim_ = f0
+                if float(left[0]) < 0.3: go('hide', 'behind the corner')
+            else: aim_ = PA['T'] - (pos + torch.tensor([0.0, 0.45, 0.0], device='cuda')); aim_ = aim_ / aim_.norm(dim=-1, keepdim=True)
+            env.aimw[:] = aim_; TGT[:] = aim_; ph = PA['ph']
+            if ph in ('hide', 'shoot', 'back'):
+                env.st = ST_A; env.want[:] = env.armed & (ph == 'shoot'); env.ready[:] = True; env.tready[:] = 10 ** 6; env.tol[:] = 0.05; env._cover_tell()
+                if ph == 'hide' and t - PA['t0'] > 90: go('shoot', 'out to shoot')
+                elif ph == 'shoot' and (PA['shots'] >= 30 or t - PA['t0'] > 600): go('back', f"back behind it, {PA['shots']} shots")
+                elif ph == 'back' and t - PA['t0'] > 75: go('reload', 'reloading'); RL['t0'] = t + 1
+            if PA['ph'] in ('reload', 'pickup', 'stow', 'done'):
+                env.cov_kind[:] = 0  # (the reach expert has seen no cover: told of none)
+                env.st = ST_R; env.cmd[:] = 0.0; env.still[:] = 1.0; env.freq[:] = env.stride(env.cmd); env.lean[:] = 0.0; env.want[:] = False; env.ready[:] = True; env.tready[:] = 10 ** 6; env.depth[:] = torch.where(env.pick, env.pick_depth, ZK)
+                busy = bool((env.pick | env.hand_off | env.draw)[0]); mb0 = env.bid['mag0']
+                if PA['ph'] == 'reload' and RL['seq'][0] >= len(picks[0]) and not busy and t - PA['t0'] > 90:  # (the dropped magazine: where it lies, from the pelvis in the heading's frame)
+                    rel = qrot(qconj(yq_), env.xipos[:, mb0] - pos); env.ask_pick(torch.ones(K, dtype=torch.bool, device='cuda'), -torch.ones(K, device='cuda'), torch.stack([rel[:, 0], torch.full((K,), 0.03, device='cuda'), rel[:, 2]], -1), secs=6)
+                    go('pickup', f'to the magazine on the floor, {float(rel[0, [0, 2]].norm()):.2f} m off')
+                if PA['ph'] == 'pickup' and PA.get('got'):
+                    env.mag_weld(0, 'grip', ix0, True); hC = next(h_ for h_ in picks[0] if h_[1] == 'C'); PA['got'] = False
+                    env.ask_reach(torch.ones(K, dtype=torch.bool, device='cuda'), -torch.ones(K, device='cuda'), torch.ones(K, dtype=torch.long, device='cuda'), torch.tensor([[float(hC[2]), float(hC[3]) + 0.06, -float(hC[4])]], device='cuda').expand(K, 3).contiguous(), secs=5); go('stow', 'picked up; to the pouch')
+                elif PA['ph'] == 'pickup' and not bool(env.pick[0]) and t - PA['t0'] > 30: go('done', 'not picked up')
+                elif PA['ph'] == 'stow' and PA.get('got'): env.mag_weld(0, 'grip', ix0, False); env.mag_weld(0, 'pouch', ix0, True); PA['got'] = False; go('done', 'in the pouch')
+                elif PA['ph'] == 'stow' and not bool(env.pick[0]) and t - PA['t0'] > 30: go('done', 'not put away (still in the hand)')
+            obs = env._observe(noise=False)
         if a.scene:
             _, yq_ = env._heading()
             if t == 0:
@@ -281,6 +322,7 @@ with torch.no_grad():
         if obs.shape[1] < s['obs']: obs = torch.nn.functional.pad(obs, (0, s['obs'] - obs.shape[1]))  # (--scene, the gait's stage: fewer inputs)
         act = agent.actor(norm(obs[:, :s["obs"]]))
         if a.unarmed_ckpt: act = torch.where(env.armed[:, None], act, agent2.actor(norm2(obs[:, :s2['obs']])))
+        if a.patrol: act = actG(obs) if PA['ph'] == 'run' else actA(obs) if PA['ph'] in ('hide', 'shoot', 'back') else act
         if a.scene:
             if SC['ph'] == 0: act = actG(obs)
             else: act = torch.where((env.armed & ~(env.pick | env.hand_off | env.draw))[:, None], actA(obs), act)
@@ -290,6 +332,9 @@ with torch.no_grad():
             for i in (gt & HB).nonzero().squeeze(-1).tolist(): env.arm([i], 'none'); env.hand_off[i] = False
             if bool((gt & DR).any()): env._take((gt & DR).nonzero().squeeze(-1))
             if bool((gt & (HB | DR)).any()): obs = env._observe(noise=False)
+        if a.patrol:
+            if PA['ph'] == 'shoot': PA['shots'] += int(info['fire'][0])
+            if PA['ph'] in ('pickup', 'stow') and bool(env.pick_got[0] > 0): PA['got'] = True
         if shoot: fired |= info['fire']
         if a.scene:
             for i in range(K):
@@ -306,11 +351,22 @@ with torch.no_grad():
                 ix = torch.tensor([i], device='cuda'); g_ = MG[i]; k = RL['seq'][i]; ig_ = next(c for c, h_ in enumerate(picks[i]) if h_[1] == 'C'); ii_ = next(c for c, h_ in enumerate(picks[i]) if c > ig_ and h_[1:] == picks[i][0][1:])
                 d0_, d1_ = math.degrees(float(rk0[i])), math.degrees(float(rk1[i])); now = round(t * DT, 2)
                 if g_['st0'] == 'in' and k >= 1: env.mag_weld(0, 'latch', ix, False); env.mag_pin(0, 'lip', ix, True); env.mag_pin(0, 'ball', ix, True); g_['st0'] = 'rock'; g_['log'].append((now, 'old: unlatched, in the palm'))
-                elif g_['st0'] == 'rock' and (abs(d0_) > 24 or k >= 2): env.mag_pin(0, 'lip', ix, False); env.mag_pin(0, 'ball', ix, False); g_['st0'] = 'dropped'; g_['log'].append((now, f'old: let go, rocked {d0_:.0f} deg'))
+                elif g_['st0'] == 'rock' and (d0_ > 24 or k >= 2): env.mag_pin(0, 'lip', ix, False); env.mag_pin(0, 'ball', ix, False); g_['st0'] = 'dropped'; g_['log'].append((now, f'old: let go, rocked {d0_:.0f} deg'))
+                if g_['st1'] == 'hand': g_['near'] = min(g_.get('near', 9.0), float(gap1[i]))
                 if g_['st1'] == 'pouch' and k >= ig_ + 1: env.mag_weld(1, 'pouch', ix, False); env.mag_weld(1, 'grip', ix, True); g_['st1'] = 'hand'; g_['log'].append((now, 'new: gripped'))
                 elif g_['st1'] == 'hand' and float(gap1[i]) < a.mag_catch and g_['st0'] == 'dropped':
                     env.mag_weld(1, 'grip', ix, False); env.mag_pin(1, 'lip', ix, True); env.mag_pin(1, 'ball', ix, True); g_['st1'] = 'lip'; g_['log'].append((now, f"new: caught on the lip from {float(gap1[i]) * 100:.1f} cm, turned {math.degrees(2 * math.acos(min(1.0, abs(float((env.xquat[i, env.gun] * env.xquat[i, env.bid['mag1']]).sum()))))):.0f} deg from seated"))
-                elif g_['st1'] == 'lip' and ((abs(d1_) < 4 and k >= ii_) or k > ii_): env.mag_pin(1, 'lip', ix, False); env.mag_pin(1, 'ball', ix, False); env.mag_weld(1, 'latch', ix, True, exact=True); g_['st1'] = 'in'; g_['log'].append((now, f'new: latched from {d1_:.0f} deg out'))
+                elif g_['st1'] == 'lip' and k >= ii_ and abs(d1_) < 4: env.mag_pin(1, 'lip', ix, False); env.mag_pin(1, 'ball', ix, False); env.mag_weld(1, 'latch', ix, True, exact=True); g_['st1'] = 'in'; g_['log'].append((now, f'new: latched from {d1_:.0f} deg out'))
+                elif g_['st1'] == 'lip' and k > ii_: env.mag_seat(1, ix); g_['st1'] = 'in'; g_['log'].append((now, f'new: NOT rocked home, set there from {d1_:.0f} deg out'))
+                # (the rocking legs: the point asked is the palm's own, turned about the lip: where it is pinned on the old magazine, 34 degrees out; where it is on
+                # the new one, home, and half as far again. Each lasts until the magazine is let go or latched, 2.5 s at most)
+                gq_ = env.xquat[i, env.gun]; LPt = torch.tensor(MAGLIP, device='cuda'); pg_ = qrot(qconj(gq_)[None], (env._palm()[i, 0] - env.xpos[i, env.gun])[None])[0]
+                rx_ = lambda v, th: torch.stack([v[0], math.cos(th) * v[1] - math.sin(th) * v[2], math.sin(th) * v[1] + math.cos(th) * v[2]])
+                if g_['st0'] == 'rock' and 'pin0' not in g_: g_['pin0'] = pg_.clone(); g_['tr0'] = t
+                hold_ = False
+                if g_['st0'] == 'rock' and k == 1 and bool(env.pick[i]): env.pick_anchor[i] = 2; env.pick_off[i] = LPt + rx_(g_['pin0'] - LPt, math.radians(34)); hold_ = t - g_['tr0'] < 150
+                if g_['st1'] == 'lip' and k == ii_ and bool(env.pick[i]): g_.setdefault('tr1', t); home = LPt + rx_(pg_ - LPt, -float(rk1[i])); env.pick_anchor[i] = 2; env.pick_off[i] = pg_ + 1.5 * (home - pg_); hold_ = t - g_['tr1'] < 150
+                if hold_: env.pick_near[i] = 0; RL['due'][i] = max(RL['due'][i], t + 90); env.tpick[i] = max(int(env.tpick[i]), 120); env._body_pts()
             for i in range(K):  # (the old magazine once let go: where its middle is and how fast, each decision)
                 if MG[i]['st0'] == 'dropped': mb0 = env.bid['mag0']; v_ = env.mag_da[0]; MG[i].setdefault('fall', []).append((round(t * DT, 2), [round(float(x), 2) for x in env.xipos[i, mb0]], [round(float(x), 1) for x in env.qvel[i, v_:v_ + 3]], round(float(env.qvel[i, v_ + 3:v_ + 6].norm()), 1)))
         def bz_step(i):  # (--bezier: the leg from the last point on the chest to the first on the gun after it: the point asked moves along a curve)
@@ -325,7 +381,9 @@ with torch.no_grad():
                     p0 = ing(v3(picks[i][k - 1])); p1 = ing(v3(picks[i][k - 1], (0.0, BZ[0], 0.0))); p3 = v3(picks[i][k]); p2 = v3(picks[i][k], (BZ[1], BZ[2], BZ[3]))
                     if a.mag_phys:  # (the curve's end: the palm moved by what the carried magazine's top lacks of the gun's front lip, as it is held now; caught, where the palm is)
                         LIPt = torch.tensor(MAGLIP, device='cuda'); mb1 = env.bid['mag1']; lipw = env.xpos[i, mb1] + qrot(env.xquat[i, mb1][None], LIPt[None])[0]; ctl_ = p2 - p3; pg_ = qrot(qconj(gq)[None], (env._palm()[i, 0] - gx)[None])[0]
-                        p3 = pg_ + (LIPt - qrot(qconj(gq)[None], (lipw - gx)[None])[0] if MG[i]['st1'] == 'hand' else 0.0); p2 = p3 + ctl_
+                        er_ = LIPt - qrot(qconj(gq)[None], (lipw - gx)[None])[0]; I_ = RL.setdefault('bzI', {}).get(i, torch.zeros(3, device='cuda'))
+                        if MG[i]['st1'] == 'hand' and u >= 1: I_ = I_ + 0.06 * er_; I_ = I_ * min(1.0, 0.2 / max(float(I_.norm()), 1e-6)); RL['bzI'][i] = I_  # (what it still lacks, added up: the hand stops some centimetres short of any point it is told)
+                        p3 = pg_ + (er_ + I_ if MG[i]['st1'] == 'hand' else 0.0); p2 = p3 + ctl_
                     elif a.mag_tip:  # (the curve's end is where the palm must be for the carried magazine's top, held as the hand holds it now, to be at the gun's front lip)
                         hb2 = env.bid['handL']; hq = env.xquat[i, hb2]; LIPt = torch.tensor([0.0, -0.012, -0.158], device='cuda'); CENt = torch.tensor([0.0, -0.12, -0.235], device='cuda')
                         tipw = qrot(hq[None], (torch.tensor(GRIP, dtype=torch.float32, device='cuda') @ (LIPt - CENt))[None])[0]; ctl_ = p2 - p3  # (from the palm to the magazine's top, as held now)
@@ -338,7 +396,7 @@ with torch.no_grad():
         if picks and a.reload:
             for i in range(K):
                 k = RL['seq'][i]
-                if k < len(picks[i]) and RL['nxt'][i] <= t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
+                if k < len(picks[i]) and RL['nxt'][i] <= t and 0 <= RL.get('t0', 60) < t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
                     RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1), round(float(env.pick_d[i]) * 100, 1))); RL['seq'][i] += 1
                     if RL['seq'][i] < len(picks[i]):
                         rl_ask(i)
@@ -362,6 +420,7 @@ with torch.no_grad():
         if t % 2 == 0: PIS.append(env.pistol.cpu().numpy().copy())
         if t % 2 == 0: LIVE.append((CMD_IN.cpu().numpy().copy(), DEP_IN.cpu().numpy().copy(), LEAN_IN.cpu().numpy().copy(), WANT_IN.cpu().numpy().copy(), list(STR), env.ready.cpu().numpy().copy())); qs.append(env.qpos.cpu().numpy().copy()); aws.append((TGT if a.face and arms else env.aimw).cpu().numpy().copy())
 
+if a.patrol: env.cov_kind[:] = 1  # (drawn to the end)
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
 xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.hip else 'walker.xml')).read()
 if tiles: xml = env.T.xml(xml)
@@ -382,6 +441,9 @@ if G == 'kv47':  # (the game's own KV-47, its default build: gym/gun_obj.mjs wri
     assert xml.count('<worldbody>') == 1; xml = xml.replace('<worldbody>', '<asset>' + ''.join(f'<mesh name="kv{k}" file="{os.path.join(gd, p["file"]).replace(os.sep, "/")}" inertia="shell"/>' for k, p in enumerate(parts)) + '</asset><worldbody>', 1)
 if a.mag_phys:  # (the env's two magazines, drawn as the game's; the old one tinted)
     assert G == 'kv47'; xml = xml.replace('</worldbody>', ''.join(f'<body name="mag{j}"><freejoint name="mag{j}_j"/><geom type="box" size="0.001 0.001 0.001" mass="0.45" rgba="0 0 0 0" contype="0" conaffinity="0"/>' + ''.join(f'<geom type="mesh" mesh="kv{k}" rgba="{" ".join(str(c) for c in ((0.75, 0.3, 0.12) if j == 0 else p["rgb"]))} 1" mass="0.001" contype="0" conaffinity="0"/>' for k, p in enumerate(KVP) if '_mag_' in p['file']) + '</body>' for j in (0, 1)) + '</worldbody>', 1)
+if a.patrol:  # (a camera behind the walker on the corner's open side, above, following it without turning)
+    f_ = np.array(PA['f0'][0].tolist()); r_ = np.array([-f_[2], 0.0, f_[0]]); c_ = -f_ * 2.6 + r_ * PSD * 2.4 + np.array([0.0, 0.9, 0.0]); z_ = c_ / np.linalg.norm(c_); x_ = np.cross(np.array([0.0, 1.0, 0.0]), z_); x_ /= np.linalg.norm(x_); y_ = np.cross(z_, x_)
+    assert xml.count('<freejoint name="root"/>') == 1; xml = xml.replace('<freejoint name="root"/>', f'<freejoint name="root"/><camera name="pat" mode="trackcom" pos="{c_[0]:.3f} {c_[1]:.3f} {c_[2]:.3f}" xyaxes="{x_[0]:.4f} {x_[1]:.4f} {x_[2]:.4f} {y_[0]:.4f} {y_[1]:.4f} {y_[2]:.4f}"/>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
@@ -406,12 +468,13 @@ gunl = [(f'{w} {k} Ns' if k else w) if w != 'none' else 'unarmed' for w, y, p, k
 def rl_idx(i):  # (a reload's points: the first chest point is the pouch, the well's point after it is the magazine going in)
     ig = next((k for k, h in enumerate(picks[i]) if h[1] == 'C'), 1); return ig, next((k for k, h in enumerate(picks[i]) if k > ig and h == picks[i][0]), ig + 1)
 def rl_lab(f, i):
-    if not a.reload or f < 30: return ''
+    if not a.reload or f < RL.get('t0', 60) // 2 or RL.get('t0', 60) < 0: return ''
     k = sum(1 for e in RL['ev'][i] if e[0] <= f); ig, ii = rl_idx(i)
     if G == 'kv47' and arms[i][0] == 'rifle' and len(picks[i]) >= 7: return '  ' + ('to the magazine' if k == 0 else 'rocking it out' if k == 1 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii - 1 else 'front lip hooked' if k == ii - 1 else 'rocking it in' if k == ii else 'to the handle' if k < len(picks[i]) - 1 else 'racking' if k < len(picks[i]) else 'done')
     return '  ' + ('magazine out' if k == 0 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii else 'magazine in' if k == ii else 'racking' if k < len(picks[i]) else 'done')
 def lab(f, i):
     c, dp, ln, wn, sg_, rd_ = LIVE[min(f, len(LIVE) - 1)]
+    if a.patrol: return (next((tx for ts_, tx in reversed(PA['log']) if ts_ <= f / 30), '').replace(',', ' ').replace(':', ' ').replace(';', ' ') + rl_lab(f, i).replace('  ', ' - ', 1), f'fwd {c[i][0]:+.2f}  turn {c[i][2]:+.2f}  crouch {dp[i]:.1f}  lean {ln[i]:+.1f}' + ('  SHOT ASKED' if wn[i] else ''))
     return (f'fwd {c[i][0]:+.2f}  side {c[i][1]:+.2f}  turn {c[i][2]:+.2f}', f'{gunl[i]}  crouch {dp[i]:.1f}  lean {ln[i]:+.1f}' + ('  SHOT ASKED' if wn[i] else '') + ('' if rd_[i] else '  NOT READY') + (f'  {weak[i][0]} {sg_[i] * 100:.0f} pct' if weak and weak[i][0] != 'none' else '') + rl_lab(f, i))
 cmdf = os.path.splitext(out)[0] + '_labels.txt'
 with open(cmdf, 'w') as fh:
@@ -431,8 +494,8 @@ for f, q in enumerate(qs):
             if not inh: w = 'none'
             for g, b in ((gun_g, "rifle"), (pist_g, "pistol")):
                 m.geom_rgba[g] = GC[g] * np.array([1, 1, 1, 1.0 if w == b else 0.0], dtype=np.float32); m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
-        r.update_scene(d, camera='close' if a.reload else 'back' if a.corner or covers else 'side')  # (close: from ahead and the left, the off hand's side)
-        if covers and int(env.cov_kind[i]) > 0:  # (the cover, and the line to the threat)
+        r.update_scene(d, camera='pat' if a.patrol else 'close' if a.reload else 'back' if a.corner or covers else 'side')  # (close: from ahead and the left, the off hand's side)
+        if (covers or a.patrol) and int(env.cov_kind[i]) > 0:  # (the cover, and the line to the threat)
             fo = env.cov_f[i].cpu().numpy().astype(float); oo = env.cov_o[i].cpu().numpy().astype(float); rr = np.array([-fo[2], 0.0, fo[0]]); dd = float(env.cov_d[i]); kd = int(env.cov_kind[i])
             sd_ = float(env.cov_side[i]); ed = float(env.cov_edge[i]); tp = float(env.cov_top[i])
             half = np.array([1.0, 1.1, 0.02]) if kd == 1 else np.array([1.5, tp / 2, 0.02])
@@ -536,7 +599,8 @@ ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
 if a.reload: print('the hooked magazine in the hand frame at the last of the carry:', RL.get('cal'), 'the pouch one at the first:', RL.get('cal0'))
-if a.reload and a.mag_phys: print('the magazines:', [g_['log'] for g_ in MG])
+if a.patrol: print('the patrol:', PA['log'], 'shots', PA['shots'])
+if a.reload and a.mag_phys: print('the magazines:', [g_['log'] for g_ in MG], "the new one's top at its nearest to the lip while carried, cm:", [round(g_.get('near', 9.0) * 100, 1) for g_ in MG])
 if a.reload and a.mag_phys and os.environ.get('MAG_FALL'):
     for e in MG[0].get('fall', [])[:int(os.environ['MAG_FALL'])]: print('  old magazine: s, middle (x right of the start, y up, z), speed m/s, spin rad/s:', *e)
 if a.reload and a.mag_tip: print("the magazine's top off the gun's lip at the last of the carry, cm:", RL.get('tip'), '; turned from the hooked way, degrees:', RL.get('tipang'))

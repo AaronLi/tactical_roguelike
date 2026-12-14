@@ -1028,3 +1028,14 @@ the pouch, the curve's end moved by what its top lacks of the lip, caught on the
 rock-out point has to lie on the hinge's arc (G:0:-0.087:0.268: the first point turned 28 degrees about the lip), or the pinned hand cannot get there.
 reach18, 8 cm: let go at 18 degrees, caught from 5.3 cm 23 degrees off, latched at 2.98 s, all seven points reached, no fall. No stop past home yet (it
 latched 4 degrees past), the hand passes through the gun, the bolt is still drawn.
+
+walkvideo --patrol DIST:SPEED:SIDE (2026-12-14): one clip of the three experts in turn, the KV-47 and the magazines as bodies. run7 runs to a corner (the
+speed told down to 0.4 m/s over the last 2 m), armed6 stands behind it 1.5 s, peeks and shoots 30 rounds (4.2-4.5 s) and goes back, reach18 reloads.
+Learned: the reach expert must be told of no cover (told of the corner its hold went soft: the muzzle 30 degrees down as the hand pulled the magazine);
+the rocking points must be the palm's own arc about the lip (where it is pinned, turned 34 degrees out; home and half as far again), held until the
+magazine is let go or latched; the carried magazine's point adds up what its top still lacks of the lip (the hand stops 6-9 cm short of a point told);
+a latch from far out is a blow (NaN from 74 degrees): past 4 degrees at the end it is set home and said so. The dropped magazine off the floor: not
+with reach18. The left hand of a rifle's holder, a point 25-45 cm ahead: 0.8 m up 96% picked up, 0.6 m 67%, 0.45 m 29%, 0.3 m and under none (nearest
+15-33 cm), 6-7 of 48 fell at 0.15 m and under.
+Stage 40 (reachturn: the hand's turn asked, 4 inputs) and the key back (the lean back's cost) are written and smoke-tested, not trained: reach18 driving
+stage 40, 418 of 520 turns made at the first tolerance (0.6 rad).
