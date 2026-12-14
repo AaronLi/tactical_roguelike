@@ -996,3 +996,8 @@ reach17 (stage 39, the general gun, well=0.35, 150 min from reach15), measured 2
 KV-47 / each walker its own gun, reached within 6 cm: rifle chest 100 / 99%, belt 98 / 93%, magazine well 100 / 94% (reach16 56%), door's handle 83 / 85% (reach15 98%);
 pistol chest 100 / 99%, belt 94 / 97%, well 100 / 96%, handle 92 / 90%, holster 97%. Hand back on the gun 99-100%; no falls.
 Not snapshotted; reach15 stays the reach expert for the old gun. Next round: the handle asked more often again.
+
+run7 (stage 37, the general gun, 60 min from run6), measured 2026-12-13 (runs/run7_measure.txt): passes; snapshot runs/run7_guns, models/run7.pt, tag expert-gait-run7.
+Unarmed: 0.8 -> 0.79, 1.5 -> 1.55, 2.0 -> 2.01 (18% in the air), 2.5 -> 2.55 (27%), 3.0 -> 3.02 (31%), no falls.
+KV-47 carried: 2.56 (21%), 2.95 (25%); each its own rifle 2.55, 2.93; pistol 2.51, 2.87; no falls of 48 in 10 s.
+chain31: armed6 (from armed5, 120 min), reach18 (from reach17, well=0.25, 120 min): the two that missed, trained again.
