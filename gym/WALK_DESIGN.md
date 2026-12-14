@@ -991,3 +991,8 @@ armed5 (stage 38, the general gun, 150 min from armed4), measured 2026-12-13 (ru
 Cover, clear to shoot, KV-47 / each walker its own gun: corner open right 93 / 94%, open left 88 / 87% (the mark 90), low wall 95 / 92%; seen hidden 3-4%; no falls.
 Told 0.8: rifle 0.78-0.79, pistol 0.80, falls 0-0.12 a walker in 12 s. Told 1.2: 1.13-1.16, falls 0.44-0.81 (armed3 2.0-4.0). Standing, shot asked, hits: KV-47 86%, own guns 75%, pistol 54%.
 Not snapshotted; to be trained again after reach17 and run7 (the tools: GUN=kv47 / GUN=vary, bodygym/gunset.py).
+
+reach17 (stage 39, the general gun, well=0.35, 150 min from reach15), measured 2026-12-13 (runs/reach17_measure.txt): not passed, by the door's handle.
+KV-47 / each walker its own gun, reached within 6 cm: rifle chest 100 / 99%, belt 98 / 93%, magazine well 100 / 94% (reach16 56%), door's handle 83 / 85% (reach15 98%);
+pistol chest 100 / 99%, belt 94 / 97%, well 100 / 96%, handle 92 / 90%, holster 97%. Hand back on the gun 99-100%; no falls.
+Not snapshotted; reach15 stays the reach expert for the old gun. Next round: the handle asked more often again.
