@@ -696,7 +696,7 @@ class WalkGpuEnv:
         self.pistol = torch.zeros(n, dtype=torch.bool, device=dv)  # (of the armed: a pistol in the right hand alone, not the rifle in both)
         self.blur = z(2); self.sigma = z()
         self.pick = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_p = z(3); self.pick_hand = z(); self.tpick = torch.full((n,), 120, dtype=L_, device=dv); self.pick_near = torch.zeros(n, dtype=L_, device=dv)
-        self.cov_kind = torch.zeros(n, dtype=L_, device=dv); self.cov_side = z(); self.cov_edge = z(); self.cov_d = z(); self.cov_top = z(); self.cov_o = z(3); self.cov_f = z(3); self.cov_T = z(3); self.cov_n = z(2)
+        self.cov_kind = torch.zeros(n, dtype=L_, device=dv); self.cov_side = z(); self.cov_edge = z(); self.cov_d = z(); self.cov_top = z(); self.cov_o = z(3); self.cov_f = z(3); self.cov_T = z(3); self.cov_n = z(2); self.cov_low = z()
         self.td_t = torch.full((n, 2), 600.0, device=dv); self.down_prev = torch.ones(n, 2, device=dv); self.fly_ema = z()  # (the run: decisions since each foot last came down, the feet down last decision, the share of the last second in the air)
         self.hand_off = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_expo = z(); self.cov_set = torch.zeros(n, dtype=torch.bool, device=dv); self.cov_since = torch.zeros(n, dtype=L_, device=dv); self.cov_pen = z(); self.cov_x = z(); self.cov_gap = z(); self.cov_clear = torch.ones(n, dtype=torch.bool, device=dv); self.cov_log = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self.pick_body = torch.zeros(n, dtype=torch.bool, device=dv); self.pick_off = z(3); self.pick_anchor = torch.zeros(n, dtype=L_, device=dv); self.reach_n = 0; self.reach_ok = 0; self.reach_r = REACH_R0; self.reach_cn = 0; self.reach_cok = 0; self.reach_ra = 0.15; self.reach_an = 0; self.reach_aok = 0; self.reach_can = 0; self.reach_caok = 0; self.pick_dprev = z(); self.pick_prev = torch.zeros(n, dtype=torch.bool, device=dv); self.reach_latch = z(); self.draw_back = torch.zeros(n, dtype=torch.bool, device=dv); self.draw_gprev = z(); self.draw_prog = z()
@@ -1053,6 +1053,7 @@ class WalkGpuEnv:
         self.cov_kind[idx] = kind; self.cov_side[idx] = side; self.cov_edge[idx] = side * (0.22 + 0.08 * self._rand(k)); self.cov_d[idx] = 0.4 + 0.5 * self._rand(k)
         self.cov_top[idx] = 1.3 + 0.2 * self._rand(k); self.cov_o[idx] = o; self.cov_f[idx] = f
         self.cov_T[idx] = self.qpos[idx, 0:3] + torch.tensor([0.0, 0.35, 0.0], device=self.dev) + a * (6 + 14 * self._rand(k))[:, None]
+        self.cov_low[idx] = (self._rand(k) < self.st.get('cornerlow', 0.0)).float() * (0.5 + 0.5 * self._rand(k))  # (cornerlow: this share of the covers, a corner peeked from a crouch: 0.5-1.0 told hidden and out. armed6 told so: clear to shoot 87% at 1.0, 93% at 0.6, 98% as trained)
         self.cov_n[idx] = (self._rand(k, 2) * 2 - 1) * 0.15; self.taim[idx] = (240 + 240 * self._rand(k)).long()  # (the threat stays 4-8 s)
         if self.st.get('post'):
             self.cov_edge[idx] = side * (0.20 + 0.15 * self._rand(k)); self.cov_d[idx] = torch.where(self.pistol[idx], 0.5 + 0.4 * self._rand(k), 0.9 + 0.4 * self._rand(k))
@@ -1103,7 +1104,8 @@ class WalkGpuEnv:
         self.depth = torch.where(low, ((H_WALK - pel) / H_DEEP).clamp(0, 1), self.depth)
         if self.st.get('post'):
             self.lean = torch.where(corner & w, self.cov_side * (0.9 + self.cov_n[:, 0]).clamp(0.75, 1.0), self.lean)
-            self.depth = torch.where(corner, torch.where(w, (POST['squat'] + self.cov_n[:, 1] * 0.5).clamp(0.24, 0.40), torch.zeros_like(self.depth)), self.depth)  # (the place to stand, as the walk's commands; the aim on the threat)
+            self.depth = torch.where(corner, torch.where(w, (POST['squat'] + self.cov_n[:, 1] * 0.5).clamp(0.24, 0.40), torch.zeros_like(self.depth)), self.depth)
+            self.depth = torch.where(corner & (self.cov_low > 0), self.cov_low, self.depth)  # (the place to stand, as the walk's commands; the aim on the threat)
             f = self.cov_f; r = torch.stack([-f[:, 2], torch.zeros(self.n, device=self.dev), f[:, 0]], -1)
             pt = self.cov_o + r * ((w & corner).float() * (self.cov_edge + self.cov_side * self._post_out()))[:, None]
             yaw, yq = self._heading(); e = qrot(qconj(yq), (pt - self.qpos[:, 0:3]) * torch.tensor([1.0, 0.0, 1.0], device=self.dev))
@@ -1924,13 +1926,14 @@ class WalkGpuEnv:
             nk = self.bid['neck']; _, yq = self._heading(); iy = qconj(yq)
             eye = self.xpos[:, nk] + 0.19 * qrot(self.xquat[:, nk], self.ey.expand(n, 3))
             sp = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]); mv = torch.stack([self.cmd[:, 1], torch.zeros_like(sp), -self.cmd[:, 0]], -1)
-            aimed = self.armed & (self.ready if self.st.get('lookpath') else True); mv = torch.where((sp > 0.2)[:, None], mv, self.enz.expand(n, 3))  # (lookpath: a gun carried or at the low ready is told no aim: the head to the way it goes, as the unarmed's; run7's looked 4-6 degrees up over a chest 10-18 down, the unarmed 7-10 down)
+            aimed = self.armed & (self.ready if self.st.get('lookpath') else True); mv = torch.where((sp > 0.2)[:, None], mv, self.enz.expand(n, 3)); ld_ = math.tan(self.st.get('lookdown', 0.0)); mv = mv + ld_ * torch.stack([torch.zeros_like(sp), -torch.where(sp > 0.2, sp, torch.ones_like(sp)), torch.zeros_like(sp)], -1) * float(bool(self.st.get('lookpath')))  # (lookpath: a gun carried or at the low ready is told no aim: the head to the way it goes, as the unarmed's; run7's looked 4-6 degrees up over a chest 10-18 down, the unarmed 7-10 down)
             th = torch.where(pw[:, None], qrot(iy, self.pick_p - eye), torch.where(aimed[:, None], qrot(iy, self.aimw), mv))  # (in the heading frame)
             on = (pw | self.armed | ((sp > 0.2) & (self.still < 0.5))).float()
             ya = torch.atan2(th[:, 0], -th[:, 2]).clamp(-LOOK_YAW, LOOK_YAW); pi_ = torch.atan2(th[:, 1], torch.hypot(th[:, 0], th[:, 2]).clamp_min(1e-6)).clamp(-LOOK_PITCH, LOOK_PITCH)
             tw = qrot(yq, torch.stack([ya.sin() * pi_.cos(), pi_.sin(), -ya.cos() * pi_.cos()], -1))
             la = torch.acos((qrot(self.xquat[:, nk], self.enz.expand(n, 3)) * tw).sum(-1).clamp(-1, 1))
             r_pick = r_pick + LOOK * on * (0.7 * torch.exp(-la ** 2 / 0.09) + 0.3 * (1 - la / 1.5).clamp_min(0))
+            r_pick = r_pick - self.st.get('looksharp', 0.0) * (self.armed & ~aimed & ~pw).float() * la.clamp(max=1.0)  # (run8: lookpath alone left the head 6 degrees up at a walk, 2 at a run, the bonus near flat within 10 degrees of its target: looksharp a cost per radian off, lookdown the target that far under the way told)
             self.look_deg = float((la * on).sum() / on.sum().clamp_min(1)) * 57.3
             if self.st.get('shoot'): r_pick = r_pick + UNARMED * (~self.armed).float()
             self.pick_got = torch.zeros(n, device=dv)

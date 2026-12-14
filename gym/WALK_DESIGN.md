@@ -1054,3 +1054,14 @@ A corner peeked from a crouch (2026-12-14): the stage tells 0 hidden and 0.24-0.
 KV-47): 0.6: seen hidden 3%, clear to shoot 93%, the pelvis 0.72 / 0.82 m; 1.0: 4%, 87%, 0.60 / 0.64 m; as trained 3%, 98%, 0.93 / 0.92; no falls.
 walkvideo --patrol DIST:SPEED:SIDE:CROUCH holds that crouch behind the corner and out: at 1.0 its 30 shots take 7.1 s (4.2 standing). Next armed
 round: a share of the corners told a deep crouch, to bring clear to shoot over 90%.
+
+run8 measured 2026-12-14 (runs/run8_measure.txt): the head not mended, not kept (run7 stays the gait expert). A rifle carried, the head's pitch forward:
+0.8 and 1.2 m/s -6 degrees (run7 -3, -5), 2.5 m/s -2 (-1), 3.0 m/s 0 (-2); the chest 16-18 forward at a walk (the same), 5 at a run (run7 11); speeds
+0.79 / 1.20 / 2.50 / 2.89, air 20-24%, no falls; unarmed 3.0 told 2.86 (run7 3.02). The look bonus is near flat within 10 degrees of its target. For the
+next gait round: looksharp (a cost per radian off, the armed not aimed) and lookdown (the target that far under the way told). For the next armed
+round: cornerlow (a share of the covers, a corner peeked from a crouch of 0.5-1.0).
+Guns, measured in clips with the current experts: the KV-47 at a 7.62x39's 7.5 N s (the model's rifle is 4.0): 30 shots crouched at a corner in 9.5 s
+(6.1 at 4.0), no fall. GUN=gm6 (the game's GM6 Lynx: 11.5 kg, a bullpup, the magazine behind the grip; 36 N s a guess, a braked .50): armed6 stands and
+shoots it, the muzzle thrown 10-15 degrees and the gun sagging 30; reach19 reloads it left-handed at 5 kg (7 points, 3.3 s) and not at 11.5 kg (the
+right arm alone does not hold it). Asked for: its reload with the right hand, the left holding the gun: the rifle is a part of the right hand; a gun
+of its own held by switched grips and a right hand's reach while armed are to be built and trained.
