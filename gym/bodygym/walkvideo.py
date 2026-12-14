@@ -66,6 +66,8 @@ ap.add_argument('--reload', type=int, default=0, help="1, with --arms and --pick
 ap.add_argument('--holstered', type=int, default=0, help="1, with --arms and --picks: a pistol panel starts with the pistol in its holster (drawn at the panel's first R:P point) and the hands empty; a right hand's request there by an unarmed walker, reached, puts the pistol in the hand (the draw: the env's _take), and by an armed one leaves it in the holster (the env's arm none)")
 ap.add_argument('--carried', type=int, default=0, help="1, with --arms: the gun carried lowered throughout, no shot asked for (the gait expert's armed: the env's carry)")
 ap.add_argument('--reach-r', type=float, default=0.08, help='--reload: the palm within this of a point (m), a fifth of a second, counts as reached')
+ap.add_argument('--bezier', type=float, default=0.0, help="--reload: seconds; the leg from the last point on the chest to the gun's point after it is a curve the asked point moves along in that time (eased), not a jump")
+ap.add_argument('--bezier-ctl', default='0.10:-0.06:-0.10:-0.04', help='--bezier: how far the curve leaves the chest point upward (m), and where it comes to the gun point from: right:up:ahead of it (m)')
 ap.add_argument('--w', type=int, default=480)
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
@@ -294,6 +296,19 @@ with torch.no_grad():
                 if k < len(picks[i]) and RL['nxt'][i] <= t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
                     RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1), round(float(env.pick_d[i]) * 100, 1))); RL['seq'][i] += 1
                     if RL['seq'][i] < len(picks[i]): rl_ask(i); obs = env._observe(noise=False)  # (the next at once: the hand does not start back to the gun between)
+        if picks and a.reload and a.bezier > 0:  # (the leg from the last point on the chest to the first on the gun after it: the point asked moves along a curve)
+            for i in range(K):
+                k = RL['seq'][i]
+                if 0 < k < len(picks[i]) and picks[i][k][1] == 'G' and picks[i][k - 1][1] == 'C' and bool(env.pick[i]):
+                    t0 = RL.setdefault('bz', {}).setdefault((i, k), t); u = min(1.0, (t - t0) * DT / a.bezier); u = u * u * (3 - 2 * u)
+                    v3 = lambda h, d=(0.0, 0.0, 0.0): torch.tensor([float(h[2]) + d[0], float(h[3]) + d[1], -float(h[4]) - d[2]], device='cuda')
+                    cb = env.bid['chest']; gb_ = int(env.gun); cq, cx, gq, gx = env.xquat[i, cb], env.xpos[i, cb], env.xquat[i, gb_], env.xpos[i, gb_]
+                    ing = lambda o: qrot(qconj(gq)[None], (cx + qrot(cq[None], o[None])[0] - gx)[None])[0]  # (a point of the chest's frame, in the gun's)
+                    BZ = [float(x) for x in a.bezier_ctl.split(':')]
+                    p0 = ing(v3(picks[i][k - 1])); p1 = ing(v3(picks[i][k - 1], (0.0, BZ[0], 0.0))); p3 = v3(picks[i][k]); p2 = v3(picks[i][k], (BZ[1], BZ[2], BZ[3]))
+                    env.pick_anchor[i] = 2; env.pick_off[i] = (1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u * u * p2 + u ** 3 * p3
+                    if u < 1: env.pick_near[i] = 0; RL['due'][i] = max(RL['due'][i], t + 90); env.tpick[i] = max(int(env.tpick[i]), 120)
+                    RL.setdefault('bzp', []).append((t // 2, i, (gx + qrot(gq[None], env.pick_off[i][None])[0]).tolist()))
         if picks:
             for i in range(K): GOT[i] += int(env.pick_got[i])
             if t % 2 == 0: PK.append((env.pick.cpu().numpy().copy(), env.pick_p.cpu().numpy().copy()))
