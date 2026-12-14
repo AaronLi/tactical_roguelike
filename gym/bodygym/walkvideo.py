@@ -375,7 +375,7 @@ def rl_idx(i):  # (a reload's points: the first chest point is the pouch, the we
 def rl_lab(f, i):
     if not a.reload or f < 30: return ''
     k = sum(1 for e in RL['ev'][i] if e[0] <= f); ig, ii = rl_idx(i)
-    if G == 'kv47' and arms[i][0] == 'rifle' and len(picks[i]) >= 8: return '  ' + ('to the magazine' if k == 0 else 'rocking it out' if k == 1 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii - 1 else 'front lip hooked' if k == ii - 1 else 'rocking it in' if k == ii else 'to the handle' if k < len(picks[i]) - 1 else 'racking' if k < len(picks[i]) else 'done')
+    if G == 'kv47' and arms[i][0] == 'rifle' and len(picks[i]) >= 7: return '  ' + ('to the magazine' if k == 0 else 'rocking it out' if k == 1 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii - 1 else 'front lip hooked' if k == ii - 1 else 'rocking it in' if k == ii else 'to the handle' if k < len(picks[i]) - 1 else 'racking' if k < len(picks[i]) else 'done')
     return '  ' + ('magazine out' if k == 0 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii else 'magazine in' if k == ii else 'racking' if k < len(picks[i]) else 'done')
 def lab(f, i):
     c, dp, ln, wn, sg_, rd_ = LIVE[min(f, len(LIVE) - 1)]
@@ -422,7 +422,7 @@ for f, q in enumerate(qs):
             def mag(cen, mat, col):
                 sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half_, cen, mat.flatten(), np.array(col, dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.4
-            if G == 'kv47' and not pis_ and len(picks[i]) >= 8:  # (the KV-47's own magazine and bolt: rocked out about its front lip, dropped; the new one hooked by the lip and rocked in; the handle pulled back with the hand)
+            if G == 'kv47' and not pis_ and len(picks[i]) >= 7:  # (the KV-47's own magazine and bolt: rocked out about its front lip, dropped; the new one hooked by the lip and rocked in; the handle pulled back with the hand)
                 ig, ii = rl_idx(i); n_ = len(picks[i]); gp_ = d.xpos[gb]; hg = gm.T @ (d.xpos[hb_] - gp_); ROCK, LIP, CEN = math.radians(28), np.array([0.0, -0.012, -0.158]), np.array([0.0, -0.12, -0.235])
                 def part(key, org, R, tint=None):
                     for k_, p_ in enumerate(KVP):
