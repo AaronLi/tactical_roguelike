@@ -445,7 +445,14 @@ for f, q in enumerate(qs):
                 sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([0.022, 0.07, 0.045]), pp_, cm_.flatten(), np.array([0.35, 0.33, 0.25, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
                 if f < ev[ig]: part('_mag_', pp_ + cm_ @ np.array([0.0, 0.06, 0.0]) - cm_ @ CEN, cm_)
-                elif f < ev[ii - 1]: part('_mag_', d.xpos[hb_] - hm @ CEN, hm)
+                elif f < ev[ii - 1]:  # (carried: it turns from how it stood in the pouch to how it hooks on, by how far the hand has come, and comes off the palm onto the lip at the last; the hand's own turn is not asked for and not shown)
+                    of_, Rf_ = rocked(1.0); grip = of_ + Rf_ @ CEN; dd = float(np.linalg.norm(d.xpos[hb_] - grip)); d0 = RL.setdefault('d0', {}).setdefault(i, max(dd, 0.06))
+                    sp = float(np.clip(1.0 - (dd - 0.05) / max(d0 - 0.05, 1e-3), 0.0, 1.0)); sp = sp * sp * (3 - 2 * sp)
+                    qa, qb = np.zeros(4), np.zeros(4); mujoco.mju_mat2Quat(qa, cm_.flatten()); mujoco.mju_mat2Quat(qb, Rf_.flatten())
+                    if float(qa @ qb) < 0: qb = -qb
+                    th_ = math.acos(min(1.0, float(qa @ qb))); qm = ((math.sin((1 - sp) * th_) * qa + math.sin(sp * th_) * qb) / math.sin(th_)) if th_ > 1e-4 else qb
+                    Rm = np.zeros(9); mujoco.mju_quat2Mat(Rm, qm / np.linalg.norm(qm)); Rm = Rm.reshape(3, 3); w_ = sp ** 3
+                    part('_mag_', (1 - w_) * (d.xpos[hb_] - Rm @ CEN) + w_ * of_, Rm)
                 elif f < ev[ii]: o_, R_ = rocked(1.0 - went(ii - 1)); part('_mag_', o_, R_)
                 else: part('_mag_', gp_, gm)
                 back = KV47['travel'] * (went(n_ - 2) if ev[n_ - 2] <= f < ev[n_ - 1] else max(0.0, 1.0 - (f - ev[n_ - 1]) / 2.0) if f >= ev[n_ - 1] else 0.0)  # (let go: it runs home)
