@@ -1,5 +1,5 @@
 // The game's gun, assembled by the game's own assembler from the baked parts, written as OBJ files for the gym's clips
-// (one per colour, the magazine's apart, in the gun's frame: x right, y up, -z ahead, the origin the receiver's rear on the bore line).
+// (one per colour, the magazine's and the bolt carrier's with its handle apart, in the gun's frame: x right, y up, -z ahead, the origin the receiver's rear on the bore line).
 //   node gym/gun_obj.mjs ak gym/mujoco/guns
 import fs from 'node:fs'; import path from 'node:path';
 import { loadGameWithModels } from '../tools/model_env.mjs';
@@ -10,7 +10,7 @@ if (!asm || asm.approx) throw new Error('not assembled: ' + (asm && asm.approx))
 const root = asm.group || asm.scene || asm.object || asm; root.updateMatrixWorld(true);
 const by = {};
 root.traverse((o) => {
-  if (!o.isMesh || !o.visible) return; const g = o.geometry, p = g.attributes.position, e = o.matrixWorld.elements, mt = Array.isArray(o.material) ? o.material[0] : o.material; let q = o, mag = false; while (q) { if (q.name === 'part_mag') mag = true; q = q.parent; } const nm = (mag ? 'mag_' : 'gun_') + (mt.color ? mt.color.getHexString() : '333333');
+  if (!o.isMesh || !o.visible) return; const g = o.geometry, p = g.attributes.position, e = o.matrixWorld.elements, mt = Array.isArray(o.material) ? o.material[0] : o.material; let q = o, grp = 'gun_'; while (q) { if (q.name === 'part_mag') grp = 'mag_'; if (q.name === 'part_carrier' || q.name === 'part_handle') grp = 'bolt_'; q = q.parent; } const nm = grp + (mt.color ? mt.color.getHexString() : '333333');
   const B = by[nm] = by[nm] || { v: [], f: [], hex: mt.color ? mt.color.getHexString() : '333333' };
   const base = B.v.length;
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); B.v.push([e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]]); }

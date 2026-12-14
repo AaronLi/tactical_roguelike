@@ -7,7 +7,7 @@
    0.231,
    0.216
   ],
-  "tris": 2890
+  "tris": 2610
  },
  {
   "file": "ak_gun_a7adb4.obj",
@@ -17,7 +17,7 @@
    0.678,
    0.706
   ],
-  "tris": 1156
+  "tris": 900
  },
  {
   "file": "ak_gun_252a32.obj",
@@ -37,7 +37,7 @@
    0.275,
    0.302
   ],
-  "tris": 268
+  "tris": 92
  },
  {
   "file": "ak_gun_8b4023.obj",
@@ -60,14 +60,44 @@
   "tris": 56
  },
  {
-  "file": "ak_gun_25272b.obj",
-  "material": "gun_25272b",
+  "file": "ak_bolt_25272b.obj",
+  "material": "bolt_25272b",
   "rgb": [
    0.145,
    0.153,
    0.169
   ],
   "tris": 236
+ },
+ {
+  "file": "ak_bolt_41464d.obj",
+  "material": "bolt_41464d",
+  "rgb": [
+   0.255,
+   0.275,
+   0.302
+  ],
+  "tris": 176
+ },
+ {
+  "file": "ak_bolt_a7adb4.obj",
+  "material": "bolt_a7adb4",
+  "rgb": [
+   0.655,
+   0.678,
+   0.706
+  ],
+  "tris": 256
+ },
+ {
+  "file": "ak_bolt_3b3b37.obj",
+  "material": "bolt_3b3b37",
+  "rgb": [
+   0.231,
+   0.231,
+   0.216
+  ],
+  "tris": 280
  },
  {
   "file": "ak_mag_3b3b37.obj",

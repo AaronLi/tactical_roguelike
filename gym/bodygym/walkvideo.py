@@ -18,7 +18,7 @@ import mujoco
 import numpy as np
 import torch
 
-from .walkgpu import WalkGpuEnv, DT, STAGES, RMAG, PMAG
+from .walkgpu import WalkGpuEnv, DT, STAGES, RMAG, PMAG, KV47
 from .terrain import KINDS
 from .walkppo import Agent
 from .mjgpu import qrot, qconj
@@ -111,7 +111,7 @@ if a.scene:
     ST_R = env.st; ST_G = dict(STAGES[sG['stage']], covshare=0.0); SC = dict(ph=0, t1=0, shots=[0] * K, drawn=[None] * K, first=[None] * K)
 if env.st.get('getup'): env.plevel[:] = 1.0; env.hold = True  # (getting up: no lift)
 obs = env.reset()
-env.pick_auto = False; PK = []; GOT = [0] * K; RL = dict(seq=[0] * K, nxt=[60] * K, due=[0] * K, ev=[[] for _ in range(K)], rel=[None] * K)
+env.pick_auto = False; PK = []; GOT = [0] * K; RL = dict(seq=[0] * K, nxt=[60] * K, due=[0] * K, ev=[[] for _ in range(K)], rel=[None] * K, hg=[{} for _ in range(K)])
 if a.reload: env.reach_r = 0.08
 # (facing -z, the camera's right; told a fixed speed, no turning)
 YAWS = torch.tensor([float(x) * math.pi / 180 for x in a.yaws.split(',')] if a.yaws else [0.0] * K, device='cuda')
@@ -324,8 +324,8 @@ assert GUNBOX in xml  # (the rifle drawn whole: the env's is its middle 40 cm; t
 SB = (0.085, 0.165, 0.11, -0.43) if G == 'kv47' else (0.04, 0.115, 0.165, -0.485)  # (the KV-47: its butt 25 cm behind the origin, its muzzle 54 cm ahead)
 xml = xml.replace(GUNBOX, GUNBOX + f'<geom type="box" size="0.016 0.035 {SB[0]}" pos="0 -0.015 {SB[1]}" mass="0.001" contype="0" conaffinity="0"/><geom type="box" size="0.009 0.009 {SB[2]}" pos="0 0.012 {SB[3]}" mass="0.001" contype="0" conaffinity="0"/>', 1)
 if G == 'kv47':  # (the game's own KV-47, its default build: gym/gun_obj.mjs writes it from the baked parts; the magazine left out of a reload's clip, drawn by hand there)
-    import json; gd = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'guns'); parts = [p for p in json.load(open(os.path.join(gd, 'ak.json'))) if not (a.reload and '_mag_' in p['file'])]
-    xml = xml.replace(old_gun := xml[xml.index(GUNBOX):xml.index('<site name="support"')], GUNBOX + ''.join(f'<geom type="mesh" mesh="kv{k}" rgba="{p["rgb"][0]} {p["rgb"][1]} {p["rgb"][2]} 1" mass="0.001" contype="0" conaffinity="0"/>' for k, p in enumerate(parts)), 1)
+    import json; gd = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'guns'); parts = [p for p in json.load(open(os.path.join(gd, 'ak.json'))) ]; KVP = parts; fixed = lambda p: not (a.reload and ('_mag_' in p['file'] or '_bolt_' in p['file']))  # (a reload's clip moves the magazine and the bolt itself)
+    xml = xml.replace(old_gun := xml[xml.index(GUNBOX):xml.index('<site name="support"')], GUNBOX + ''.join(f'<geom type="mesh" mesh="kv{k}" rgba="{p["rgb"][0]} {p["rgb"][1]} {p["rgb"][2]} 1" mass="0.001" contype="0" conaffinity="0"/>' for k, p in enumerate(parts) if fixed(p)), 1)
     assert xml.count('<worldbody>') == 1; xml = xml.replace('<worldbody>', '<asset>' + ''.join(f'<mesh name="kv{k}" file="{os.path.join(gd, p["file"]).replace(os.sep, "/")}" inertia="shell"/>' for k, p in enumerate(parts)) + '</asset><worldbody>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
@@ -353,6 +353,7 @@ def rl_idx(i):  # (a reload's points: the first chest point is the pouch, the we
 def rl_lab(f, i):
     if not a.reload or f < 30: return ''
     k = sum(1 for e in RL['ev'][i] if e[0] <= f); ig, ii = rl_idx(i)
+    if G == 'kv47' and arms[i][0] == 'rifle' and len(picks[i]) >= 8: return '  ' + ('to the magazine' if k == 0 else 'rocking it out' if k == 1 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii - 1 else 'front lip hooked' if k == ii - 1 else 'rocking it in' if k == ii else 'to the handle' if k < len(picks[i]) - 1 else 'racking' if k < len(picks[i]) else 'done')
     return '  ' + ('magazine out' if k == 0 else 'to the pouch' if k <= ig else 'pulling it out' if k < ii else 'magazine in' if k == ii else 'racking' if k < len(picks[i]) else 'done')
 def lab(f, i):
     c, dp, ln, wn, sg_, rd_ = LIVE[min(f, len(LIVE) - 1)]
@@ -399,10 +400,42 @@ for f, q in enumerate(qs):
             def mag(cen, mat, col):
                 sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
                 mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half_, cen, mat.flatten(), np.array(col, dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR; g.emission = 0.4
+            if G == 'kv47' and not pis_ and len(picks[i]) >= 8:  # (the KV-47's own magazine and bolt: rocked out about its front lip, dropped; the new one hooked by the lip and rocked in; the handle pulled back with the hand)
+                ig, ii = rl_idx(i); n_ = len(picks[i]); gp_ = d.xpos[gb]; hg = gm.T @ (d.xpos[hb_] - gp_); ROCK, LIP, CEN = math.radians(28), np.array([0.0, -0.012, -0.158]), np.array([0.0, -0.12, -0.235])
+                def part(key, org, R, tint=None):
+                    for k_, p_ in enumerate(KVP):
+                        if key not in p_['file']: continue
+                        mi = m.mesh(f'kv{k_}').id; q_ = np.zeros(9); mujoco.mju_quat2Mat(q_, m.mesh_quat[mi]); sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+                        mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_MESH, np.zeros(3), org + R @ m.mesh_pos[mi], (R @ q_.reshape(3, 3)).flatten(), np.array(list(tint or p_['rgb']) + [1], dtype=np.float32)); g.dataid = 2 * mi; g.category = mujoco.mjtCatBit.mjCAT_DECOR
+                def rocked(s_):  # (in the gun, turned s_ of the way out about the front lip)
+                    c, s2 = math.cos(ROCK * s_), math.sin(ROCK * s_); Rx = np.array([[1, 0, 0], [0, c, -s2], [0, s2, c]]); return gp_ + gm @ (LIP - Rx @ LIP), gm @ Rx
+                went = lambda k_: float(np.clip(np.linalg.norm(hg - RL['hg'][i][k_]) / 0.08, 0, 1)) if k_ in RL['hg'][i] else 0.0
+                for k_ in range(n_):
+                    if f >= ev[k_] and k_ not in RL['hg'][i]: RL['hg'][i][k_] = hg.copy()
+                OLDC = [0.75, 0.3, 0.12]
+                if f < ev[0]: part('_mag_', gp_, gm, OLDC)
+                elif f < ev[1]: o_, R_ = rocked(went(0)); part('_mag_', o_, R_, OLDC); RL['rel'][i] = (o_.copy(), R_.copy(), f)
+                elif RL['rel'][i] is not None:
+                    o_, R_, f0 = RL['rel'][i]; tau = (f - f0) / 30.0; drop = min(4.9 * tau * tau, max(0.0, (o_ + R_ @ CEN)[1] - 0.02))
+                    if drop < (o_ + R_ @ CEN)[1] - 0.021: part('_mag_', o_ - np.array([0, drop, 0]), R_, OLDC)
+                    else: Rf = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]]); part('_mag_', np.array([(o_ + R_ @ CEN)[0], 0.02, (o_ + R_ @ CEN)[2]]) - Rf @ CEN, Rf, OLDC)  # (on the floor, on its side)
+                hp_ = picks[i][ig]; cb_ = m.body('chest').id; cm_ = d.xmat[cb_].reshape(3, 3); pp_ = d.xpos[cb_] + cm_ @ np.array([float(hp_[2]), float(hp_[3]) - 0.05, -float(hp_[4]) + 0.03])
+                sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+                mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, np.array([0.022, 0.07, 0.045]), pp_, cm_.flatten(), np.array([0.35, 0.33, 0.25, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
+                if f < ev[ig]: part('_mag_', pp_ + cm_ @ np.array([0.0, 0.06, 0.0]) - cm_ @ CEN, cm_)
+                elif f < ev[ii - 1]: part('_mag_', d.xpos[hb_] - hm @ CEN, hm)
+                elif f < ev[ii]: o_, R_ = rocked(1.0 - went(ii - 1)); part('_mag_', o_, R_)
+                else: part('_mag_', gp_, gm)
+                back = KV47['travel'] * (went(n_ - 2) if ev[n_ - 2] <= f < ev[n_ - 1] else max(0.0, 1.0 - (f - ev[n_ - 1]) / 2.0) if f >= ev[n_ - 1] else 0.0)  # (let go: it runs home)
+                part('_bolt_', gp_ + gm @ np.array([0.0, 0.0, back]), gm)
+                continue_ = True
+            else: continue_ = False
             OLD, NEW = [0.9, 0.35, 0.1, 1], [0.2, 0.8, 0.35, 1]
-            if f < ev[0]: mag(well, gm, OLD); RL['rel'][i] = (well.copy(), gm.copy())  # (let go at the well: it falls from the gun)
-            elif RL['rel'][i] is not None:
+            if continue_: pass
+            elif f < ev[0]: mag(well, gm, OLD); RL['rel'][i] = (well.copy(), gm.copy())  # (let go at the well: it falls from the gun)
+            elif RL['rel'][i] is not None and not continue_:
                 tau = (f - ev[0]) / 30.0; c_ = RL['rel'][i][0].copy(); c_[1] = max(0.02, c_[1] - 4.9 * tau * tau); mag(c_, RL['rel'][i][1] if c_[1] > 0.02 else np.array([[1.0, 0, 0], [0, 0, 1], [0, 1, 0]]), OLD)
+            if continue_: mag = lambda *a_: None  # (drawn above)
             ig, ii = rl_idx(i); hp_ = picks[i][ig]; cb_ = m.body('chest').id; cm_ = d.xmat[cb_].reshape(3, 3); pp_ = d.xpos[cb_] + cm_ @ np.array([float(hp_[2]), float(hp_[3]) - 0.05, -float(hp_[4]) + 0.03])
             sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1  # (the pouch on the chest, the new magazine standing in it)
             mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_BOX, half_ * np.array([1.6, 0.8, 1.4]), pp_, cm_.flatten(), np.array([0.35, 0.33, 0.25, 1], dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
