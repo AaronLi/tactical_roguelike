@@ -5,6 +5,7 @@
 A checkpoint of a general-gun stage is told the gun either way: fix(env, stage) after the env is made."""
 import os, torch
 from .walkgpu import STAGES, GUNS, KV47, PSUP
+GM6 = dict(butt=0.30, sup=0.36, mag=(0.0, -0.11, 0.075), back=0.32, kg=11.5)  # (back: the model's origin, its butt plate, behind the gym's)
 
 
 def fix(env, stage):
@@ -20,7 +21,9 @@ def fix(env, stage):
         r = lambda q: (GUNS[q][0] + (GUNS[q][1] - GUNS[q][0]) * torch.rand(n, generator=g)).to(dv)
         T['butt'] = r('butt'); T['sup'] = r('sup'); T['supy'] = r('supy'); T['mag'] = torch.stack([torch.zeros(n, device=dv), r('magy'), -r('magz')], -1)
         T['psup'] = torch.stack([torch.full((n,), PSUP[0], device=dv), r('psupy'), -r('psupz')], -1); T['grip'] = torch.stack([r('gripf'), r('gripd')], -1); T['sh'] = r('sight'); T['psh'] = r('psight')
-    else: raise SystemExit(f'GUN={name}: kv47 or vary')
+    elif name == 'gm6':  # (the game's GM6 Lynx, a bullpup: the grip 36 cm ahead of the butt plate, the magazine behind it; the butt told at the trained range's end, 2 cm short)
+        T['butt'][:] = GM6['butt']; T['sup'][:] = GM6['sup']; T['mag'][:] = torch.tensor(GM6['mag'], device=dv)
+    else: raise SystemExit(f'GUN={name}: kv47, gm6 or vary')
     fit = env._gunfit
 
     def pinned(idx):  # (a reset's own draw written over)

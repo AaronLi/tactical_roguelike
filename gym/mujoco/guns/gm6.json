@@ -1,0 +1,92 @@
+[
+ {
+  "file": "gm6_gun_25272b.obj",
+  "material": "gun_25272b",
+  "rgb": [
+   0.145,
+   0.153,
+   0.169
+  ],
+  "tris": 2480
+ },
+ {
+  "file": "gm6_gun_161616.obj",
+  "material": "gun_161616",
+  "rgb": [
+   0.086,
+   0.086,
+   0.086
+  ],
+  "tris": 184
+ },
+ {
+  "file": "gm6_gun_a7adb4.obj",
+  "material": "gun_a7adb4",
+  "rgb": [
+   0.655,
+   0.678,
+   0.706
+  ],
+  "tris": 448
+ },
+ {
+  "file": "gm6_gun_3a6a8a.obj",
+  "material": "gun_3a6a8a",
+  "rgb": [
+   0.227,
+   0.416,
+   0.541
+  ],
+  "tris": 128
+ },
+ {
+  "file": "gm6_gun_252a32.obj",
+  "material": "gun_252a32",
+  "rgb": [
+   0.145,
+   0.165,
+   0.196
+  ],
+  "tris": 120
+ },
+ {
+  "file": "gm6_bolt_a7adb4.obj",
+  "material": "bolt_a7adb4",
+  "rgb": [
+   0.655,
+   0.678,
+   0.706
+  ],
+  "tris": 64
+ },
+ {
+  "file": "gm6_bolt_25272b.obj",
+  "material": "bolt_25272b",
+  "rgb": [
+   0.145,
+   0.153,
+   0.169
+  ],
+  "tris": 168
+ },
+ {
+  "file": "gm6_mag_25272b.obj",
+  "material": "mag_25272b",
+  "rgb": [
+   0.145,
+   0.153,
+   0.169
+  ],
+  "tris": 64
+ },
+ {
+  "file": "gm6_mag_bb933d.obj",
+  "material": "mag_bb933d",
+  "rgb": [
+   0.733,
+   0.576,
+   0.239
+  ],
+  "tris": 132
+ }
+]
