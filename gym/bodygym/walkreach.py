@@ -13,7 +13,7 @@ s = torch.load(sys.argv[1], map_location='cuda', weights_only=False)
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm']); dv = 'cuda'
 KIND = ('chest pouch', 'belt pouch', 'magazine well', "door's handle", 'holster', 'about the gun', 'before the chest'); import os; RR = float(os.environ.get('REACH_R', 0.06)); n = 96; N = n * 2 * len(KIND)
-ST = s['stage'] if s['stage'] in (31, 33, 36, 39, 40) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = RR; env.reach_ra = RR; print('reached: the palm within', RR, 'm'); UN = '--unarmed' in sys.argv  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
+ST = s['stage'] if s['stage'] in (31, 33, 36, 39, 40) else 31; env = WalkGpuEnv(n=N, graphs=False, stage=ST, terrain=False); env.set_stage(ST, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False; env.reach_r = RR; env.reach_ra = RR; print('reached: the palm within', RR, 'm'); UN = '--unarmed' in sys.argv; TURN = '--turn' in sys.argv; env.turn_tol = float(os.environ.get('TURN_TOL', 0.26)); onpt = torch.zeros(N, dtype=torch.bool, device='cuda')  # (--turn: the left hand's reaches on the body or about the gun have a turn asked once on the point, 15-45 degrees, as stage 40 trains; reached means the point and the turn within TURN_TOL radians)  # (--unarmed: the same points asked of unarmed walkers, what the body can do)
 from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 torch.manual_seed(5); obs = env.reset(); idx = torch.arange(N, device=dv); kind = idx % len(KIND); pis = (idx // len(KIND)) % 2 == 1
 if not UN: env.arm(idx[~pis].tolist(), 'rifle'); env.arm(idx[pis].tolist(), 'pistol')
@@ -36,11 +36,12 @@ with torch.no_grad():
             off = torch.where((kind == 5)[:, None], lo + (hi - lo) * torch.rand(N, 3, device=dv), off); anchor = torch.where(kind == 5, 2, torch.where(kind == 6, 1, anchor))
             off = torch.where((kind == 6)[:, None], torch.stack([-0.30 + 0.55 * r3(), -0.10 + 0.45 * r3(), -0.15 - 0.30 * r3()], -1), off)
             env.ask_reach((kind < 3) | (kind >= 5), hand, anchor, off, secs=4); env.ask_reach(hol, hand, anchor, off, secs=5)
+            if TURN: env.pick_turn = env.pick_turn | (((kind < 3) | (kind >= 5)) & ~hol)
             th = -(0.2 + 0.8 * r3()); r = 0.35 + 0.25 * r3()
             env.ask_pick(kind == 3, hand, torch.stack([r * th.sin(), 0.9 + 0.25 * r3(), -r * th.cos()], -1), secs=4); obs = env._observe(noise=False)
         if WEAK: env.weaken(idx, WEAK[0], float(WEAK[1]))
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
-        fell |= done & info['fell']
+        fell |= done & info['fell']; onpt |= env.pick_rot
         if t >= 60:
             muz = torch.where(env.pick & env.holst, torch.rad2deg(env.hol_ang), muz)  # (the muzzle off straight down, the last of the request)
             g = (env.pick_got > 0) & ~got; tgot = torch.where(g, torch.full_like(tgot, (t - 60) * DT), tgot); got |= g
@@ -52,4 +53,4 @@ for w, wn in ((False, 'none' if UN else 'rifle'), (True, 'none' if UN else 'pist
     for k, kn in enumerate(KIND):
         m = (kind == k) & (pis == w)
         if k == 4 and (UN or not w): continue
-        print(f'{wn}, {kn:14s} | {100 * got[m].float().mean():3.0f}% | {float(tgot[m & got].median()) if bool((m & got).any()) else float("nan"):.1f} s | {100 * back[m].float().mean():3.0f}% | {float(aim[m].mean()) / max(na, 1):.0f} deg | {int(fell[m].sum())} of {int(m.sum())}' + (f' | the muzzle {float(muz[m].mean()):.0f} deg off down' if k == 4 else ''))
+        print(f'{wn}, {kn:14s} | {100 * got[m].float().mean():3.0f}% | {float(tgot[m & got].median()) if bool((m & got).any()) else float("nan"):.1f} s | {100 * back[m].float().mean():3.0f}% | {float(aim[m].mean()) / max(na, 1):.0f} deg | {int(fell[m].sum())} of {int(m.sum())}' + (f' | the muzzle {float(muz[m].mean()):.0f} deg off down' if k == 4 else '') + (f' | on the point, the turn asked {100 * onpt[m].float().mean():.0f}%' if TURN and k not in (3, 4) else ''))

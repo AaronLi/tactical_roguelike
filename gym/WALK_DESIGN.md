@@ -1065,3 +1065,13 @@ Guns, measured in clips with the current experts: the KV-47 at a 7.62x39's 7.5 N
 shoots it, the muzzle thrown 10-15 degrees and the gun sagging 30; reach19 reloads it left-handed at 5 kg (7 points, 3.3 s) and not at 11.5 kg (the
 right arm alone does not hold it). Asked for: its reload with the right hand, the left holding the gun: the rifle is a part of the right hand; a gun
 of its own held by switched grips and a right hand's reach while armed are to be built and trained.
+
+reach20 (stage 40 reachturn from reach19, 150 min, 824M steps, 92k steps/s, exit 0; runs/reach20_measure.txt): NOT kept, reach19 stays
+the reach expert. walkreach --turn (new: the left hand's reaches on the body or about the gun have a turn of 15-45 degrees asked once
+on the point, as the stage trains; TURN_TOL sets the tolerance, 0.26 rad by default): the point and the turn within 15 degrees 36-61%
+(KV-47 and vary alike), within 23 degrees 54-80%; on the point before the turn 78-100%. The plain reaches fell back: within 6 cm about
+the gun 94% rifle, 82% pistol (reach19 98, 97), the rest 96-100%; within 4 cm 48-100% (reach19 85-100): the rifle's magazine well 83%,
+about the gun 71% rifle, 48% pistol. Hand back 98-100%, no falls. The patrol's reload at 6 cm still goes through (all 7 points, 3.6 s).
+The turn's tolerance the training ended at is not logged (to add to the log line before the next try).
+Next try (after the other experts' round): from reach19 again, a smaller share of turns or a smaller turn first (15-25 degrees), the
+4 cm reaches kept in the mix by weight, longer.
