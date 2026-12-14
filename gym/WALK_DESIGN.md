@@ -1007,3 +1007,9 @@ armed6 (stage 38, the general gun, 120 min from armed5), measured 2026-12-13 (ru
 low wall 95 / 93%; seen of it while hidden 3-4%; no falls in 512 x 20 s. Speed: told 0.8 walks 0.80 with rifle and pistol, falls 0-0.02 a walker
 in 12 s; told 1.2 walks 1.15-1.18, falls 0.12-0.71 (still open). Standing shot hits: KV-47 91%, varied rifles 85%, pistol 76-79% (armed5 86 / 75 / 54).
 reach18 running behind it.
+
+reach18 (stage 39, the general gun, well=0.25, 120 min from reach17), measured 2026-12-13 (runs/reach18_measure.txt): kept as the reach expert
+(models/reach18.pt, tag expert-reach-reach18). Within 6 cm, KV-47 / varied guns: rifle chest 100 / 99, belt 100 / 97, well 100 / 100, door's handle
+99 / 99 (reach17 83 / 85); pistol chest 99 / 99, belt 94 / 96, well 94 / 94, handle 99 / 99, holster 93 / 93 (reach15 98: the one row down). Hand
+back on the gun 100%; no falls. KV-47 reload: all 10 points reached between 1.2 s and 3.3 s, no fall. With run7 and armed6 the general gun's three
+experts are all kept; the student is next.
