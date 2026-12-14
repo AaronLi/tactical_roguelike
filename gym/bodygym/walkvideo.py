@@ -290,14 +290,8 @@ with torch.no_grad():
         if covers:
             for i in range(K):
                 e = EXPO[i]; w_ = bool(WANT_IN[i]); e[0 if not w_ else 2] += float(env.cov_expo[i]); e[1 if not w_ else 3] += 1; e[4] += int(w_ and bool(env.cov_clear[i]))
-        if picks and a.reload:
-            for i in range(K):
-                k = RL['seq'][i]
-                if k < len(picks[i]) and RL['nxt'][i] <= t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
-                    RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1), round(float(env.pick_d[i]) * 100, 1))); RL['seq'][i] += 1
-                    if RL['seq'][i] < len(picks[i]): rl_ask(i); obs = env._observe(noise=False)  # (the next at once: the hand does not start back to the gun between)
-        if picks and a.reload and a.bezier > 0:  # (the leg from the last point on the chest to the first on the gun after it: the point asked moves along a curve)
-            for i in range(K):
+        def bz_step(i):  # (--bezier: the leg from the last point on the chest to the first on the gun after it: the point asked moves along a curve)
+            if True:
                 k = RL['seq'][i]
                 if 0 < k < len(picks[i]) and picks[i][k][1] == 'G' and picks[i][k - 1][1] == 'C' and bool(env.pick[i]):
                     t0 = RL.setdefault('bz', {}).setdefault((i, k), t); u = min(1.0, (t - t0) * DT / a.bezier); u = u * u * (3 - 2 * u)
@@ -308,7 +302,19 @@ with torch.no_grad():
                     p0 = ing(v3(picks[i][k - 1])); p1 = ing(v3(picks[i][k - 1], (0.0, BZ[0], 0.0))); p3 = v3(picks[i][k]); p2 = v3(picks[i][k], (BZ[1], BZ[2], BZ[3]))
                     env.pick_anchor[i] = 2; env.pick_off[i] = (1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u * u * p2 + u ** 3 * p3
                     if u < 1: env.pick_near[i] = 0; RL['due'][i] = max(RL['due'][i], t + 90); env.tpick[i] = max(int(env.tpick[i]), 120)
+                    env._body_pts()
                     RL.setdefault('bzp', []).append((t // 2, i, (gx + qrot(gq[None], env.pick_off[i][None])[0]).tolist()))
+        if picks and a.reload:
+            for i in range(K):
+                k = RL['seq'][i]
+                if k < len(picks[i]) and RL['nxt'][i] <= t and (bool(env.pick_got[i] > 0) or t >= RL['due'][i]):
+                    RL['ev'][i].append((t // 2, bool(env.pick_got[i] > 0), round(t * DT, 1), round(float(env.pick_d[i]) * 100, 1))); RL['seq'][i] += 1
+                    if RL['seq'][i] < len(picks[i]):
+                        rl_ask(i)
+                        if a.bezier > 0: bz_step(i)
+                        obs = env._observe(noise=False)  # (the next at once: the hand does not start back to the gun between)
+        if picks and a.reload and a.bezier > 0:
+            for i in range(K): bz_step(i)
         if picks:
             for i in range(K): GOT[i] += int(env.pick_got[i])
             if t % 2 == 0: PK.append((env.pick.cpu().numpy().copy(), env.pick_p.cpu().numpy().copy()))
