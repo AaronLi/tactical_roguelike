@@ -1088,3 +1088,19 @@ armed7 (stage 38 from armed6, cornerlow=0.4, 120 min, 738M steps; runs/armed7_me
 rest fell back: told 0.8 m/s with no shot asked 0.3-0.5 falls a walker in 12 s (armed6 0-0.02), told 1.2 goes 1.0-1.1 with 1.0-2.8 falls (armed6
 1.15-1.18, 0.1-0.7); the pistol's standing hits 55-57% (armed6 76-79), the rifle's 83-88% (85-91). The patrol's crouched peek: 18 shots in the 10 s
 it has (armed6 30 in 7.1 s). Next try: from armed6, a smaller share of low corners (0.2), and the shooting's and walking's shares held.
+
+chain35 / chain36 (2026-12-14/15): armed8 (stopped at 19.5 min on the user's word, gone on from its checkpoint as armed8b, 100 min), then reach21.
+armed8b (stage 38 from armed6, cornerlow=0.2; runs/armed8_measure.txt): kept as the armed expert (models/armed8.pt, tag expert-armed-armed8,
+runs/armed8_crouch). Clear to shoot at a corner from the deepest crouch 92 / 92% right / left (armed6 84 / 71), at 0.6 93 / 93, standing 92-95,
+low wall 91-92 (armed6 95); seen hidden 3-6%; no falls. Told 0.8 m/s falls 0-0.04 a walker in 12 s, told 1.2 goes 1.19-1.21 with 0.02-0.21
+(armed6 0.12-0.71). Standing hits: rifle 92 / 88% KV-47 / varied, pistol 74 / 73 (armed6 91 / 85, 76-79).
+reach21 (stage 40 from reach19, turn=0.25, 150 min; runs/reach21_measure.txt): NOT kept. The point and the turn within 15 degrees 28-69%, within
+23 degrees 53-86% (reach20 36-61, 54-80: no better); within 4 cm 66-100% (reach19 85-100). A smaller share of turns did not mend it: the turn's
+reward or its tolerance's schedule next, not the share.
+
+The head in the air in the patrol's clips (2026-12-15): not the gait. Two faults of walkvideo --patrol, both mended: (1) the run to the corner
+told the gait expert ready with an aim (the line for the gun up, before the patrol's block): it ran with the rifle up, leaning back; now not ready,
+as it trained. (2) the stage's reset wounds 3 walkers in 10, and the clip's one had drawn a trunk at about half strength: it sagged back running
+and standing, the head 30-45 degrees up, in every patrol clip so far; now nobody is hurt in a patrol. With both: the head 0-8 degrees down in
+the run, 4-5 up standing with the rifle lowered (walkgait's numbers for run9 were right all along: 3-6 down). walkvideo prints the chest's and
+head's pitch by phase for a patrol (HC=1: every half second).

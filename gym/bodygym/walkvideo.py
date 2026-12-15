@@ -271,6 +271,7 @@ with torch.no_grad():
                 f0 = qrot(yq_, torch.tensor([[0.0, 0.0, -1.0]], device='cuda').expand(K, 3)); o = pos.clone(); o[:, 1] = 0.0; o = o + f0 * PD
                 PA['f0'] = f0; PA['o'] = o; PA['T'] = o + torch.tensor([0.0, 1.3, 0.0], device='cuda') + f0 * 12.0
             env.t.clamp_(max=900)  # (the env ends an episode at 20 s and draws a new one: the patrol is one take)
+            for _w in ('hurt_h', 'hurt_b', 'weak_h', 'weak_b', 'bel_h', 'bel_b', 'hurt_leg'): getattr(env, _w).fill_(1.0)  # (nobody hurt: the stage's reset wounds 3 in 10, and the patrol's walker had drawn a trunk at half strength: it ran and stood sagging back, the head 30-45 degrees up, in every patrol clip before this)
             f0, o = PA['f0'], PA['o']  # (the corner and the threat kept as they were set: a reset or a new aim of the env's draws its own)
             env.cov_kind[:] = 1; env.cov_side[:] = PSD; env.cov_edge[:] = PSD * 0.26; env.cov_d[:] = 1.0; env.cov_top[:] = 1.4; env.cov_o[:] = o; env.cov_f[:] = f0; env.cov_n[:] = 0.0; env.cov_T[:] = PA['T']; left = ((o - pos) * f0).sum(-1); ph = PA['ph']; now = round(t * DT, 2); ix0 = torch.arange(K, device='cuda')
             def go(nm, txt): PA['ph'] = nm; PA['t0'] = t; PA['log'].append((now, txt))
@@ -278,7 +279,7 @@ with torch.no_grad():
                 env.st = ST_G; to = (o - pos) * torch.tensor([1.0, 0.0, 1.0], device='cuda'); to = torch.where((left > 1.5)[:, None], to / to.norm(dim=-1, keepdim=True).clamp_min(1e-6), f0)
                 v_ = qrot(qconj(yq_), to); err = -torch.atan2(v_[:, 0], -v_[:, 2]); sp = (left * 1.3).clamp(0.4, PV)
                 env.cmd[:] = torch.stack([sp, ZK, (2.0 * err).clamp(-1.5, 1.5)], -1); env.still[:] = 0.0; env.freq[:] = env.stride(env.cmd); env.want[:] = False; env.depth[:] = 0.0; env.lean[:] = 0.0
-                aim_ = f0
+                aim_ = f0; env.ready[:] = False; env.tready[:] = 10 ** 6  # (the gait expert's carry: not ready, as it trained; the line above had told it ready with an aim, and it ran with the rifle up, leaning back, the head 45 degrees up)
                 if float(left[0]) < 0.3: go('hide', 'behind the corner')
             else: aim_ = PA['T'] - (pos + torch.tensor([0.0, 0.45, 0.0], device='cuda')); aim_ = aim_ / aim_.norm(dim=-1, keepdim=True)
             env.aimw[:] = aim_; TGT[:] = aim_; ph = PA['ph']
@@ -343,6 +344,11 @@ with torch.no_grad():
             if bool((gt & (HB | DR)).any()): obs = env._observe(noise=False)
         if a.patrol:
             if PA['ph'] == 'shoot': PA['shots'] += int(info['fire'][0])
+            from .mjgpu import qrot as _qr, qconj as _qc; _iy = _qc(env._heading()[1]); _pp = PA.setdefault('pit', {}).setdefault(PA['ph'], [0.0, 0.0, 0])  # (the pitch forward of chest and head, by phase)
+            for _j, _b in enumerate(('chest', 'neck')):
+                _u = _qr(_iy, _qr(env.xquat[:, env.bid[_b]], env.ey.expand(env.n, 3))); _pp[_j] += float(torch.rad2deg(torch.atan2(-_u[0, 2], _u[0, 1])))
+            _pp[2] += 1; PA.setdefault('hp', []).append((PA['ph'], round(float(torch.rad2deg(torch.atan2(-_u[0, 2], _u[0, 1]))))))
+            if os.environ.get('HC') and len(PA['hp']) % 30 == 0: print('HC', round(len(PA['hp']) * DT, 1), PA['ph'], 'head', PA['hp'][-1][1], 'cmd', [round(float(x), 2) for x in env.cmd[0]], 'ready', bool(env.ready[0]), 'want', bool(env.want[0]), 'pick', bool(env.pick[0]), 'depth', round(float(env.depth[0]), 2), 'aim y', round(float(env.aimw[0, 1]), 2), 'eq', [round(float(x), 1) for x in env.eq[0, :2]], flush=True)
             if PA['ph'] in ('pickup', 'stow') and bool(env.pick_got[0] > 0): PA['got'] = True
         if shoot: fired |= info['fire']
         if a.scene:
@@ -540,7 +546,7 @@ for f, q in enumerate(qs):
                     c, s2 = math.cos(ROCK * s_), math.sin(ROCK * s_); Rx = np.array([[1, 0, 0], [0, c, -s2], [0, s2, c]]); return gp_ + gm @ (LIP - Rx @ LIP), gm @ Rx
                 went = lambda k_: float(np.clip(np.linalg.norm(hg - RL['hg'][i][k_]) / 0.08, 0, 1)) if k_ in RL['hg'][i] else 0.0
                 for k_ in range(n_):
-                    if f >= ev[k_] and k_ not in RL['hg'][i]: RL['hg'][i][k_] = hg.copy()
+                    if k_ < len(ev) and f >= ev[k_] and k_ not in RL['hg'][i]: RL['hg'][i][k_] = hg.copy()
                 OLDC = [0.75, 0.3, 0.12]
                 if f < ev[0]: part('_mag_', gp_, gm, OLDC)
                 elif f < ev[1]: o_, R_ = rocked(went(0)); part('_mag_', o_, R_, OLDC); RL['rel'][i] = (o_.copy(), R_.copy(), f)
@@ -609,7 +615,7 @@ ff.stdin.close(); ff.wait()
 print(f'{out}: {len(qs)} frames; falls {falls}')
 if picks: print('picked up, a panel:', GOT)
 if a.reload: print('the hooked magazine in the hand frame at the last of the carry:', RL.get('cal'), 'the pouch one at the first:', RL.get('cal0'))
-if a.patrol: print('the patrol:', PA['log'], 'shots', PA['shots'])
+if a.patrol: print('the patrol:', PA['log'], 'shots', PA['shots']); print('head pitch every half second:', [(x[0], x[1]) for x in PA.get('hp', [])[::30]]); print('pitch forward, chest and head, degrees, by phase:', {k: (round(v[0] / max(v[2], 1)), round(v[1] / max(v[2], 1))) for k, v in PA.get('pit', {}).items()})
 if a.reload and a.mag_phys: print('the magazines:', [g_['log'] for g_ in MG], "the new one's top at its nearest to the lip while carried, cm:", [round(g_.get('near', 9.0) * 100, 1) for g_ in MG])
 if a.reload and a.mag_phys and os.environ.get('MAG_FALL'):
     for e in MG[0].get('fall', [])[:int(os.environ['MAG_FALL'])]: print('  old magazine: s, middle (x right of the start, y up, z), speed m/s, spin rad/s:', *e)

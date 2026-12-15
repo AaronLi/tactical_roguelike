@@ -17,12 +17,14 @@ V = [float(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else [0.8, 1
 env = WalkGpuEnv(n=N, graphs=False, stage=stage, terrain=False); env.set_stage(stage, 0.0); env.energy_k = 1.0; env.hold = True; env.pick_auto = False
 from . import gunset; G = gunset.fix(env, s['stage']); print('gun:', G or 'the old one')
 if ARM != 'none': env.st = dict(env.st, carry=1.0, covshare=0.0)
-torch.manual_seed(5); obs = env.reset(); env.arm(list(range(N)), ARM); obs = env._observe(noise=False)
+torch.manual_seed(5); obs = env.reset(); env.arm(list(range(N)), ARM); print('butt after arm', [round(float(x), 3) for x in env.g_butt[:3]])
+if __import__('os').environ.get('REFIT'): env._gunfit(torch.arange(N, device=dv)); print('butt refit', [round(float(x), 3) for x in env.g_butt[:3]])
+obs = env._observe(noise=False)
 v = torch.tensor(V, device=dv).repeat_interleave(n); B = env.bid; z = lambda: torch.zeros(N, device=dv)
 fl, dbl, td, sp, fq, falls = z(), z(), z(), z(), z(), z(); cnt = 0; prev = None; pit = {k: z() for k in ('pelvis', 'chest', 'neck')}; ph = []
 with torch.no_grad():
     for t in range(int(15 / DT)):
-        env.cmd[:] = 0; env.cmd[:, 0] = v; env.still[:] = 0; env.tcmd[:] = 10 ** 6; env.depth[:] = 0; env.lean[:] = 0; env.push_next[:] = 10 ** 9
+        env.cmd[:] = 0; env.cmd[:, 0] = v; env.cmd[:, 2] = float(__import__('os').environ.get('TURN', 0)); env.still[:] = 0; env.tcmd[:] = 10 ** 6; env.depth[:] = 0; env.lean[:] = 0; env.push_next[:] = 10 ** 9
         if not env.st.get('gait'): env.freq[:] = env.stride(env.cmd)
         obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s['obs']])))
         down = env._feet()[0] < 0.02
