@@ -1075,3 +1075,16 @@ about the gun 71% rifle, 48% pistol. Hand back 98-100%, no falls. The patrol's r
 The turn's tolerance the training ended at is not logged (to add to the log line before the next try).
 Next try (after the other experts' round): from reach19 again, a smaller share of turns or a smaller turn first (15-25 degrees), the
 4 cm reaches kept in the mix by weight, longer.
+
+chain34 (2026-12-14, one at a time): run9, then armed7.
+run9 (stage 37 from run7, lookpath=1, looksharp=1.0, lookdown=0.1, 60 min, 351M steps; runs/run9_measure.txt): the head mended, kept as the gait
+expert (models/run9.pt, tag expert-gait-run9, runs/run9_head). A rifle carried, the head's pitch forward: 3 deg at 0.8 and 1.2 m/s, 6 at 2.5 and 3.0
+(run7 -3, -5, -2, -1: up), KV-47 and varied alike. Goes 0.79 / 1.20 / 2.54 / 2.93 told 0.8 / 1.2 / 2.5 / 3.0, both feet off 18-23% at a run, no
+falls in 48 x 10 s a row (run7 1 at 3.0). The chest leans further at a walk (20 deg, run7 15-16) and the walk's steps are quicker (2.0-2.1 a
+second, run7 1.9). Unarmed 0.82 / 1.55 / 2.02 / 2.56 / 3.02, the head 3-8 deg forward, no falls.
+armed7 (stage 38 from armed6, cornerlow=0.4, 120 min, 738M steps; runs/armed7_measure.txt): NOT kept, armed6 stays the armed expert. walkcover
+(CROUCH=x: every corner peeked from that crouch; the pelvis's height printed): a corner from the deepest crouch clear to shoot 89 / 90% right / left
+(armed6 84 / 71 by the same tool), at 0.6 93 / 90%; standing corners 93 / 94% (armed6 95 / 93), low wall 96%, seen hidden 2-5%, no falls. But the
+rest fell back: told 0.8 m/s with no shot asked 0.3-0.5 falls a walker in 12 s (armed6 0-0.02), told 1.2 goes 1.0-1.1 with 1.0-2.8 falls (armed6
+1.15-1.18, 0.1-0.7); the pistol's standing hits 55-57% (armed6 76-79), the rifle's 83-88% (85-91). The patrol's crouched peek: 18 shots in the 10 s
+it has (armed6 30 in 7.1 s). Next try: from armed6, a smaller share of low corners (0.2), and the shooting's and walking's shares held.

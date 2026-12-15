@@ -74,6 +74,7 @@ it committed. `walk21.pt` is the newest (stage 11, not yet a snapshot; code at 3
 | `reach19.pt` | `reach19/latest.pt` (the general gun, the hand anywhere) | 2026-12-14 |
 | `reach18.pt` | `reach18/latest.pt` (the general gun) | 2026-12-13 |
 | `armed6.pt` | `armed6/latest.pt` (the general gun) | 2026-12-13 |
+| `run9.pt` | `run9/latest.pt` (the head along the path, the rifle carried) | 2026-12-14 |
 | `run7.pt` | `run7/latest.pt` (the general gun) | 2026-12-13 |
 | `reach15.pt` | `reach15/latest.pt` | 2026-12-13 |
 | `run6.pt` | `run6/latest.pt` | 2026-12-13 |
