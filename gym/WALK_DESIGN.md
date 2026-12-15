@@ -1135,3 +1135,12 @@ Smoke (512 walkers, 4 min): runs; scripted falls about as the rest's; every phas
 (one number: falls in the 1.5 s after a change), a walkscen tool, the neck copied less for the armed not ready, the arms-inside cost looked at for
 the gait's walkers, a fixed-seed trace of stages 37-41 before and after.
 student2: runs/chain38.sh, 150 min from student1, queued behind student1's measuring.
+
+student1 measured (runs/student1_measure.txt; the experts' tools, the checkpoint read as stage 37, 38 and 39): the copy holds nearly all of each expert.
+Gait: 0.8 -> 0.78, 1.5 -> 1.57, 2.0 -> 2.02, 2.5 -> 2.53 (21% in the air), 3.0 -> 2.97 (27%), no falls; the KV-47 carried 2.54 and 2.92, no falls.
+Cover, clear to shoot, KV-47 / varied: open right 96 / 94, open left 92 / 91, low wall 93 / 94, deepest crouch 91 and 91 / 89 and 90 (armed8 92, 92); seen
+hidden 3-5%; no falls. Standing shot hits: rifle 92 / 89%, pistol 82 / 77% (armed8 92 / 88, 74 / 73). Told 1.2 m/s armed: 1.16-1.20, falls 0.04-0.46 a
+walker in 12 s (armed8 0.02-0.21): the one thing worse. Reach within 6 cm: rifle 93-100%, pistol 79-100% (about the gun 79-86, before the chest 85-89,
+holster 97 / 86); within 4 cm 60-98% (reach19 85-100): the fine reaches are what the copy lost. Hand back on the rifle 74-76% after a door's handle.
+The patrol with the one model (runs/student1_patrol.mp4): run 3.8 s, 30 shots, reload all 7 points in 4.2 s, no fall, head 3-5 degrees down.
+student2 started (walktune, 12,288 walkers, about 96k steps/s, 6.1 GB).
