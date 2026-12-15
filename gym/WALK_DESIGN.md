@@ -1144,3 +1144,13 @@ walker in 12 s (armed8 0.02-0.21): the one thing worse. Reach within 6 cm: rifle
 holster 97 / 86); within 4 cm 60-98% (reach19 85-100): the fine reaches are what the copy lost. Hand back on the rifle 74-76% after a door's handle.
 The patrol with the one model (runs/student1_patrol.mp4): run 3.8 s, 30 shots, reload all 7 points in 4.2 s, no fall, head 3-5 degrees down.
 student2 started (walktune, 12,288 walkers, about 96k steps/s, 6.1 GB).
+
+student2 at 34 min of 150 (the policy trained from 10 min): going back, not on. By expert, as it came -> now: reward a decision gait 5.76 -> 5.57, armed
+13.13 -> 12.44, reach 8.72 -> 7.28, unarmed 0.06 -> -0.69; falls a second 0.0021 -> 0.0081, 0.0020 -> 0.0041, 0.0020 -> 0.0048, 0.0084 -> 0.0183. Flat for
+the first 6 min of the policy (the gait's reward up a little, its falls too), then down as the betas rose; the guard fired 7 times, every beta at its
+ceiling 0.5 and the rate near its floor, and still down; the distance to the experts not falling either. Cause not known: to be found with short runs
+(the copy alone in this trainer; PPO alone), not by reading.
+Stage 43 (blends) and walktune's mixed targets, written, NOT RUN: half the reaches begun from a patrol, a run or a move in the open are made on the
+move (no stand, no cost for leaving the place asked; the armed's reload, an unarmed hand to a point round the body); the copy's target there is the
+mover's expert for legs and trunk (trunk at half weight) and the reach expert for the arms. Asked for by the user: the gym is to try what lies
+between the experts, not only the changes from one to the next. Not in it yet: shots asked over 1.8 m/s, a reach with a shot asked.

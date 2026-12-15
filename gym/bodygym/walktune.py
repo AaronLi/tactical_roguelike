@@ -28,6 +28,7 @@ from .ppo_mj import TorchNorm
 
 PHASES = ('patrol', 'run', 'hide', 'peek', 'open', 'reach', 'stand')
 COVER_REACH = dict(legs=0.2, trunk=0.5, arms=1.0)  # (a reach at a cover: the reach expert's legs and trunk copied this much)
+MOVE_REACH = dict(legs=1.0, trunk=0.5, arms=1.0)   # (a reach on the move, stage 43: the legs and trunk are the mover's expert's, the arms the reach expert's)
 
 
 def whose(env):
@@ -83,7 +84,8 @@ def main():
     for sl, g in zip(env.a_h.tolist(), env.g_h.tolist()): part[sl] = gi[GROUPS[g]]
     for sls, g in zip(env.a_b.tolist(), env.g_b.tolist()):
         for sl in sls: part[sl] = gi[GROUPS[g]]
-    wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 1, AJ]
+    wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part], [MOVE_REACH[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 2, AJ]
+    arms = torch.cat([part == 2, torch.zeros(1, dtype=torch.bool, device=dev)])  # (the action's arm slots; the trigger is not one)
     opt_a = torch.optim.Adam(list(agent.actor.parameters()) + [agent.log_std], lr=a.lr, eps=1e-5)
     opt_c = torch.optim.Adam(agent.critic.parameters(), lr=a.critic_lr, eps=1e-5)
     out = os.path.join('runs', a.name); os.makedirs(out, exist_ok=True)
@@ -115,7 +117,12 @@ def main():
                 own = whose(env); row = torch.where((own == 2) & (env.cov_kind > 0), NE, own); sc, ph, since = env.sc_on.clone(), env.sc_ph.clone(), env.sc_since.clone()
                 oc = obs.clone(); oc[:, c0:c0 + 5] = 0
                 mus = torch.stack([ag.actor(nm((oc if nc else obs)[:, :k])) for (ag, nm, k), nc in zip(experts, nocover)], 0)
-                tgt = mus[own, ar]; tgt[:, AJ] = torch.where(env.want, tgt[:, AJ], tgt[:, AJ].clamp(max=-3.0))
+                tgt = mus[own, ar]
+                mr = env.sc_on & env.sc_mr & (env.sc_ph == 5) & (own >= 2)
+                if bool(mr.any()):  # (a reach on the move: all but the arms from the mover's expert)
+                    mover = torch.where(env.armed & ~(torch.hypot(env.cmd[:, 0], env.cmd[:, 1]) > FAST), 1, 0)
+                    tgt = torch.where(mr[:, None] & ~arms[None, :], mus[mover, ar], tgt); row = torch.where(mr, NE + 1, row)
+                tgt[:, AJ] = torch.where(env.want, tgt[:, AJ], tgt[:, AJ].clamp(max=-3.0))
                 on = norm(obs)
                 act, lp_ = agent.sample(agent.actor(on))
                 v = agent.critic(torch.cat([on, pnorm(priv)], -1)).squeeze(-1)
