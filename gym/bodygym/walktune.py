@@ -53,6 +53,10 @@ def main():
     ap.add_argument('--beta0', type=float, default=0.05); ap.add_argument('--beta-min', type=float, default=0.005); ap.add_argument('--beta-max', type=float, default=0.5); ap.add_argument('--beta-every', type=int, default=20)
     ap.add_argument('--std', type=float, default=0.14, help='the joints\' noise at the start (0: the checkpoint\'s)'); ap.add_argument('--std-min', type=float, default=0.05); ap.add_argument('--std-max', type=float, default=0.2)
     ap.add_argument('--snap', type=float, default=30.0, help='minutes between kept copies'); ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--plevel', type=float, default=1.0, help='the pushes from the start (1: full strength; a new env has them at 0 and takes 10 episodes, 27 min, to bring them in: student2 had its baselines taken on the easy start)')
+    ap.add_argument('--level', type=int, default=5, help='the terrain tiles level at the start (-1: as a new env draws them, 0-3)')
+    ap.add_argument('--pg', type=float, default=1.0, help='a trial: the PPO term times this (0: the copy alone)'); ap.add_argument('--adv-global', type=int, default=0, help='a trial, 1: the advantages normalised over all walkers')
+    ap.add_argument('--led', type=int, default=0, help='a trial, 1: the experts act (the teachers as a policy, phase by phase)')
     ap.add_argument('--leg-contacts', type=int, default=1); ap.add_argument('--st', default='', help='a trial: the stage changed for this run, key=value with commas')
     a = ap.parse_args()
     torch.manual_seed(a.seed); dev = 'cuda'
@@ -74,7 +78,8 @@ def main():
     experts = [load(p)[1:] for p in paths]
     for ag, _, _ in experts: ag.requires_grad_(False)
     for k_, v_ in s0.get('levels', {}).items(): setattr(env, k_, v_)
-    env.jog_level = 1.0; env.tlevel[:] = 1.0
+    env.jog_level = 1.0; env.tlevel[:] = 1.0; env.plevel[:] = a.plevel
+    if a.level >= 0: env.level[:] = torch.where(env.kind > 0, torch.full_like(env.level, a.level), env.level)
     c0 = env.OBS - 17; nocover = (True, False, True, False)
     assert STAGES[a.stage].get('hurt') and STAGES[a.stage].get('guns') and not STAGES[a.stage].get('hrot')
     if a.std > 0:
@@ -89,7 +94,7 @@ def main():
     opt_a = torch.optim.Adam(list(agent.actor.parameters()) + [agent.log_std], lr=a.lr, eps=1e-5)
     opt_c = torch.optim.Adam(agent.critic.parameters(), lr=a.critic_lr, eps=1e-5)
     out = os.path.join('runs', a.name); os.makedirs(out, exist_ok=True)
-    beta = torch.full((NE,), a.beta0, device=dev); lr = a.lr
+    beta = torch.full((NE,), a.beta0, device=dev); lr = a.lr; lr_cap = a.lr_max
 
     def save(name='latest.pt'):
         p = os.path.join(out, name)
@@ -124,7 +129,7 @@ def main():
                     tgt = torch.where(mr[:, None] & ~arms[None, :], mus[mover, ar], tgt); row = torch.where(mr, NE + 1, row)
                 tgt[:, AJ] = torch.where(env.want, tgt[:, AJ], tgt[:, AJ].clamp(max=-3.0))
                 on = norm(obs)
-                act, lp_ = agent.sample(agent.actor(on))
+                act, lp_ = agent.sample(tgt if a.led else agent.actor(on))
                 v = agent.critic(torch.cat([on, pnorm(priv)], -1)).squeeze(-1)
                 obs_b[t] = obs; priv_b[t] = priv; act_b[t] = act; logp_b[t] = lp_; val_b[t] = v; tgt_b[t] = tgt; own_b[t] = own; row_b[t] = row
                 wanted = env.want.clone(); hidden = (env.cov_kind > 0) & env.armed & ~env.want & (env.cov_since > 48)
@@ -158,7 +163,7 @@ def main():
         with torch.no_grad():  # (the advantages, each expert's walkers apart)
             cn = z(NE).index_add_(0, fown, torch.ones(B, device=dev)).clamp_min(1); mn = z(NE).index_add_(0, fown, fadv) / cn
             sd = (z(NE).index_add_(0, fown, (fadv - mn[fown]) ** 2) / cn).sqrt()
-            fadv = (fadv - mn[fown]) / (sd[fown] + 1e-8)
+            fadv = (fadv - fadv.mean()) / (fadv.std() + 1e-8) if a.adv_global else (fadv - mn[fown]) / (sd[fown] + 1e-8)
         mb = B // a.minibatches; kls, vls, ims = [], [], []
         per = torch.zeros(NE, device=dev); cnt = torch.zeros(NE, device=dev)
         for ep in range(a.epochs):
@@ -185,7 +190,7 @@ def main():
                 if a.sym > 0 and om.shape[0]: sl = ((mu_all[sym_ok] - env.act_mirror(agent.actor(norm(env.obs_mirror(om))))) ** 2).mean()
                 tl_ = (mu_all[:, AJ:].abs() - 4.0).clamp_min(0).pow(2).mean()
                 iml = (beta[ow] * im).mean()
-                loss = pg + a.sym * sl + a.trig * tl_ + iml
+                loss = a.pg * pg + a.sym * sl + a.trig * tl_ + iml
                 opt_a.zero_grad(set_to_none=True); loss.backward(); nn.utils.clip_grad_norm_(list(agent.actor.parameters()) + [agent.log_std], 1.0); opt_a.step()
                 with torch.no_grad():
                     agent.log_std[:AJ].clamp_(min=math.log(a.std_min), max=math.log(a.std_max)); agent.log_std[AJ:].clamp_(min=math.log(0.25))
@@ -193,7 +198,7 @@ def main():
             if not warm and kls:
                 km = float(np.mean(kls[-a.minibatches:]))
                 if km > a.target_kl * 2: lr = max(1e-5, lr / 1.5)
-                elif km < a.target_kl / 2: lr = min(a.lr_max, lr * 1.5)
+                elif km < a.target_kl / 2: lr = min(lr_cap, lr * 1.5)
                 for gp in opt_a.param_groups: gp['lr'] = lr
         with torch.no_grad(): pnorm.update(torch.cat([fp, env.priv_mirror(fp)]))
         it += 1; nl += 1
@@ -211,7 +216,7 @@ def main():
                     ok = (Re >= R0) & (Fe <= 1.2 * F0); bad = (Re < R0 - 0.02 * R0.abs()) | (Fe > 1.5 * F0)
                     beta = (beta * torch.where(bad, 1.25, torch.where(ok, 0.9, 1.0))).clamp(a.beta_min, a.beta_max)
                     if guard['f'] / max(guard['n'], 1) * 60 > 2 * fall0:
-                        beta = (beta * 2).clamp(a.beta_min, a.beta_max); lr = 1e-5
+                        beta = (beta * 2).clamp(a.beta_min, a.beta_max); lr = 1e-5; lr_cap = max(1e-5, lr_cap / 2)  # (a cap the KL rule cannot raise: student2 was back at 2-3e-5 within 10 updates of each floor)
                         for gp in opt_a.param_groups: gp['lr'] = lr
                         print('falls over twice the start\'s: every beta doubled, the learning rate to its floor', flush=True)
                     guard = dict(f=0.0, n=0.0)
@@ -221,7 +226,7 @@ def main():
                   + ' | scripted, by phase (reward, falls/s): ' + ' '.join(f'{nm} {float(A["rp"][i] / np_[i]):.2f} {float(A["fp"][i] / np_[i] * 60):.4f}' for i, nm in enumerate(PHASES))
                   + f' | falls/s in the 1.5 s after a change {float(A["fc"] / A["nc"].clamp_min(1) * 60):.4f}'
                   + f' | shots/s {float(A["sh"] / A["want"].clamp_min(1) * 60):.2f} hit {float(A["hit"] / A["sh"].clamp_min(1)):.0%} clear to shoot {float(A["clear"] / A["cw"].clamp_min(1)):.0%} seen hidden {float(A["seen"] / A["hid"].clamp_min(1)):.0%}'
-                  + f' | points reached {env.pick_ok}/{env.pick_n} hands back {env.draw_ok}/{env.draw_n} holstered {env.hol_ok}/{env.hol_n}', flush=True)
+                  + f' | push {float(env.plevel.mean()):.2f} level {float(env.level[env.kind > 0].float().mean()):.1f} | points reached {env.pick_ok}/{env.pick_n} hands back {env.draw_ok}/{env.draw_n} holstered {env.hol_ok}/{env.hol_n}', flush=True)
             for v_ in A.values(): v_.zero_()
             env.pick_ok = env.pick_n = env.draw_ok = env.draw_n = env.hol_ok = env.hol_n = 0
             tl = now; nl = 0

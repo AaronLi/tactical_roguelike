@@ -1154,3 +1154,23 @@ Stage 43 (blends) and walktune's mixed targets, written, NOT RUN: half the reach
 move (no stand, no cost for leaving the place asked; the armed's reload, an unarmed hand to a point round the body); the copy's target there is the
 mover's expert for legs and trunk (trunk at half weight) and the reach expert for the arms. Asked for by the user: the gym is to try what lies
 between the experts, not only the changes from one to the next. Not in it yet: shots asked over 1.8 m/s, a reach with a shot asked.
+
+student2's decline, read again by a second reader (logs and code, nothing run): most likely not the training. A new env has its pushes at 0 (plevel,
+never saved by any trainer) and brings them in 0.1 an episode survived: full strength after 10 episodes, update 500, 27 min; the terrain's levels
+start at 0-3 and climb too. walktune took its baselines in updates 21-190, the pushes at 0-30%. The curve fits: flat to update 300, down to 500 in
+steps at the episodes' ends, flat since (to 850) at gait 5.55 / 0.0085 falls a second, armed 12.4 / 0.0043; student1's own log ends at the same falls
+(0.009, 0.003, 0.005, 0.019), and armed8b's and run9's logs show the same ramp. So the guard and the betas acted on an artefact, and whether the
+training helps cannot be read from this run. No bug found in walktune's PPO against walkppo's. Also found: the guard's floor on the rate did not hold
+(the KL's rule had it back at 2-3e-5 in 10 updates); all episodes start together (a 50 update cycle in every column; the unarmed's beta moved on
+noise); the noise set flat at 0.14 where student1 had armed8b's own a joint (0.07-0.42).
+Stage 42's faults for a later round (in the warm-up too, so not the curve): a scripted walker's aim is never drawn again (stand may leave it ready
+with an aim behind it); a reach at a cover is told small moves, not to stand; a reach ends and the run begins the same step; a crouched walker
+stands up to reload (depth zeroed while asked); an unarmed right hand's reach to its own body takes a pistol half the time. Stage 43's: the crouch
+again; a reach from a run begins at the goal (brake, turn, go); a mover from the open is not kept in its box; the head is told to the point; both
+arms copy the reach expert (the other arm should be the mover's); each expert is shown what it never had (the mover the request, the reacher a
+moving command).
+walktune from here: --plevel 1 and --level 5 from the start (defaults), push and level in the log, the guard's cap on the rate, trials --pg,
+--adv-global, --led. walkcross: --stage, --arm, --speed (the stage's own commands seldom cross).
+Queued behind student2 (runs/chain39.sh), one after another: student2's measuring and clip; the terrain, every kind and four levels, told 1.0 and
+0.6 m/s: run9 and both students unarmed and the KV-47 carried, armed8b the KV-47; then controls of 16 min each from student1 at full pushes:
+ctrlA the policy held, ctrlB trained (beta fixed 0.05).
