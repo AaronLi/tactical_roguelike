@@ -73,6 +73,7 @@ ap.add_argument('--mag-phys', type=int, default=0, help="1, with --reload, --bez
 ap.add_argument('--mag-catch', type=float, default=0.05)
 ap.add_argument('--patrol', default='', help="DIST:SPEED:SIDE, one panel, with --arms rifle, GUN=kv47, --gait-ckpt, --armed-ckpt, --reload, --picks, --bezier and --mag-phys: it runs DIST m at SPEED to a corner open on SIDE (the gait expert, the rifle carried), stops behind it, peeks and shoots 30 rounds (the armed expert), goes back behind it, reloads (the checkpoint given), picks the dropped magazine up off the floor and puts it in the pouch on its chest")
 ap.add_argument('--w', type=int, default=480)
+ap.add_argument('--cam', default='', help="eyes: the view from the walker's own eyes (a camera on the head, between them), as a player's first person; FOV=degrees (85)")
 ap.add_argument('--h', type=int, default=400)
 a = ap.parse_args()
 
@@ -460,6 +461,8 @@ if a.mag_phys:  # (the env's two magazines, drawn as the game's; the old one tin
 if a.patrol:  # (a camera behind the walker on the corner's open side, above, following it without turning)
     f_ = np.array(PA['f0'][0].tolist()); r_ = np.array([-f_[2], 0.0, f_[0]]); c_ = -f_ * 2.6 + r_ * PSD * 2.4 + np.array([0.0, 0.9, 0.0]); z_ = c_ / np.linalg.norm(c_); x_ = np.cross(np.array([0.0, 1.0, 0.0]), z_); x_ /= np.linalg.norm(x_); y_ = np.cross(z_, x_)
     assert xml.count('<freejoint name="root"/>') == 1; xml = xml.replace('<freejoint name="root"/>', f'<freejoint name="root"/><camera name="pat" mode="trackcom" pos="{c_[0]:.3f} {c_[1]:.3f} {c_[2]:.3f}" xyaxes="{x_[0]:.4f} {x_[1]:.4f} {x_[2]:.4f} {y_[0]:.4f} {y_[1]:.4f} {y_[2]:.4f}"/>', 1)
+if a.cam == 'eyes':
+    assert xml.count('<body name="neck" pos="0 0.3 0">') == 1; xml = xml.replace('<body name="neck" pos="0 0.3 0">', f'<body name="neck" pos="0 0.3 0"><camera name="eyes" fovy="{float(os.environ.get("FOV", 85))}" pos="0 0.2 -0.115" xyaxes="1 0 0 0 1 0"/>', 1)
 m = mujoco.MjModel.from_xml_string(xml); ds = [mujoco.MjData(m) for _ in range(K)]
 rs = [mujoco.Renderer(m, a.h, a.w) for _ in range(K)]  # (one each: a shared one smeared black wedges across panels)
 sub_of = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id]
@@ -510,7 +513,7 @@ for f, q in enumerate(qs):
             if not inh: w = 'none'
             for g, b in ((gun_g, "rifle"), (pist_g, "pistol")):
                 m.geom_rgba[g] = GC[g] * np.array([1, 1, 1, 1.0 if w == b else 0.0], dtype=np.float32); m.site_rgba[m.site_bodyid == m.body("gun" if b == "rifle" else b).id, 3] = 0.0
-        r.update_scene(d, camera='pat' if a.patrol else 'close' if a.reload else 'back' if a.corner or covers else 'side')  # (close: from ahead and the left, the off hand's side)
+        r.update_scene(d, camera=a.cam or ('pat' if a.patrol else 'close' if a.reload else 'back' if a.corner or covers else 'side'))  # (close: from ahead and the left, the off hand's side)
         if (covers or a.patrol) and int(env.cov_kind[i]) > 0:  # (the cover, and the line to the threat)
             fo = env.cov_f[i].cpu().numpy().astype(float); oo = env.cov_o[i].cpu().numpy().astype(float); rr = np.array([-fo[2], 0.0, fo[0]]); dd = float(env.cov_d[i]); kd = int(env.cov_kind[i])
             sd_ = float(env.cov_side[i]); ed = float(env.cov_edge[i]); tp = float(env.cov_top[i])
