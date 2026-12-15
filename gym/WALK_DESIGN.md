@@ -1114,3 +1114,24 @@ reach experts (neither has had a cover); no trigger pull is copied with no shot 
 picked up or drawn from a holstered start, getting up (getup14 stays apart). Smoke (512 walkers, 2.5 min) ran. To measure when done: each expert's
 own tools on the student (walkgait, walkcover, walkspeed, walkshoot, walkreach, the patrol clip with one checkpoint for all three), against the
 experts' numbers; then reward training on scenarios with the copy kept.
+
+student1 done (120 min, 761M steps, exit 0). In training at the end, off its expert (legs): gait 0.0068, armed 0.0100, reach 0.081, unarmed 0.011;
+falls a second among each expert's walkers 0.009, 0.003, 0.005, 0.019; most of it learned in the first 20 min. Measured: runs/student1_measure.txt.
+
+The student's scenarios (2026-12-15; planned by a second reader of the code, built the same day): stage 42 and walktune.py.
+Stage 42 = stage 41 with half the walkers on the flat tiles and 8 in 10 of those scripted (_scenario, after _picks in step): each walker's own
+machine of phases in place of the command, aim, shot and request timers (parked, not edited): patrol, run (2-3 m/s to a point, the armed's 6 in 10
+to a cover put there and shown only on arrival), hide, peek, open (a threat within 60 degrees, standing or moving, shots on and off), reach (a
+reload's well, pouch, well one after another, or one request as _picks draws), stand; the next by a table (_SC) of the phase, armed or not, at a
+cover or not. The scripted keep to a box of their tile (no crossing; 6 m to the side ends it). _cover_tell runs again after the hook, so a reach
+behind a low wall keeps the crouch told. sit: the clock's term in the armed's walk form for those on the walk's clock. Stages 0-41 as they were
+(every change behind scen, flat or sit; the aims' second trigger skips the scripted, none before 42).
+walktune: PPO with the copy kept, beta an expert (0.05 at first, in nats of the student's noise), x 0.9 every 20 updates while that expert's walkers
+earn no less and fall no more than 1.2 times what the student did as it came, x 1.25 when under 0.98 or over 1.5 times; all doubled and the rate
+floored if falls pass twice the start's. The critic alone for the first 10 min (the baselines taken then). Advantages normalised among each expert's
+walkers. Noise 0.14 on the joints (student1 had armed8b's 0.19; run9 ran with 0.11), held in 0.05-0.2. Actor lr 5e-5 by the KL (0.008), to 3e-4 at
+most. The 1.5 s after a reach are the reach expert's only while told to stand. Saved as stage 41 (tuned_on 42).
+Smoke (512 walkers, 4 min): runs; scripted falls about as the rest's; every phase comes up. Not done from the plan: the from-to table of falls
+(one number: falls in the 1.5 s after a change), a walkscen tool, the neck copied less for the armed not ready, the arms-inside cost looked at for
+the gait's walkers, a fixed-seed trace of stages 37-41 before and after.
+student2: runs/chain38.sh, 150 min from student1, queued behind student1's measuring.
