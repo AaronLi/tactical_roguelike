@@ -1174,3 +1174,18 @@ walktune from here: --plevel 1 and --level 5 from the start (defaults), push and
 Queued behind student2 (runs/chain39.sh), one after another: student2's measuring and clip; the terrain, every kind and four levels, told 1.0 and
 0.6 m/s: run9 and both students unarmed and the KV-47 carried, armed8b the KV-47; then controls of 16 min each from student1 at full pushes:
 ctrlA the policy held, ctrlB trained (beta fixed 0.05).
+
+2026-12-15, student2 done (150 min, 755M steps) and the queue behind it read.
+The controls settle the curve: ctrlA (student1's policy held, full pushes from the start) sits where student2's plateau sat (reward, falls/s:
+gait 5.34 0.0093, armed 12.31 0.0065, reach 7.03 0.0073, unarmed -1.10 0.0212; student2's last: 5.63 0.0085, 12.37 0.0049, 7.25 0.0060,
+-0.75 0.0216). The decline was the pushes' ramp, not the tuning. ctrlB (trained, beta 0.05 fixed) by 15 min: gait 5.59 0.0084, armed 12.30
+0.0047, reach 7.37 0.0048, unarmed -0.64 0.0132: the little student2 gained over ctrlA it had in the first quarter hour; 135 min more added nothing
+(betas at 0.5, the rate at its floor).
+student2 measured as student1 was (runs/student2_measure.txt): level. Better: falls armed told 1.2 m/s (KV-47 0.17-0.27 a walker in 12 s from
+0.25-0.40; varied rifle 0.27-0.29 from 0.44-0.46); the patrol's reload 3.2 s from 4.2. Worse: the hand back on the rifle after the well 79% from
+93%. The 4 cm reaches moved both ways by point. Cover, hits, the unarmed gait within a point or two. These tests are each expert's own; the
+switching the tuning trained is not in them.
+Terrain, measured at last (runs/terrain_measure.txt; 128 walkers a cell, first episode, crossed / fell at level 9, told 1.0 m/s): stairs: run9
+unarmed 99/1, run9 KV-47 91/7, armed8b 67/33, student1 unarmed 93/5 KV-47 77/21, student2 93/7 and 75/22. Gaps unarmed: run9 100/0, student1
+84/16, student2 87/13. Curb and clutter 91-100 everywhere. To level 6 nearly all cross. Told 0.6 m/s the steepest stairs unarmed are crossed by
+16-23% (run9 and the students alike) with no falls: not looked into (stalled or slow).
