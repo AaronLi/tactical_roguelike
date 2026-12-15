@@ -415,6 +415,13 @@ STAGES.append(dict(STAGES[36], name='reachguns', guns=True))
 # the last of the inputs). Tools ask any turn with ask_turn (in the frame of the body the point is on).
 STAGES.append(dict(STAGES[39], name='reachturn', hrot=True, turn=0.5))
 TURN_TOL0, TURN_TOL = 0.6, 0.26
+# 41: the student's, with the general gun and the hurt (walkdistill.py; stage 32 made again on stage 39): every expert's situation in
+# one stage. 6 in 10 armed. All walk and run to 3 m/s, runs 6 commands in 10: the unarmed on the gait's clock, the armed on the walk's
+# (gaitun) but told over 1.8 m/s on the gait's, the gun carried lowered (gaitfast: the gait expert's, as run9 had its armed); cover for
+# 3 runs in 10 of the armed, 2 covers in 10 peeked from a crouch; reaches as reach19 had them (the pouches, the well, the off hand
+# anywhere, the holster), 5-12 s apart, 4 walkers in 10 asked none; the unarmed asked to reach as stage 31's (reach8's). No turn of the hand.
+STAGES.append(dict(STAGES[39], name='studentguns', gait=True, gaitun=True, gaitfast=True, covshare=0.3, cornerlow=0.2, jog=3.0, run=True, runshare=0.6, often=False, armed=0.6,
+                   holster=1, well=0.25, wide=0.4, rmin=0.04, lookpath=1, looksharp=1.0, lookdown=0.1))
 # (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
 # quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
 # under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
@@ -1294,7 +1301,7 @@ class WalkGpuEnv:
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
-        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post', 'gait', 'covshare', 'armgrab', 'gaitun', 'runshare') if k in STAGES[stage]})
+        self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post', 'gait', 'covshare', 'armgrab', 'gaitun', 'gaitfast', 'runshare') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
         if self.st.get('sights'): self.kick = KICK
@@ -1531,12 +1538,18 @@ class WalkGpuEnv:
         v = torch.hypot(self.cmd[:, 0], self.cmd[:, 1]); g = ((v - 1.7) / 0.4).clamp(0, 1)
         return g, (1 - g) * (0.62 + 0.27 * v) + g * (1.25 + 0.07 * v) + 0.1 * self.cmd[:, 2].abs(), (1 - g) * (0.66 - 0.04 * v) + g * (0.38 - 0.04 * (v - 2.2))
 
+    def _walkclock(self):
+        """Who keeps the walk's clock in a stage with the gait's: the armed (gaitun), but not the armed told over 1.8 m/s (gaitfast: the gun carried lowered, the gait expert's)."""
+        m = self.armed & bool(self.st.get('gaitun'))
+        if self.st.get('gaitfast'): m = m & ~(torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) > 1.8)
+        return m
+
     def _clock(self):
         """sin and cos of each leg's phase (the right half a cycle on), and how much each leg is in stance (smooth, duty 0.6)."""
         ph = torch.stack([self.phase, self.phase + 0.5], -1) * 2 * math.pi
         sc = torch.stack([ph[:, 0].sin(), ph[:, 0].cos(), ph[:, 1].sin(), ph[:, 1].cos()], -1)
         half = ((0.6 - 0.25 * self._jog()) * math.pi)[:, None]  # (half the stance, as an angle: duty 0.6, 0.35 at a jog)
-        if self.st.get('gait'): half = torch.where((self.armed & bool(self.st.get('gaitun')))[:, None], half, (self._gait()[2] * math.pi)[:, None])
+        if self.st.get('gait'): half = torch.where(self._walkclock()[:, None], half, (self._gait()[2] * math.pi)[:, None])
         stance = torch.sigmoid(8 * (torch.cos(ph - half) - torch.cos(half)))
         still = self.still[:, None] > 0.5
         sc = torch.where(still, torch.zeros_like(sc), sc); stance = torch.where(still, torch.ones_like(stance), stance)
@@ -1725,7 +1738,7 @@ class WalkGpuEnv:
             self.graph.replay()
         else:
             self._sub()
-        if self.st.get('gait'): self.freq = torch.where(self.armed & bool(self.st.get('gaitun')), self.stride(self.cmd), self._gait()[1])
+        if self.st.get('gait'): self.freq = torch.where(self._walkclock(), self.stride(self.cmd), self._gait()[1])
         self.phase.add_(self.freq * DT).remainder_(1.0)
         self.t += 1; self.tcmd -= 1
         self.push_left.sub_(1).clamp_(min=0); self.push_next -= 1

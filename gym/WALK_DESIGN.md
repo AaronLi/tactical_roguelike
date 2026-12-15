@@ -1104,3 +1104,13 @@ as it trained. (2) the stage's reset wounds 3 walkers in 10, and the clip's one 
 and standing, the head 30-45 degrees up, in every patrol clip so far; now nobody is hurt in a patrol. With both: the head 0-8 degrees down in
 the run, 4-5 up standing with the rifle lowered (walkgait's numbers for run9 were right all along: 3-6 down). walkvideo prints the chest's and
 head's pitch by phase for a patrol (HC=1: every half second).
+
+student1 (chain37, 2026-12-15; walkdistill in stage 41, 120 min, 12,288 walkers, about 110k steps/s): the first student, copying alone, no reward.
+Stage 41 is stage 32 made again on stage 39 (the general gun, the hurt): 6 in 10 armed, all told to walk and run to 3 m/s, cover for 3 runs in 10 of
+the armed (2 covers in 10 from a crouch), reach19's requests, the unarmed asked as reach8 was. Four experts: gait run9 (the unarmed; the armed told
+over 1.8 m/s, the gun carried, on the gait's clock: gaitfast, _walkclock), armed armed8b, reach reach19 (asked with a gun held), unarmed reach
+reach8 (303 inputs: the first of the stage's). The student starts as armed8b, its normaliser kept. Cover's five inputs are zeros for the gait and
+reach experts (neither has had a cover); no trigger pull is copied with no shot asked. No turn of the hand (not learned). Not in the stage: a pistol
+picked up or drawn from a holstered start, getting up (getup14 stays apart). Smoke (512 walkers, 2.5 min) ran. To measure when done: each expert's
+own tools on the student (walkgait, walkcover, walkspeed, walkshoot, walkreach, the patrol clip with one checkpoint for all three), against the
+experts' numbers; then reward training on scenarios with the copy kept.
