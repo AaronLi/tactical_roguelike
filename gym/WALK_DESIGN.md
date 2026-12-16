@@ -1205,3 +1205,30 @@ a rifle turns at about half the rate told (told 1.0 standing: 0.35 armed8b, 0.34
 Stage 44's follower now (sc2): turned to the goal at a walk (0.4 m/s over 0.6 rad off, 1.0 until within 0.08), then run straight, no turn told
 over 1.8 m/s, until 0.25 off. walkscen draws the wall from the run to it on (left standing, fainter), the threat, each shot along the barrel, a hit.
 A run with a turn, and the rifle's slow turn, are the experts' own gaps: not this round's.
+
+### student3 measured (stage 44, 150 min from student2, 752M steps; 2026-12-16): worse than student2, not kept
+
+A first try was stopped at 80 min at the user's word and started over (walktune's clock now skips a pause).
+
+| | student2 | student3 |
+|---|---|---|
+| unarmed, told 2.5 / 3.0 m/s: goes | 2.57 / 3.01 | 2.31 / 2.64 (steps/s at 2.5: 3.85 from 2.72) |
+| rifle, told 2.5 / 3.0: goes | 2.56 / 2.97 | 2.37 / 2.71 (2 of 48 fell at 3.0) |
+| unarmed, level 9, stairs / gaps crossed | 93 / 87% | 73 / 76% |
+| rifle, level 9, stairs / gaps crossed | 75 / 97% | 65 / 68% |
+| KV-47 falls a walker in 12 s, told 1.2, gun ready | 0.27 | 0.02 (varied 0.12 from 0.29) |
+| KV-47 falls, told 1.2, gun carried | 0.17 | 0.17 (varied 0.42 from 0.27) |
+| hand back: well / door / before the chest | 79 / 71 / 80% | 91 / 88 / 89% |
+| pistol hits at 0.8 m/s, 5.7 / 2.9 deg | 84 / 54% | 72 / 36% |
+
+Cover about level. In training: points reached 50% -> 36% at the policy's start -> 46%; terrain level 6 -> 3.9.
+
+The running was lost in the first 30 min of the policy's training (at40: told 2.5 goes 2.36; at70 2.31, at100 2.37,
+at130 2.30), so a trade, not a slow drift. The script no longer asks for it: the share of the run phase told over 1.8 m/s
+(1024 scripted walkers, 20 s, flat) is 28-33% in stage 43 and 23-26% in stage 44 with student2, and with student3 19%
+unarmed, 5% rifle, 4% pistol. Stage 44's follower holds a run at 1.0 m/s until it is within 0.08 rad of its goal; student3
+does not turn at small turns told (a rifle told -0.35 rad/s at 1.0 m/s went straight on for 8 s), so it never gets to run.
+Likely the cause of the lost running; not shown by a run of its own. The terrain's loss is not explained.
+
+For the next round: the run's goal drawn along the walker's own heading, so that it needs no turn first; the share told
+over 1.8 m/s printed in the log; from student2 again, not student3.
