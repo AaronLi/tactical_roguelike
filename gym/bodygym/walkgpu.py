@@ -444,6 +444,10 @@ STAGES.append(dict(STAGES[42], name='blends', blend=0.5))
 # ready has an aim ahead of it, drawn then; an unarmed hand on a point of its own body is not handed a pistol. The other half of the
 # walkers are stage 41's on the terrain, as stage 42 has them (walktune: the armed's legs copied less on the rough tiles' upper levels).
 STAGES.append(dict(STAGES[43], name='blends2', sc2=True))
+# stage 45: stage 44, a run's goal drawn where the walker already faces (and put there again once it is within 0.3 rad of facing it), so that
+# it runs at once: stage 44 held it at 1.0 m/s until within 0.08 rad, its run phase was told over 1.8 m/s a quarter of the time (student3: 5%
+# with a rifle, as it no longer turned at small turns told), and student3 lost its running.
+STAGES.append(dict(STAGES[44], name='blends3', runahead=True))
 # (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
 # quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
 # under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
@@ -1136,6 +1140,13 @@ class WalkGpuEnv:
             hand = torch.where(un, hu, hand); anchor = torch.where(un, au, anchor); off = torch.where(un[:, None], torch.stack([rr * a_.sin(), y, -rr * a_.cos()], -1), off)
         self.ask_reach(m, hand, anchor, off)
 
+    def _room(self, yq, pos):
+        """Where each walker faces on the ground (a unit vector), and how far its box goes on that way, m."""
+        hd = qrot(yq, self.enz.expand(self.n, 3)) * torch.tensor([1.0, 0.0, 1.0], device=self.dev); hd = hd / hd.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        x = pos[:, 0] - self.T.origin[self.tile, 0]; z = pos[:, 2] - self.zstart
+        far = lambda p, h, lo, hi: torch.where(h > 0, hi - p, p - lo).clamp_min(0) / h.abs().clamp_min(1e-4)
+        return hd, torch.minimum(far(x, hd[:, 0], -3.2, 3.2), far(z, hd[:, 2], -10.5, 1.5))
+
     def _scenario(self):
         n, dv = self.n, self.dev; m = self.sc_on
         if not bool(m.any()): return
@@ -1179,6 +1190,9 @@ class WalkGpuEnv:
             e = ent(1)  # a run, 4 m or more along the box; the armed's to a cover, 6 in 10
             gp = torch.where(prog < 4.5, prog + 4.0 + r[:, 1] * (5.0 - prog).clamp_min(0), prog - 4.0 - r[:, 1] * (prog - 4.0).clamp_min(0))
             g = torch.stack([ox + (2 * r[:, 0] - 1) * 2.0, gnd, self.zstart - gp], -1)
+            if self.st.get('runahead'):
+                hd, rm = self._room(yq, pos); da = 4.0 + r[:, 1] * (rm.clamp(max=9.0) - 4.0).clamp_min(0)
+                ga = pos + hd * da[:, None]; ga[:, 1] = gnd; g = torch.where((rm >= 4.0)[:, None], ga, g); self.sc_al = self.sc_al & ~e
             self.sc_goal = torch.where(e[:, None], g, self.sc_goal); self.sc_v = torch.where(e, 2.0 + r[:, 2], self.sc_v); self.sc_t = torch.where(e, 600, self.sc_t); self.sc_ck = torch.where(e, 0, self.sc_ck)
             cv = e & arm & (r[:, 3] < 0.6)
             if bool(cv.any()):
@@ -1234,6 +1248,14 @@ class WalkGpuEnv:
                 self.sc_goal = torch.where(rg[:, None], g, self.sc_goal); to = (self.sc_goal - pos) * hz; left = to.norm(dim=-1)
         mv = m & ((ph <= 1) | mrs)  # (to its point, as the game's path follower: a turn rate and a speed)
         v_ = qrot(qconj(yq), to / left.clamp_min(1e-6)[:, None]); err = -torch.atan2(v_[:, 0], -v_[:, 2]); sp = torch.minimum((left * 1.3).clamp_min(0.4), self.sc_v)
+        if self.st.get('runahead'):  # (nearly facing its goal: the goal, and a cover planned there, which is not seen before the arrival, put straight ahead)
+            hd, rm = self._room(yq, pos); sn = mv & runlike & ~self.sc_al & (err.abs() < 0.3) & (left > 1.5) & (rm > 2.5)
+            if bool(sn.any()):
+                l2 = torch.minimum(left, rm); g = pos + hd * l2[:, None]; g[:, 1] = self._ground(pos[:, 0:1], pos[:, 2:3])[:, 0]
+                self.sc_goal = torch.where(sn[:, None], g, self.sc_goal); left = torch.where(sn, l2, left); err = torch.where(sn, zf, err); self.sc_al = self.sc_al | sn
+                cs = (sn & (ph == 1) & (self.sc_ck > 0))[:, None]; dT = self.cov_T - self.cov_o; T2 = g + hd * (dT * hz).norm(dim=-1, keepdim=True); T2[:, 1] = g[:, 1] + dT[:, 1]
+                self.cov_T = torch.where(cs, T2, self.cov_T); self.cov_o = torch.where(cs, g, self.cov_o); self.cov_f = torch.where(cs, hd, self.cov_f)
+                sp = torch.minimum((left * 1.3).clamp_min(0.4), self.sc_v)
         sp = torch.where(runlike, torch.where(err.abs() > 0.6, sp.clamp(max=0.4 if self.st.get('sc2') else 1.0), sp), torch.where(err.abs() > 1.0, sp.clamp(max=0.3), sp))
         if self.st.get('sc2'):  # (a run is straight: no expert turns at one (walkturn: told 2.3 m/s and 0.25-0.5 rad/s, run9 falls 0.8-1.0 a walker in 10 s, 2 with a rifle). Turned to its goal at a walk first, run once within 0.08 rad, until 0.25 off)
             self.sc_al = torch.where(err.abs() < 0.08, torch.ones_like(self.sc_al), torch.where(err.abs() > 0.25, torch.zeros_like(self.sc_al), self.sc_al)); sp = torch.where(runlike & ~self.sc_al, sp.clamp(max=1.0), sp)

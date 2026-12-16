@@ -1232,3 +1232,11 @@ Likely the cause of the lost running; not shown by a run of its own. The terrain
 
 For the next round: the run's goal drawn along the walker's own heading, so that it needs no turn first; the share told
 over 1.8 m/s printed in the log; from student2 again, not student3.
+
+### Stage 45 (blends3), student4's: a run's goal straight ahead
+
+A run's goal is drawn along the way the walker faces where its box has 4 m that way; otherwise it turns at a walk as before,
+and once within 0.3 rad the goal (and a cover planned there, not yet seen by the policy) is put straight ahead and it runs.
+Told over 1.8 m/s, of the run phase (1024 walkers, 20 s): student2 22-27% in stage 44, 45-50% in 45; student3 41-48% in 45
+(4-19% in 44). 315 of 325 runs to a cover ended behind it. walktune's log has that share, and how much of a speed told over
+2 m/s is gone, unarmed and armed. student4: 150 min from student2, all else as student3.

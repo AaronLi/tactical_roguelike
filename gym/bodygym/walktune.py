@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK, EP_LEN
+from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK, EP_LEN, qrot
 from .walkppo import Agent
 from .walkdistill import NAMES, PARTS, FAST
 from .ppo_mj import TorchNorm
@@ -125,7 +125,7 @@ def main():
     ar = torch.arange(N, device=dev); disc = torch.zeros(N, device=dev)
     z = lambda k: torch.zeros(k, device=dev)
     # the log's sums: by expert (falls, reward, decisions), by a scripted walker's phase, in the 1.5 s after a phase's change, shots
-    A = dict(fo=z(NE), ro=z(NE), no=z(NE), fp=z(7), rp=z(7), np_=z(7), fc=z(1), nc=z(1), sh=z(1), hit=z(1), want=z(1), clear=z(1), cw=z(1), seen=z(1), hid=z(1))
+    A = dict(fo=z(NE), ro=z(NE), no=z(NE), fp=z(7), rp=z(7), np_=z(7), fc=z(1), nc=z(1), sh=z(1), hit=z(1), want=z(1), clear=z(1), cw=z(1), seen=z(1), hid=z(1), rph=z(1), rrun=z(1), ft=z(2), fg=z(2), fn=z(2))
     R0 = F0 = None; base = dict(ro=z(NE), fo=z(NE), no=z(NE)); Re = Fe = None; fall0 = None; guard = dict(f=0.0, n=0.0)
     print(f'tune: {N} walkers x {S} steps, stage {a.stage} ({STAGES[a.stage]["name"]}), {env.OBS} inputs; from {a.init}; scripted {float(env.sc_on.float().mean()):.0%}; '
           + ', '.join(f'{nm} {p}' for nm, p in zip(NAMES, paths)), flush=True)
@@ -169,6 +169,10 @@ def main():
                 chg = sc & (since < 90); A['fc'] += fell[chg].sum(); A['nc'] += chg.sum()
                 A['sh'] += (info['fire'] & wanted).sum(); A['hit'] += info['hit'].sum(); A['want'] += wanted.sum()
                 cw = wanted & (env.cov_kind > 0); A['clear'] += (env.cov_clear & cw).sum(); A['cw'] += cw.sum(); A['seen'] += env.cov_expo[hidden].sum(); A['hid'] += hidden.sum()
+                # (is a run told to run, and does it: the share of the scripted run phase told over 1.8 m/s; told and gone, unarmed and armed, of all told over 2 m/s)
+                rp_ = env.sc_on & (env.sc_ph == 1); A['rph'] += rp_.sum(); A['rrun'] += (rp_ & (env.cmd[:, 0] > 1.8)).sum()
+                fs = (env.cmd[:, 0] > 2.0) & ~done; yq_ = env._heading()[1]; vf_ = (env.qvel[:, :3] * qrot(yq_, env.enz.expand(N, 3))).sum(-1); ar_ = env.armed[fs].long()
+                A['ft'].index_add_(0, ar_, env.cmd[fs, 0]); A['fg'].index_add_(0, ar_, vf_[fs]); A['fn'].index_add_(0, ar_, one[fs])
                 obs, priv = obs2, priv2
             last_v = agent.critic(torch.cat([norm(obs), pnorm(priv)], -1)).squeeze(-1)
             adv = torch.zeros_like(rew_b); g = torch.zeros(N, device=dev)
@@ -246,6 +250,7 @@ def main():
                   + ' | scripted, by phase (reward, falls/s): ' + ' '.join(f'{nm} {float(A["rp"][i] / np_[i]):.2f} {float(A["fp"][i] / np_[i] * 60):.4f}' for i, nm in enumerate(PHASES))
                   + f' | falls/s in the 1.5 s after a change {float(A["fc"] / A["nc"].clamp_min(1) * 60):.4f}'
                   + f' | shots/s {float(A["sh"] / A["want"].clamp_min(1) * 60):.2f} hit {float(A["hit"] / A["sh"].clamp_min(1)):.0%} clear to shoot {float(A["clear"] / A["cw"].clamp_min(1)):.0%} seen hidden {float(A["seen"] / A["hid"].clamp_min(1)):.0%}'
+                  + f' | run phase told to run {float(A["rrun"] / A["rph"].clamp_min(1)):.0%}; told over 2 m/s, goes of it: ' + ' '.join(f'{nm} {float(A["fg"][i] / A["ft"][i].clamp_min(1)):.0%} of {float(A["ft"][i] / A["fn"][i].clamp_min(1)):.2f}' for i, nm in enumerate(('unarmed', 'armed')))
                   + f' | push {float(env.plevel.mean()):.2f} level {float(env.level[env.kind > 0].float().mean()):.1f} | points reached {env.pick_ok}/{env.pick_n} hands back {env.draw_ok}/{env.draw_n} holstered {env.hol_ok}/{env.hol_n}', flush=True)
             for v_ in A.values(): v_.zero_()
             env.pick_ok = env.pick_n = env.draw_ok = env.draw_n = env.hol_ok = env.hol_n = 0
