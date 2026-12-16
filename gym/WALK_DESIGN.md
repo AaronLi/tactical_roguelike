@@ -1240,3 +1240,25 @@ and once within 0.3 rad the goal (and a cover planned there, not yet seen by the
 Told over 1.8 m/s, of the run phase (1024 walkers, 20 s): student2 22-27% in stage 44, 45-50% in 45; student3 41-48% in 45
 (4-19% in 44). 315 of 325 runs to a cover ended behind it. walktune's log has that share, and how much of a speed told over
 2 m/s is gone, unarmed and armed. student4: 150 min from student2, all else as student3.
+
+### student4 measured (stage 45, 150 min from student2, 738M steps; 2026-12-16): as student3, not kept. The cause: the copy let go
+
+The run phase was told to run 44-46% of the time throughout, and the running was lost all the same: the reading under student3
+(the script seldom asks for a run) was wrong as the main cause. Unarmed told 2.5 / 3.0 goes 2.32 / 2.66 (student2 2.57 / 3.01);
+KV-47 2.40 / 2.78 (2.56 / 2.97); level 9 stairs / gaps crossed unarmed 66 / 80% (93 / 87), KV-47 59 / 84% (75 / 97); pistol hits
+at 0.8 m/s, 5.7 / 2.9 deg 70 / 35% (84 / 54). Better: hand back after the well 98% (79), door 91% (71), belt pouch at 4 cm 99% (86).
+
+| | copy's beta, gait and armed | lr | unarmed told 2.5 / 3.0 goes | stairs / gaps, level 9 |
+|---|---|---|---|---|
+| student1 (the copy) | - | - | 2.53 / 2.97 | |
+| student2, at40 | 0.5 from ~20 min | 1e-5 | 2.56 / 3.01 | 94 / 81% |
+| student2, at130 | 0.5 | 1e-5 | 2.56 / 3.02 | 93 / 84% |
+| ctrlB, 11 min of policy, stage 42 | 0.05 held | 3.3e-5 | 2.50 / 2.96 | 95 / 90% |
+| student4, at40 | 0.04 -> 0.005 | 3.3e-5 | 2.37 / 2.76 | 90 / 84% |
+| student4, the end | 0.005 | 3.3e-5 | 2.32 / 2.66 | 66 / 80% |
+
+student2's guard (falls over twice the start's, 110 times, from the pushes' ramp under an early baseline) held every beta at its
+maximum and the rate at its floor: by accident it was kept near the experts. With that mended, beta falls while the reward is at or
+over the start's, and gait and armed reach beta-min 0.005 in 20-60 min; the armed ended 36 nats off from 7. The reward rose while
+the speed fell, so the rule for beta cannot see the loss. The reach expert's beta stayed at its 0.2 and the reaches got better.
+Not yet shown by a run over the full time. Next: stage 45 from student2 with --beta-min 0.1.
