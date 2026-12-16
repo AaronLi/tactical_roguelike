@@ -107,7 +107,13 @@ def main():
                             experts=dict(zip(NAMES, paths)), beta=beta.tolist(), parts=PARTS), p + '.tmp'); os.replace(p + '.tmp', p)
         except Exception as e: print(f'save failed, the last one kept: {e}', flush=True)
 
-    obs = env.reset(); priv = env.priv; t0 = time.time(); it = 0; total = 0; tl = t0; nl = 0; snaps = 0
+    # the run's clock: a gap of over a minute between two looks (the process suspended; an update takes about 4 s) is not counted
+    ck = dict(seen=time.time(), off=0.0)
+    def clock():
+        n = time.time(); gap = n - ck['seen']; ck['seen'] = n
+        if gap > 60: ck['off'] += gap; print(f'paused for {gap / 60:.1f} min, not counted', flush=True)
+        return n - ck['off']
+    obs = env.reset(); priv = env.priv; t0 = clock(); it = 0; total = 0; tl = t0; nl = 0; snaps = 0
     if a.desync: env.t[:] = (torch.rand(N, device=dev) * EP_LEN).long()
     # where the command is among the inputs (found, not counted): 3, then the clock's 4, then the stand
     c_ = env.cmd.clone(); env.cmd[:] = torch.tensor([7.0, 8.0, 9.0], device=dev); o_ = env._observe(False)[0]; env.cmd[:] = c_
@@ -123,8 +129,8 @@ def main():
     R0 = F0 = None; base = dict(ro=z(NE), fo=z(NE), no=z(NE)); Re = Fe = None; fall0 = None; guard = dict(f=0.0, n=0.0)
     print(f'tune: {N} walkers x {S} steps, stage {a.stage} ({STAGES[a.stage]["name"]}), {env.OBS} inputs; from {a.init}; scripted {float(env.sc_on.float().mean()):.0%}; '
           + ', '.join(f'{nm} {p}' for nm, p in zip(NAMES, paths)), flush=True)
-    while (time.time() - t0) / 60 < a.minutes:
-        mins = (time.time() - t0) / 60; warm = mins < a.warm
+    while (clock() - t0) / 60 < a.minutes:
+        mins = (clock() - t0) / 60; warm = mins < a.warm
         with torch.no_grad():
             for t in range(S):
                 own = whose(env); row = torch.where((own == 2) & (env.cov_kind > 0), NE, own); sc, ph, since = env.sc_on.clone(), env.sc_ph.clone(), env.sc_since.clone()
@@ -223,7 +229,7 @@ def main():
             Re, Fe = R0.clone(), F0.clone()
             print('the policy from here. As it came, by expert: ' + ' '.join(f'{nm} reward {float(R0[i]):.2f} falls/s {float(F0[i]):.4f}' for i, nm in enumerate(NAMES)) + f' | all {fall0:.4f}', flush=True)
         if it % 10 == 0:
-            now = time.time(); no = A['no'].clamp_min(1); Rg = A['ro'] / no; Fg = A['fo'] / no * 60; np_ = A['np_'].clamp_min(1)
+            now = clock(); no = A['no'].clamp_min(1); Rg = A['ro'] / no; Fg = A['fo'] / no * 60; np_ = A['np_'].clamp_min(1)
             if not warm:
                 Re = 0.7 * Re + 0.3 * Rg; Fe = 0.7 * Fe + 0.3 * Fg; guard['f'] += float(A['fo'].sum()); guard['n'] += float(A['no'].sum())
                 if it % a.beta_every == 0:
