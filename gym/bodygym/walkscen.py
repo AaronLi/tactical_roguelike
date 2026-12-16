@@ -37,12 +37,14 @@ with torch.no_grad():
         if t % 2 == 0:
             qs.append(c(env.qpos)); mr = env.sc_on & env.sc_mr & (env.sc_ph == 5)
             L.append(dict(ph=c(env.sc_ph), mr=c(mr), cmd=c(env.cmd), dep=c(env.depth), want=c(env.want), pick=c(env.pick), pp=c(env.pick_p), goal=c(env.sc_goal), ck=c(env.sc_ck),
-                          cov=c(env.cov_kind), co=c(env.cov_o), cf=c(env.cov_f), cd=c(env.cov_d), cs=c(env.cov_side), ce=c(env.cov_edge), ct=c(env.cov_top), aim=c(env.aimw), rdy=c(env.ready)))
+                          cov=c(env.cov_kind), co=c(env.cov_o), cf=c(env.cov_f), cd=c(env.cov_d), cs=c(env.cov_side), ce=c(env.cov_edge), ct=c(env.cov_top), aim=c(env.aimw), rdy=c(env.ready), cT=c(env.cov_T), clear=c(env.cov_clear), expo=c(env.cov_expo), v=c(env.qvel[:, 0:3]), yaw=c(env._heading()[0]), still=c(env.still), fire=np.zeros(N, bool), hit=np.zeros(N, bool)))
         obs, rew, done, info = env.step(agent.actor(norm(obs)))
-        gone |= done
+        gone |= done; L[-1]['fire'] |= c(info['fire']); L[-1]['hit'] |= c(info['hit'].bool())
 ph = np.stack([l['ph'] for l in L]); mrs = np.stack([l['mr'] for l in L])
 ok = (arm0 & ~pis0 & ~gone & env.sc_on).cpu().numpy()
-score = np.minimum(mrs.sum(0), 150) + 150 * ((ph == 2) | (ph == 3)).any(0) + 60 * (ph == 1).any(0) - 10 ** 6 * ~ok
+ckr = np.stack([(l['ph'] == 1) & (l['ck'] > 0) for l in L]).any(0)
+fired = np.stack([l['fire'] & (l['ph'] == 3) for l in L]).sum(0)
+score = np.minimum(mrs.sum(0), 150) + np.minimum((ph == 3).sum(0), 120) + 150 * ckr + 10 * np.minimum(fired, 10) - 10 ** 6 * ~ok
 i = a.walker if a.walker >= 0 else int(score.argmax())
 print(f'{int(ok.sum())} of {N} armed with a rifle and never down in {a.seconds:g} s; fell or ended: {int(gone.sum())}; reaching on the move, s, the best five: {sorted((mrs.sum(0) * ok * 2 * DT).round(1).tolist())[-5:]}')
 assert a.walker >= 0 or ok[i], 'no walker to draw'
@@ -56,6 +58,12 @@ tl = [(0, what(0))]
 for f in range(1, len(L)):
     if what(f) != tl[-1][1]: tl.append((round(f * 2 * DT, 1), what(f)))
 print('walker', i, 'timeline:', tl)
+print('s | doing | told fwd side turn | goes fwd side m/s, turns rad/s | to its goal m | from its cover place m | shots hits | clear to shoot, seen')
+for f0 in range(0, len(L) - 15, 15):
+    l = L[f0]; l2 = L[f0 + 15]; y = float(l['yaw'][i]); v = np.mean([x['v'][i] for x in L[f0:f0 + 15]], 0); q0 = qs[f0][i]
+    fw = -(v[0] * math.sin(y) + v[2] * math.cos(y)) if False else float(v[0] * -math.sin(y) + v[2] * -math.cos(y)); sd = float(v[0] * math.cos(y) - v[2] * math.sin(y))
+    dy = (float(l2['yaw'][i]) - y + math.pi) % (2 * math.pi) - math.pi
+    print(f"{f0 * 2 * DT:4.1f} | {what(f0):22s} | {l['cmd'][i][0]:+.2f} {l['cmd'][i][1]:+.2f} {l['cmd'][i][2]:+.2f} | {fw:+.2f} {sd:+.2f} {dy / (15 * 2 * DT):+.2f} | {np.linalg.norm((l['goal'][i] - q0[:3])[[0, 2]]):.2f} | {np.linalg.norm((l['co'][i] - q0[:3])[[0, 2]]):.2f} | {sum(int(x['fire'][i]) for x in L[f0:f0 + 15])} {sum(int(x['hit'][i]) for x in L[f0:f0 + 15])} | {bool(l['clear'][i])} {float(l['expo'][i]):.2f} | want {bool(l['want'][i])} ready {bool(l['rdy'][i])} cov {int(l['cov'][i])} ck {int(l['ck'][i])}")
 
 # ---- render (as walkvideo: the walker's model, a checkered floor, the game's KV-47)
 xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.hip else 'walker.xml')).read()
@@ -98,14 +106,26 @@ def geom(kind, size, pos, mat, rgba):
     sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
     mujoco.mjv_initGeom(g, kind, np.array(size, dtype=float), np.array(pos, dtype=float), np.array(mat, dtype=float).flatten(), np.array(rgba, dtype=np.float32)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
 UP = np.array([[1.0, 0, 0], [0, 0, 1], [0, 1, 0]])  # (a cylinder's axis up: y)
+def line(p0, p1, wd, rgba):
+    sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
+    mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), np.array(rgba, dtype=np.float32)); mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, wd, np.array(p0, dtype=float), np.array(p1, dtype=float)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
+WALL = None; FL = 0; HT = 0; gb = m.body('gun').id
 for f, q in enumerate(qs):
     l = L[f]; d.qpos[:] = q[i]; mujoco.mj_forward(m, d); r.update_scene(d, camera='follow'); p = int(l['ph'][i])
     if p <= 1 or l['mr'][i]: geom(mujoco.mjtGeom.mjGEOM_CYLINDER, [0.18, 0.006, 0], l['goal'][i] + np.array([0, 0.008, 0]), UP, [0.2, 0.75, 0.9, 0.8])
     if l['pick'][i]: geom(mujoco.mjtGeom.mjGEOM_SPHERE, [0.035, 0, 0], l['pp'][i], np.eye(3), [1.0, 0.85, 0.1, 1])
-    if int(l['cov'][i]) > 0:
-        fo = l['cf'][i].astype(float); oo = l['co'][i].astype(float); rr = np.array([-fo[2], 0.0, fo[0]]); dd = float(l['cd'][i]); kd = int(l['cov'][i]); sd_ = float(l['cs'][i]); ed = float(l['ce'][i]); tp = float(l['ct'][i])
+    kd = int(l['cov'][i]) or (int(l['ck'][i]) if p == 1 else 0)  # (the wall: from the run to it on; left standing, fainter, when the walker is sent on)
+    if kd > 0:
+        fo = l['cf'][i].astype(float); oo = l['co'][i].astype(float); rr = np.array([-fo[2], 0.0, fo[0]]); dd = float(l['cd'][i]); sd_ = float(l['cs'][i]); ed = float(l['ce'][i]); tp = float(l['ct'][i])
         half = [1.0, 1.1, 0.02] if kd == 1 else [1.5, tp / 2, 0.02]
         cen = oo + fo * dd + (rr * (ed - sd_ * 1.0) + np.array([0, 1.1, 0]) if kd == 1 else np.array([0, tp / 2, 0]))
-        geom(mujoco.mjtGeom.mjGEOM_BOX, half, cen, np.stack([rr, np.array([0.0, 1.0, 0.0]), fo], 1), [0.5, 0.46, 0.4, 0.55])
+        WALL = (half, cen, np.stack([rr, np.array([0.0, 1.0, 0.0]), fo], 1))
+    if WALL: geom(mujoco.mjtGeom.mjGEOM_BOX, WALL[0], WALL[1], WALL[2], [0.5, 0.46, 0.4, 0.6 if kd > 0 else 0.25])
+    tg = l['cT'][i].astype(float) if int(l['cov'][i]) > 0 else (q[i][:3] + np.array([0, 0.5, 0]) + 8.0 * l['aim'][i]) if p == 4 else None  # (the threat: its cover's, or 8 m along the aim told)
+    FL = 3 if l['fire'][i] else FL - 1; HT = 4 if l['hit'][i] else HT - 1
+    if tg is not None and l['rdy'][i]: geom(mujoco.mjtGeom.mjGEOM_SPHERE, [0.3 if HT > 0 else 0.18, 0, 0], tg, np.eye(3), [1.0, 0.9, 0.2, 1] if HT > 0 else [0.9, 0.15, 0.1, 1])
+    if FL > 0:  # (a shot: along the barrel as it points, to the threat's distance)
+        gm = d.xmat[gb].reshape(3, 3); mz = d.xpos[gb] + gm @ np.array([0.0, 0.012, -0.54]); far = np.linalg.norm(tg - mz) if tg is not None else 8.0
+        line(mz, mz + gm @ np.array([0.0, 0.0, -1.0]) * far, 0.012, [1.0, 0.85, 0.3, 0.9]); geom(mujoco.mjtGeom.mjGEOM_SPHERE, [0.05, 0, 0], mz, np.eye(3), [1.0, 0.8, 0.3, 1])
     ff.stdin.write(r.render().tobytes())
 ff.stdin.close(); ff.wait(); print(out, len(qs), 'frames')

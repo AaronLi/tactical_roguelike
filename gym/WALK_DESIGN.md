@@ -1198,3 +1198,10 @@ the legs 0.3, the trunk 0.6 (ROUGH); the first episodes end apart (--desync); th
 the step a standing reach ends; the head told to the point. Smoke (512 walkers, 4 min): runs; the reach expert's share 19% (10), 72 nats off (43).
 walkscen: a clip of one scripted walker. student2 in stage 44, before any training there (runs/student2_blend.mp4): told to go on at 1 m/s
 and turn while it reloads, it all but stands, turns slowly, and has not reloaded in 9 s. Of 96, 5 fell or ended in 19 s.
+The first clip read with its walker's numbers (walkscen prints them): the shots were fired and hit but nothing of them was drawn, the wall drawn
+only while cov_kind was set; and the script's follower told a run and a turn together, which no expert does. walkturn (32 walkers a cell, 10 s,
+falls a walker): told 2.3 m/s and 0.25-0.5 rad/s run9 falls 0.8-1.0 unarmed, 1.8-2.4 with the rifle, student2 1.5-1.9 and 2.8-3.3 (straight: none);
+a rifle turns at about half the rate told (told 1.0 standing: 0.35 armed8b, 0.34 student2; at 1 m/s 0.7), and at a run told -0.5 turns +0.1.
+Stage 44's follower now (sc2): turned to the goal at a walk (0.4 m/s over 0.6 rad off, 1.0 until within 0.08), then run straight, no turn told
+over 1.8 m/s, until 0.25 off. walkscen draws the wall from the run to it on (left standing, fainter), the threat, each shot along the barrel, a hit.
+A run with a turn, and the rifle's slow turn, are the experts' own gaps: not this round's.

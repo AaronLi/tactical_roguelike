@@ -685,7 +685,7 @@ class WalkGpuEnv:
         n_, dv_ = self.n, self.dev; zl = lambda: torch.zeros(n_, dtype=torch.long, device=dv_)
         self.sc_on = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_auto = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_ph, self.sc_prev, self.sc_t, self.sc_since, self.sc_ck, self.sc_seq, self.sc_nseq, self.sc_tw = (zl() for _ in range(8))
         self.sc_goal = torch.zeros(n_, 3, device=dv_); self.sc_v = torch.zeros(n_, device=dv_); self.sc_mr = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_cmd = torch.zeros(n_, 3, device=dv_)
-        self.sc_mrt = torch.full((n_,), 10 ** 6, dtype=torch.long, device=dv_); self.sc_dep = torch.zeros(n_, device=dv_)
+        self.sc_mrt = torch.full((n_,), 10 ** 6, dtype=torch.long, device=dv_); self.sc_dep = torch.zeros(n_, device=dv_); self.sc_al = torch.zeros(n_, dtype=torch.bool, device=dv_)
         if self.terrain and self.st.get('flat'): self.kind = torch.where(self._rand(n_) < self.st['flat'], torch.zeros_like(self.kind), self.kind)
         self.graph = None
 
@@ -1234,9 +1234,12 @@ class WalkGpuEnv:
                 self.sc_goal = torch.where(rg[:, None], g, self.sc_goal); to = (self.sc_goal - pos) * hz; left = to.norm(dim=-1)
         mv = m & ((ph <= 1) | mrs)  # (to its point, as the game's path follower: a turn rate and a speed)
         v_ = qrot(qconj(yq), to / left.clamp_min(1e-6)[:, None]); err = -torch.atan2(v_[:, 0], -v_[:, 2]); sp = torch.minimum((left * 1.3).clamp_min(0.4), self.sc_v)
-        sp = torch.where(runlike, torch.where(err.abs() > 0.6, sp.clamp(max=1.0), sp), torch.where(err.abs() > 1.0, sp.clamp(max=0.3), sp))
+        sp = torch.where(runlike, torch.where(err.abs() > 0.6, sp.clamp(max=0.4 if self.st.get('sc2') else 1.0), sp), torch.where(err.abs() > 1.0, sp.clamp(max=0.3), sp))
+        if self.st.get('sc2'):  # (a run is straight: no expert turns at one (walkturn: told 2.3 m/s and 0.25-0.5 rad/s, run9 falls 0.8-1.0 a walker in 10 s, 2 with a rifle). Turned to its goal at a walk first, run once within 0.08 rad, until 0.25 off)
+            self.sc_al = torch.where(err.abs() < 0.08, torch.ones_like(self.sc_al), torch.where(err.abs() > 0.25, torch.zeros_like(self.sc_al), self.sc_al)); sp = torch.where(runlike & ~self.sc_al, sp.clamp(max=1.0), sp)
         if self.st.get('hurt'): sp = torch.where((self.t >= self.hurt_tell) & (self.hurt_leg < 0.6), sp.clamp(max=HURT_V), sp)
         tr = torch.where(sp > 1.8, (2.0 * err).clamp(-0.5, 0.5), (2.0 * err).clamp(-1.0, 1.0))
+        if self.st.get('sc2'): tr = torch.where(sp > 1.8, zf, tr)
         self.cmd = torch.where(mv[:, None], torch.stack([sp, zf, tr], -1), self.cmd); self.still = torch.where(mv, zf, self.still); self.depth = torch.where(mv, zf, self.depth); self.lean = torch.where(mv, zf, self.lean)
         self.ready = self.ready & ~mv; self.want = self.want & ~mv
         op = m & (ph == 4); self.sc_tw = self.sc_tw - op.long(); fl = op & (self.sc_tw <= 0)  # (in the open: a shot asked and not, 1-3 s)
