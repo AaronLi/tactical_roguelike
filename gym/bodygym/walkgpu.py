@@ -438,6 +438,12 @@ STAGES.append(dict(STAGES[41], name='scenarios', scen=0.8, flat=0.5, sit=True))
 # point round the body. Nothing in the world is asked on the move. The legs are the mover's work and the arm the reacher's: walktune
 # copies each from its own expert. (At a cover a reach was already both: the cover's place and crouch held, stage 42.)
 STAGES.append(dict(STAGES[42], name='blends', blend=0.5))
+# 44: stage 43 with its faults and stage 42's mended (sc2; neither was changed: student2 is stage 42's). A reach on the move begins
+# on the way (a time drawn as a patrol or a run begins; at the goal it was a brake, a turn and a start), not on a run to a cover; a
+# mover in the open that leaves its box is walked back to its middle; its crouch is kept through the reach; a walker told to stand
+# ready has an aim ahead of it, drawn then; an unarmed hand on a point of its own body is not handed a pistol. The other half of the
+# walkers are stage 41's on the terrain, as stage 42 has them (walktune: the armed's legs copied less on the rough tiles' upper levels).
+STAGES.append(dict(STAGES[43], name='blends2', sc2=True))
 # (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
 # quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
 # under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
@@ -679,6 +685,7 @@ class WalkGpuEnv:
         n_, dv_ = self.n, self.dev; zl = lambda: torch.zeros(n_, dtype=torch.long, device=dv_)
         self.sc_on = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_auto = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_ph, self.sc_prev, self.sc_t, self.sc_since, self.sc_ck, self.sc_seq, self.sc_nseq, self.sc_tw = (zl() for _ in range(8))
         self.sc_goal = torch.zeros(n_, 3, device=dv_); self.sc_v = torch.zeros(n_, device=dv_); self.sc_mr = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_cmd = torch.zeros(n_, 3, device=dv_)
+        self.sc_mrt = torch.full((n_,), 10 ** 6, dtype=torch.long, device=dv_); self.sc_dep = torch.zeros(n_, device=dv_)
         if self.terrain and self.st.get('flat'): self.kind = torch.where(self._rand(n_) < self.st['flat'], torch.zeros_like(self.kind), self.kind)
         self.graph = None
 
@@ -960,7 +967,7 @@ class WalkGpuEnv:
             if self.reach_cok > 0.5 * self.reach_cn: self.reach_r = max(PICK_R, self.reach_r - 0.01)
             self.reach_cn = self.reach_cok = 0
         if self.pick_auto and self.pick_arms and self.st.get('shoot') and self.st.get('take', True):  # (a pistol picked up)
-            take = got & (self.pick_hand > 0) & ~self.armed & (self._rand(n) < 0.5)
+            take = got & (self.pick_hand > 0) & ~self.armed & (self._rand(n) < 0.5) & ~(self.pick_body & bool(self.st.get('sc2')))
             if bool(take.any()): self._take(take.nonzero().squeeze(-1))
         hl = self.bid['handL']; sup = self.xpos[:, self.pist] + qrot(self.xquat[:, self.pist], self.g_psup)
         sup = torch.where(self.pistol[:, None], sup, self.xpos[:, self.gun] + qrot(self.xquat[:, self.gun], torch.stack([torch.full_like(self.g_sup, RSUP[0]), self.g_supy, -self.g_sup], -1)))
@@ -1099,7 +1106,7 @@ class WalkGpuEnv:
     def _scen_reset(self, idx):
         k = idx.numel(); on = (self.kind[idx] == 0) & (self._rand(k) < self.st['scen'])
         self.sc_on[idx] = on; self.sc_ph[idx] = 6; self.sc_prev[idx] = 6; self.sc_t[idx] = (30 * self._rand(k)).long(); self.sc_since[idx] = 10 ** 6
-        self.sc_ck[idx] = 0; self.sc_seq[idx] = 0; self.sc_nseq[idx] = 0; self.sc_auto[idx] = False; self.sc_tw[idx] = 0; self.sc_mr[idx] = False
+        self.sc_ck[idx] = 0; self.sc_seq[idx] = 0; self.sc_nseq[idx] = 0; self.sc_auto[idx] = False; self.sc_tw[idx] = 0; self.sc_mr[idx] = False; self.sc_mrt[idx] = 10 ** 6
         self.cov_kind[idx] = torch.where(on, torch.zeros_like(self.cov_kind[idx]), self.cov_kind[idx]); self.want[idx] = self.want[idx] & ~on
         self.cmd[idx] = torch.where(on[:, None], torch.zeros_like(self.cmd[idx]), self.cmd[idx]); self.still[idx] = torch.where(on, torch.ones_like(self.still[idx]), self.still[idx])
         self.depth[idx] = torch.where(on, torch.zeros_like(self.depth[idx]), self.depth[idx]); self.lean[idx] = torch.where(on, torch.zeros_like(self.lean[idx]), self.lean[idx])
@@ -1140,7 +1147,7 @@ class WalkGpuEnv:
         self.sc_seq = torch.where(asked, 1, self.sc_seq)
         wait = m & (ph == 5) & self.sc_auto & (self.sc_seq == 0)
         self.tpick = torch.where(m & ~self.pick & ~wait, 10 ** 9, self.tpick)
-        self.sc_t -= 1; self.sc_since += 1
+        self.sc_t -= 1; self.sc_since += 1; self.sc_mrt -= 1
         nx = m & (ph == 5) & ~self.sc_auto & ~self.pick & (self.sc_seq + 1 < self.sc_nseq) & (self.sc_t > 0)  # (the next point of a reload, at once)
         if bool(nx.any()):
             self.sc_seq = self.sc_seq + nx.long(); self.draw_n -= int((nx & self.draw).sum()); self._scen_ask(nx); self.draw_back = self.draw_back & ~nx
@@ -1151,9 +1158,12 @@ class WalkGpuEnv:
         free = ~self.pick & ~self.hand_off & ~self.draw
         end = torch.where(ph == 1, (left < 0.3) | (self.sc_t <= 0), torch.where(ph == 5, free & ((self.sc_seq >= self.sc_nseq - 1) | (self.sc_t <= 0)), self.sc_t <= 0))
         end = m & (end | ((ph == 0) & (left < 0.4)) | ((ph == 4) & outside))
+        force = (m & (ph <= 1) & (self.sc_mrt <= 0) & (left > 1.5) & free & ~end & ~outside & ((ph == 0) | (self.sc_ck == 0))) if self.st.get('sc2') else torch.zeros_like(end)  # (a reach on the way)
+        end = end | force
         if bool(end.any()):
             ctx = torch.where(arm, torch.where(self.cov_kind > 0, 2, 1), 0)
             new = (self._rand(n)[:, None] > self._sc_table[ctx, ph]).sum(-1).clamp(max=6)
+            new = torch.where(force, torch.full_like(new, 5), new); self.sc_mrt = torch.where(end, big, self.sc_mrt)
             new = torch.where(outside, torch.zeros_like(new), new)
             new = torch.where((ph == 1) & (self.sc_ck > 0) & (left < 0.3), torch.full_like(new, 2), new)
             r = self._rand(n, 6); ent = lambda p_: end & (new == p_)
@@ -1164,6 +1174,8 @@ class WalkGpuEnv:
             e = ent(0)  # patrol: a walk to a point of its box
             g = torch.stack([ox + (2 * r[:, 0] - 1) * 2.5, gnd, self.zstart - 9.0 * r[:, 1]], -1)
             self.sc_goal = torch.where(e[:, None], g, self.sc_goal); self.sc_v = torch.where(e, 0.6 + 0.7 * r[:, 2], self.sc_v); self.sc_t = torch.where(e, (180 + 300 * r[:, 3]).long(), self.sc_t)
+            if self.st.get('sc2'):
+                e01 = (ent(0) | ent(1)) & (self._rand(n) < self.st['blend']); self.sc_mrt = torch.where(e01, (20 + 130 * self._rand(n)).long(), self.sc_mrt)
             e = ent(1)  # a run, 4 m or more along the box; the armed's to a cover, 6 in 10
             gp = torch.where(prog < 4.5, prog + 4.0 + r[:, 1] * (5.0 - prog).clamp_min(0), prog - 4.0 - r[:, 1] * (prog - 4.0).clamp_min(0))
             g = torch.stack([ox + (2 * r[:, 0] - 1) * 2.0, gnd, self.zstart - gp], -1)
@@ -1191,7 +1203,9 @@ class WalkGpuEnv:
             e = ent(5)  # a reach: the armed's reload half the time, else one request of _picks' own
             opn = e & (self.cov_kind == 0); mr = torch.zeros_like(e)
             if self.st.get('blend'):  # (made on the move: as it was going, the hand to its own body or gun)
-                mr = opn & (self._rand(n) < self.st['blend']) & ((ph <= 1) | ((ph == 4) & (self.still < 0.5))); opn = opn & ~mr
+                mr = opn & (self._rand(n) < self.st['blend']) & ((ph <= 1) | ((ph == 4) & (self.still < 0.5)))
+                if self.st.get('sc2'): mr = opn & (force | ((self._rand(n) < self.st['blend']) & (ph == 4) & (self.still < 0.5))); self.sc_dep = torch.where(mr, self.depth, self.sc_dep)
+                opn = opn & ~mr
                 self.sc_mr = self.sc_mr | mr; self.sc_cmd = torch.where(mr[:, None], self.cmd, self.sc_cmd)
             self.cmd = torch.where(opn[:, None], torch.zeros_like(self.cmd), self.cmd); self.still = torch.where(opn, 1.0, self.still); self.lean = torch.where(opn, zf, self.lean); self.depth = torch.where(opn, zf, self.depth)
             self.want = self.want & ~e; au = (~arm | (r[:, 0] < 0.5)) & ~mr
@@ -1201,11 +1215,19 @@ class WalkGpuEnv:
             e = ent(6)  # stand
             self.cmd = torch.where(e[:, None], torch.zeros_like(self.cmd), self.cmd); self.still = torch.where(e, 1.0, self.still); self.lean = torch.where(e, zf, self.lean); self.depth = torch.where(e, zf, self.depth)
             self.want = self.want & ~e; self.ready = torch.where(e, r[:, 0] < 0.5, self.ready); self.sc_t = torch.where(e, (30 + 90 * r[:, 1]).long(), self.sc_t)
+            if self.st.get('sc2'):  # (an aim ahead of it: the last one drawn may be behind)
+                ya6 = (2 * r[:, 2] - 1) * 0.6; self.aimw = torch.where(e[:, None], qrot(yq, torch.stack([ya6.sin(), zf, -ya6.cos()], -1)), self.aimw)
             ph = self.sc_ph; to = (self.sc_goal - pos) * hz; left = to.norm(dim=-1)
+        if self.st.get('sc2'):  # (a mover from the open out of its box: walked to the box's middle, as a patrol)
+            cvt = m & (ph == 5) & self.sc_mr & (self.sc_prev > 1) & outside
+            if bool(cvt.any()):
+                self.sc_prev = torch.where(cvt, 0, self.sc_prev); self.sc_v = torch.where(cvt, 1.0, self.sc_v)
+                self.sc_goal = torch.where(cvt[:, None], torch.stack([ox, pos[:, 1], self.zstart - 4.5], -1), self.sc_goal); to = (self.sc_goal - pos) * hz; left = to.norm(dim=-1)
         mrn = m & (ph == 5) & self.sc_mr; mrs = mrn & (self.sc_prev <= 1); runlike = (ph == 1) | (mrs & (self.sc_prev == 1))
         if bool(mrn.any()):  # (a reach on the move: no stand, no cost for leaving where it was asked; at its point, another of the box)
             self.pick_x0 = torch.where(mrn[:, None], self.qpos[:, [0, 2]], self.pick_x0); self.pick_wait = self.pick_wait & ~mrn
             mo = mrn & ~mrs; self.cmd = torch.where(mo[:, None], self.sc_cmd, self.cmd); self.still = torch.where(mo, zf, self.still)
+            if self.st.get('sc2'): self.depth = torch.where(mo, self.sc_dep, self.depth); self.pick_depth = torch.where(mo, self.sc_dep, self.pick_depth)
             rg = mrs & (left < 0.6)
             if bool(rg.any()):
                 r2 = self._rand(n, 2); g = torch.stack([ox + (2 * r2[:, 0] - 1) * 2.5, pos[:, 1], self.zstart - 9.0 * r2[:, 1]], -1)

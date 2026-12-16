@@ -1189,3 +1189,12 @@ Terrain, measured at last (runs/terrain_measure.txt; 128 walkers a cell, first e
 unarmed 99/1, run9 KV-47 91/7, armed8b 67/33, student1 unarmed 93/5 KV-47 77/21, student2 93/7 and 75/22. Gaps unarmed: run9 100/0, student1
 84/16, student2 87/13. Curb and clutter 91-100 everywhere. To level 6 nearly all cross. Told 0.6 m/s the steepest stairs unarmed are crossed by
 16-23% (run9 and the students alike) with no falls: not looked into (stalled or slow).
+
+2026-12-15, the blended round. Stage 44 (blends2: stage 43 with sc2): a reach on the move begins on the way (a time drawn as a patrol or a run
+begins), not on a run to a cover; a mover from the open out of its box is walked to its middle; its crouch kept through the reach; a stand told
+ready has an aim ahead; an unarmed hand on its own body is handed no pistol. walktune: a reach on the move shows each expert what it has had (the
+mover no request; the reacher a stand, the clock stopped), the unarmed's other arm is the mover's; the armed on the rough tiles from level 6 copy
+the legs 0.3, the trunk 0.6 (ROUGH); the first episodes end apart (--desync); the terrain from level 6, beta at most 0.2. Left: a run may begin
+the step a standing reach ends; the head told to the point. Smoke (512 walkers, 4 min): runs; the reach expert's share 19% (10), 72 nats off (43).
+walkscen: a clip of one scripted walker. student2 in stage 44, before any training there (runs/student2_blend.mp4): told to go on at 1 m/s
+and turn while it reloads, it all but stands, turns slowly, and has not reloaded in 9 s. Of 96, 5 fell or ended in 19 s.

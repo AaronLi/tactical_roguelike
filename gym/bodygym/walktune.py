@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK
+from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK, EP_LEN
 from .walkppo import Agent
 from .walkdistill import NAMES, PARTS, FAST
 from .ppo_mj import TorchNorm
@@ -29,6 +29,7 @@ from .ppo_mj import TorchNorm
 PHASES = ('patrol', 'run', 'hide', 'peek', 'open', 'reach', 'stand')
 COVER_REACH = dict(legs=0.2, trunk=0.5, arms=1.0)  # (a reach at a cover: the reach expert's legs and trunk copied this much)
 MOVE_REACH = dict(legs=1.0, trunk=0.5, arms=1.0)   # (a reach on the move, stage 43: the legs and trunk are the mover's expert's, the arms the reach expert's)
+ROUGH = dict(legs=0.3, trunk=0.6, arms=1.0)        # (the armed on the rough tiles from --rough-level up: armed8b falls on 33 in 100 of the steepest stairs, run9 with the rifle 7; the reward has the legs there)
 
 
 def whose(env):
@@ -56,6 +57,7 @@ def main():
     ap.add_argument('--plevel', type=float, default=1.0, help='the pushes from the start (1: full strength; a new env has them at 0 and takes 10 episodes, 27 min, to bring them in: student2 had its baselines taken on the easy start)')
     ap.add_argument('--level', type=int, default=5, help='the terrain tiles level at the start (-1: as a new env draws them, 0-3)')
     ap.add_argument('--pg', type=float, default=1.0, help='a trial: the PPO term times this (0: the copy alone)'); ap.add_argument('--adv-global', type=int, default=0, help='a trial, 1: the advantages normalised over all walkers')
+    ap.add_argument('--rough-level', type=int, default=6); ap.add_argument('--desync', type=int, default=1, help='1: the first episodes end at times drawn apart (student2: all together, a 50 update cycle in every column)')
     ap.add_argument('--led', type=int, default=0, help='a trial, 1: the experts act (the teachers as a policy, phase by phase)')
     ap.add_argument('--leg-contacts', type=int, default=1); ap.add_argument('--st', default='', help='a trial: the stage changed for this run, key=value with commas')
     a = ap.parse_args()
@@ -86,10 +88,11 @@ def main():
         with torch.no_grad(): agent.log_std[:AJ].fill_(math.log(a.std))
     # each action's part of the body; the weights' rows: each expert's, then a reach at a cover
     part = torch.zeros(AJ, dtype=torch.long, device=dev); pn = ('legs', 'trunk', 'arms'); gi = {'legL': 0, 'legR': 0, 'trunk': 1, 'armL': 2, 'armR': 2}
-    for sl, g in zip(env.a_h.tolist(), env.g_h.tolist()): part[sl] = gi[GROUPS[g]]
+    armside = torch.zeros(env.ACT, device=dev); sd_ = {'armL': -1.0, 'armR': 1.0}  # (each action's arm: -1 the left's, 1 the right's, 0 no arm's)
+    for sl, g in zip(env.a_h.tolist(), env.g_h.tolist()): part[sl] = gi[GROUPS[g]]; armside[sl] = sd_.get(GROUPS[g], 0.0)
     for sls, g in zip(env.a_b.tolist(), env.g_b.tolist()):
-        for sl in sls: part[sl] = gi[GROUPS[g]]
-    wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part], [MOVE_REACH[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 2, AJ]
+        for sl in sls: part[sl] = gi[GROUPS[g]]; armside[sl] = sd_.get(GROUPS[g], 0.0)
+    wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part], [MOVE_REACH[pn[int(p_)]] for p_ in part], [ROUGH[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 3, AJ]
     arms = torch.cat([part == 2, torch.zeros(1, dtype=torch.bool, device=dev)])  # (the action's arm slots; the trigger is not one)
     opt_a = torch.optim.Adam(list(agent.actor.parameters()) + [agent.log_std], lr=a.lr, eps=1e-5)
     opt_c = torch.optim.Adam(agent.critic.parameters(), lr=a.critic_lr, eps=1e-5)
@@ -105,6 +108,11 @@ def main():
         except Exception as e: print(f'save failed, the last one kept: {e}', flush=True)
 
     obs = env.reset(); priv = env.priv; t0 = time.time(); it = 0; total = 0; tl = t0; nl = 0; snaps = 0
+    if a.desync: env.t[:] = (torch.rand(N, device=dev) * EP_LEN).long()
+    # where the command is among the inputs (found, not counted): 3, then the clock's 4, then the stand
+    c_ = env.cmd.clone(); env.cmd[:] = torch.tensor([7.0, 8.0, 9.0], device=dev); o_ = env._observe(False)[0]; env.cmd[:] = c_
+    ic = int(((o_[:-2] == 7.0) & (o_[1:-1] == 8.0) & (o_[2:] == 9.0)).nonzero()[0]); pk0 = c0 - 4
+    assert torch.allclose(obs[:, ic:ic + 3], env.cmd) and torch.allclose(obs[:, ic + 7], env.still) and STAGES[a.stage].get('pick'), 'the command is not where it was found'
     obs_b = torch.zeros(S, N, env.OBS, device=dev); priv_b = torch.zeros(S, N, env.PRIV, device=dev); act_b = torch.zeros(S, N, env.ACT, device=dev); tgt_b = torch.zeros(S, N, env.ACT, device=dev)
     own_b = torch.zeros(S, N, dtype=torch.long, device=dev); row_b = torch.zeros(S, N, dtype=torch.long, device=dev)
     logp_b, rew_b, done_b, val_b = (torch.zeros(S, N, device=dev) for _ in range(4))
@@ -125,8 +133,14 @@ def main():
                 tgt = mus[own, ar]
                 mr = env.sc_on & env.sc_mr & (env.sc_ph == 5) & (own >= 2)
                 if bool(mr.any()):  # (a reach on the move: all but the arms from the mover's expert)
+                    # (each expert shown what it has had: the mover no request; the reacher told to stand, the clock stopped. The unarmed's other arm is the mover's)
                     mover = torch.where(env.armed & ~(torch.hypot(env.cmd[:, 0], env.cmd[:, 1]) > FAST), 1, 0)
-                    tgt = torch.where(mr[:, None] & ~arms[None, :], mus[mover, ar], tgt); row = torch.where(mr, NE + 1, row)
+                    om = oc.clone(); om[:, pk0:pk0 + 4] = 0; orc = oc.clone(); orc[:, ic:ic + 7] = 0; orc[:, ic + 7] = 1
+                    mu_mv = torch.stack([ag.actor(nm(om[:, :k])) for ag, nm, k in experts[:2]], 0)[mover, ar]
+                    mu_rc = torch.stack([ag.actor(nm(orc[:, :k])) for ag, nm, k in experts[2:]], 0)[(own - 2).clamp_min(0), ar]
+                    rarm = arms[None, :] & (env.armed[:, None] | (armside[None, :] == env.pick_hand[:, None]))
+                    tgt = torch.where(mr[:, None], torch.where(rarm, mu_rc, mu_mv), tgt); row = torch.where(mr, NE + 1, row)
+                row = torch.where((own == 1) & (env.kind > 0) & (env.level >= a.rough_level), NE + 2, row)
                 tgt[:, AJ] = torch.where(env.want, tgt[:, AJ], tgt[:, AJ].clamp(max=-3.0))
                 on = norm(obs)
                 act, lp_ = agent.sample(tgt if a.led else agent.actor(on))
