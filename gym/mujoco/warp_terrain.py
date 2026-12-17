@@ -1,5 +1,5 @@
-"""The walker's throughput on the GPU with the terrain tiles in (gym/WALK_DESIGN.md §6, §8): one model (walker.xml, made by
-js/mjbody.ts from MjBody.WALKER) with every tile's boxes in its world, every world started at the head of a tile and
+"""The walker's throughput on the GPU with the terrain tiles in (gym/WALK_DESIGN.md §6, §8): one model (walker_hip.xml, made by
+js/mjbody.ts from MjBody.WALKER_HIP) with every tile's boxes in its world, every world started at the head of a tile and
 sent forward at walking pace into what's there, unpowered (a stumble and a fall: as many contacts as a body gets).
 Against the same on the flat floor, for each broadphase MuJoCo Warp has.
     python mujoco/warp_terrain.py [nworld ...] [--diffs 10] [--steps 300] [--bp nxn,sap_tile,sap_segmented]
@@ -18,7 +18,7 @@ ap.add_argument('--diffs', type=int, default=10, help='difficulty levels per til
 ap.add_argument('--steps', type=int, default=300, help='physics steps timed (after 100 to settle the graph)')
 ap.add_argument('--bp', default='nxn,sap_tile,sap_segmented')
 ap.add_argument('--nconmax', type=int, default=48, help='contacts a world, at most')
-ap.add_argument('--sole', default='asis', help='how the box soles meet box terrain: asis (walker.xml: no margin), margin0 (any margin taken off),'
+ap.add_argument('--sole', default='asis', help='how the box soles meet box terrain: asis (walker_hip.xml: no margin), margin0 (any margin taken off),'
                 ' nomulticcd (one point a box-box contact). MuJoCo Warp has no box-box contact with a margin, so a sole with one fails on boxes')
 ap.add_argument('--njmax', type=int, default=256, help='constraint rows a world, at most')
 args = ap.parse_args()
@@ -63,8 +63,8 @@ def tile_boxes(kind, d, rng):
 
 
 def build(terrain, sole):
-    """walker.xml with the tiles' boxes in its world (terrain) or without; the tiles' centres and start heights."""
-    xml = open(os.path.join(HERE, 'walker.xml')).read()
+    """walker_hip.xml with the tiles' boxes in its world (terrain) or without; the tiles' centres and start heights."""
+    xml = open(os.path.join(HERE, 'walker_hip.xml')).read()
     if sole == 'margin0':
         import re
         xml = re.sub(r' margin="[^"]*" gap="[^"]*"', '', xml)

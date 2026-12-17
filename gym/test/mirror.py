@@ -1,4 +1,4 @@
-"""The mirror maps (bodygym/mirror.py) against the walker's own MuJoCo model (gym/mujoco/walker.xml, made by js/mjbody.ts
+"""The mirror maps (bodygym/mirror.py) against a MuJoCo model with the joints the walker's inputs are in (made by js/mjbody.ts
 from MjBody.WALKER): each map undone by itself, a mirrored pose putting every body where its partner's mirror image is,
 and a mirrored state under mirrored joint forces moving as the mirror image of the original. Exits 1 on a failure.
     python test/mirror.py            (from gym/; reads the joints from the built game: npx tsc -p . at the root)"""
@@ -11,7 +11,7 @@ from bodygym.mirror import Layout, JointMap, POLAR, body_pairs
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 J = json.loads(subprocess.run(['node', '--no-warnings', '-e', "const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M.WALKER)))"],
                               cwd=ROOT, capture_output=True, text=True, check=True).stdout)
-# (walker.xml without its guns: a gun in the right hand is no mirror image of itself)
+# (without its guns: a gun in the right hand is no mirror image of itself)
 XML = subprocess.run(['node', '--no-warnings', '-e', "const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(M.xml(Object.assign({}, M.WALKER, { gun: null, pistol: null })))"],
                      cwd=ROOT, capture_output=True, text=True, check=True).stdout
 jm = JointMap(J)

@@ -81,7 +81,7 @@ for f0 in range(0, len(L) - 15, 15):
     print(f"{f0 * 2 * DT:4.1f} | {what(f0):22s} | {l['cmd'][i][0]:+.2f} {l['cmd'][i][1]:+.2f} {l['cmd'][i][2]:+.2f} | {fw:+.2f} {sd:+.2f} {dy / (15 * 2 * DT):+.2f} | {np.linalg.norm((l['goal'][i] - q0[:3])[[0, 2]]):.2f} | {np.linalg.norm((l['co'][i] - q0[:3])[[0, 2]]):.2f} | {sum(int(x['fire'][i]) for x in L[f0:f0 + 15])} {sum(int(x['hit'][i]) for x in L[f0:f0 + 15])} | {bool(l['clear'][i])} {float(l['expo'][i]):.2f} | want {bool(l['want'][i])} ready {bool(l['rdy'][i])} cov {int(l['cov'][i])} ck {int(l['ck'][i])}")
 
 # ---- render (as walkvideo: the walker's model, a checkered floor, the game's KV-47)
-xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.hip else 'walker.xml')).read()
+xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml')).read()
 xml = env.T.xml(xml)
 xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builtin="checker" rgb1=".32 .34 .37" rgb2=".24 .25 .28" width="512" height="512"/>
 <material name="grid" texture="grid" texrepeat="60 60" reflectance="0"/></asset>

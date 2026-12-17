@@ -1,0 +1,6 @@
+{"about": "turns told at 2 s (+ left), on the spot and walking", "seconds": 8, "from": 3,
+ "show": ["fell", "turns", "t90", "goes", "off", "pelvis", "chest", "stoop"],
+ "cells": [{"weapon": ["none", "rifle"], "at": [{"2": {"turn": 1.0}}, {"2": {"turn": -1.0}}, {"2": {"turn": 2.5}}, {"2": {"turn": -2.5}}]},
+           {"name": "walking", "weapon": ["none", "rifle"], "fwd": 1.0, "at": [{"2": {"turn": 1.5}}, {"2": {"turn": -1.5}}]},
+           {"name": "up", "weapon": ["rifle", "pistol"], "state": "up", "at": [{"2": {"turn": 2.5}}, {"2": {"turn": -2.5}}]},
+           {"name": "up, walking", "weapon": "rifle", "state": "up", "fwd": 0.8, "at": [{"2": {"turn": 1.5}}, {"2": {"turn": -1.5}}]}]}

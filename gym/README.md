@@ -413,7 +413,7 @@ killhouse with it (`&mjw=` picks the weights).
 ## The walker (`bodygym/walkgpu.py`, `bodygym/walkppo.py`)
 
 A walking controller trained with no reference motion (the design: [WALK_DESIGN.md](WALK_DESIGN.md)). The body is
-`mujoco/walker.xml` (`MjBody.WALKER`: human-scale torques, a heel and a toe hinge). The action is an absolute PD target
+`mujoco/walker_hip.xml` (`MjBody.WALKER_HIP`: human-scale torques, a heel and a toe hinge). The action is an absolute PD target
 for each joint around the neutral standing pose (a hinge's -1..1 to the ends of its range, a ball's to a turn up to its
 cone), plus a stiffness of 0.2 to 1 for each of five groups (each leg, the trunk, each arm), low-pass filtered (30 ms).
 The torques are clamped to each joint's limit. There's no gravity compensation, so the motors hold the body up
@@ -445,6 +445,12 @@ pushes walkers every 2-6 s (pelvis or chest, any side, over 0.05-0.2 s), each wa
 the walkers with a rifle (both hands) or a pistol (right hand) and an aim direction to point it along, gives the legs
 contacts with each other, keeps idle arms down and the trunk upright, and ends an episode stalled at the foot of a flight.
 
+A measurement is a file: a suite in `walktests/` says the weapon, what is told and when, pushes, wounds, cover and terrain, and one runner
+(`walktest.py`, the format at its head) refuses what it does not know, measures at the checkpoint's own stage, checks each step that the walkers
+were told what the suite says, and saves the whole setup with the results in `runs/<name>/tests/`. Tools and trainers make their environments and
+change a stage's settings through `walksetup.py`, and a checkpoint keeps the settings it was trained with (`setup`). (The ball-hip body of
+`walk1` to `walk24`, and the tools before these, are in git up to bade0990.)
+
 ```bash
 python -m bodygym.walkppo --name walk --minutes 120         # runs/walk/: latest.pt, stage<k>.pt, metrics.csv
 python test/walkmirror.py                                    # the env's mirror maps against its physics
@@ -453,25 +459,19 @@ python -m bodygym.walkppo --name walk3 --init runs/walk2_m2a/model.pt --stage 2 
 python -m bodygym.walkload runs/walk/latest.pt --speeds 0.8,1.2   # each joint's torque against its limit, time at it, work share
 python -m bodygym.walkppo --name walk4 --init runs/walk3_m3a/model.pt --stage 3 --minutes 180  # terrain
 python test/walkmirror.py --terrain                         # the mirror maps on stairs tiles
-python -m bodygym.walkcross runs/walk4/latest.pt --levels 0,3,6,9        # crossed / fell on each kind at fixed levels
 python -m bodygym.walkvideo runs/walk4/latest.pt --tiles stairs:0,stairs:9,gaps:9 --speeds 1.0   # terrain panels
 python -m bodygym.walkppo --name walk5 --init runs/walk4_m4a/model.pt --init-std 0.15 --stage 4 --minutes 180  # crouching
 python -m bodygym.walkvideo runs/walk5/latest.pt --stage 2 --speeds 0.6,0.6,0.6,0 --depths 0,0.5,1,1   # crouch panels
-python -m bodygym.walkpush runs/walk6/latest.pt                          # push survival: fallen share by push size, side, body
 python -m bodygym.walkvideo runs/walk6/latest.pt --stage 2 --speeds 0.8 --pushes chest:left:1,pelvis:back:1.5   # push panels
-python -m bodygym.walkomni runs/walk7/latest.pt [--depth 0.5]           # every direction held: speed reached, falls, head, arms
 python -m bodygym.walkvideo runs/walk7/latest.pt --stage 2 --cmds 0.8:0:0,-0.6:0:0,0:0.5:0,0:0:1.2   # fwd:side:turn panels
 python -m bodygym.walkppo --name walk8a --init runs/walk7_m7a/model.pt --stage 7 --init-std 0.25 --leg-contacts 0 --minutes 150  # armed, legs by cost
 python -m bodygym.walkppo --name walk8b --init runs/walk8a/latest.pt --stage 7 --leg-contacts 1 --minutes 90   # then leg contacts on
-python -m bodygym.walkomni runs/walk8b/latest.pt --armed rifle --aim=30,10   # aim error (deg) and leg overlap per command
 python -m bodygym.walkvideo runs/walk8b/latest.pt --stage 2 --arms none,rifle:30:10,pistol:-40:0 --cmds 0.8:0:0   # weapon:yaw:pitch panels
 python -m bodygym.walkppo --name walk9 --envs 12288 --init runs/walk8_m8a/model.pt --stage 8 --minutes 30    # the rifle at the shoulder
 python -m bodygym.walkppo --name walk10 --envs 12288 --init runs/walk9/latest.pt --stage 9 --minutes 180     # shooting when asked (then walk11 90 min, walk12 60 min, each --init the last)
-python -m bodygym.walkshoot runs/walk12/latest.pt [--recoil 7]   # shots, hits, time to the first hit, shots nobody asked for, by weapon, speed and target size
 python -m bodygym.walkppo --name walk13 --envs 12288 --init runs/walk12_m9a/model.pt --stage 10 --leg-contacts 1 --minutes 150   # on the sights, a real kick (--kick 2.2 over --kick-ramp steps), the aim blurred off the sights (then walk14, walk15 --kick-ramp 1)
 python -m bodygym.walkppo --name walk16 --envs 12288 --init runs/walk15_m10a/model.pt --init-std 0.15 --stage 11 --leg-contacts 1 --kick-ramp 1 --minutes 180   # leaning, the crouch, fire only when asked (then walk17-walk22, each --init the last)
 python -m bodygym.walkppo --name walk23 --envs 12288 --init runs/walk22_m11a/model.pt --init-std 0.15 --stage 12 --leg-contacts 1 --kick-ramp 1 --minutes 120   # stage 12: the ready input
-python -m bodygym.walkready runs/walk24_m12a/model.pt        # the ready input measured
 python -m bodygym.walkgetup runs/getup9/latest.pt [0.7 [legs]]   # getting up: standing share and time by lay, torque use while rising (strength, part)
 python -m bodygym.getupvideo runs/getup9/latest.pt --drops back:1,front:1,side:1,back:0.7   # drops in turn, the centre of mass and every motor's torque graphed
 python -m bodygym.walkhandover runs/getup10/latest.pt runs/walk25_m14a/model.pt   # the get-up model stands it up, the walker takes over: falls, the speed walked off at
@@ -479,12 +479,10 @@ python -m bodygym.getupwork runs/getup12/latest.pt --tired 0,1   # a rise costed
 python -m bodygym.walkpick runs/walk26/latest.pt   # picking up (stage 19): how many items picked up and how fast by height, falls, standing again
 python -m bodygym.demovideo runs/getup13/latest.pt runs/walk26f/latest.pt   # one clip of the lot: gets up, is handed to the walker, walks to a table, picks a pistol up off it, shoots; how many of 32 get through
 python -m bodygym.walkvideo runs/walk26/latest.pt --speeds 0,0,0 --picks L:-0.2:0.06:0.4,R:0.3:0.06:0.3,R:0.2:0.9:0.45 --seconds 15   # a clip: the item a yellow ball
-WALK_BODY=compat python -m bodygym.walkpose runs/walk25_m14a/model.pt   # a walker of stage 14 on (hinge hips) in tools built on other stages
-python -m bodygym.walkipsc runs/walk24_m12a/model.pt         # an IPSC-style stage, three cameras, scored
-python -m bodygym.walkpose runs/walk22/latest.pt     # crouch height, lean, the pelvis's tip, the chest's joint, the upper arms' twist, by weapon and command
-python -m bodygym.walkspeed runs/walk22/latest.pt    # the speed held each way, shots and hits, armed and not, a shot asked for and not
 python -m bodygym.walkvideo runs/walk22/latest.pt --cmds 0.8:0:0,0:0.5:0 --yaws 0,90 --arms rifle:0:0:11.6,rifle:0:0:5.8 --retarget 5:40:10 --keep-facing 1 --follow-line 1   # live labels; a line followed, a facing kept, random targets (--carry 5:6: shoot, move, shoot; --leans 1,-1 --corner 1: a corner)
-python -m bodygym.walkhouse runs/walk22/latest.pt    # a scripted run over stairs with flip-up targets, from a security, a gun and a helmet camera
+python -m bodygym.walktest runs/student2/latest.pt                       # measured: every suite of walktests/*.json its stage has the inputs for (gait, turn, any_way, shoot, cover, reach, stairs, hurt, push)
+python -m bodygym.walktest runs/armed9/latest.pt --against runs/armed8b/latest.pt   # a new expert beside the old one: what got worse (exit 1)
+python -m bodygym.walkgolden check                           # what the stages in use do, against runs/golden.pt (record): after a change that should change nothing
 # (--envs 12288: stage 9 at 16,384 needs more than a 16 GB card, spills into shared memory and runs at a third of the speed)
 ```
 

@@ -8,7 +8,8 @@ import argparse
 import numpy as np
 import torch
 
-from .walkgpu import WalkGpuEnv, DT, STEP
+from .walksetup import make_env
+from .walkgpu import STAGES, DT, STEP
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
 
@@ -20,13 +21,12 @@ ap.add_argument('--n', type=int, default=256)
 a = ap.parse_args()
 s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
 for v in [float(x) for x in a.speeds.split(',')]:
-    env = WalkGpuEnv(n=a.n, graphs=False, stage=2)
-    env.set_stage(2, 0.0)
+    env = make_env(s['stage'], a.n, terrain=False, **(dict(armed=0.0) if 'armed' in STAGES[s['stage']] else {}))
     agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).cuda(); agent.load_state_dict(s['agent'])
     norm = TorchNorm(s['obs'], 'cuda'); norm.load(s['norm'])
     env.reset()
     env.kps.fill_(1); env.fs.fill_(1)
-    env.cmd[:] = torch.tensor([v, 0.0, 0.0], device='cuda'); env.still.zero_(); env.freq[:] = 0.75 + 0.2 * v; env.tcmd[:] = 10 ** 6
+    env.cmd[:] = torch.tensor([v, 0.0, 0.0], device='cuda'); env.still.zero_(); env.freq[:] = env.stride(env.cmd); env.tcmd[:] = 10 ** 6
     obs = env._observe(noise=False)
     nh, nb = len(env.H), len(env.B)
     acc = {k: torch.zeros(nh + nb, device='cuda') for k in ('tau', 'sat', 'work', 'spd')}
@@ -37,7 +37,7 @@ for v in [float(x) for x in a.speeds.split(',')]:
             obs, rew, done, info = env.step(agent.actor(norm(obs[:, :s["obs"]])))
             falls += int(info['fell'].sum())
             if done.any():
-                env.cmd[:] = torch.tensor([v, 0.0, 0.0], device='cuda'); env.still.zero_(); env.freq[:] = 0.75 + 0.2 * v; env.tcmd[:] = 10 ** 6
+                env.cmd[:] = torch.tensor([v, 0.0, 0.0], device='cuda'); env.still.zero_(); env.freq[:] = env.stride(env.cmd); env.tcmd[:] = 10 ** 6
                 obs = env._observe(noise=False)
             if t < T // 4: continue  # (settled first)
             qf, qv = env.qfrc, env.qvel

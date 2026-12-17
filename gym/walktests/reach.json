@@ -1,0 +1,3 @@
+{"about": "a hand to a point, the palm within 6 cm, 4 s to do it (the holster 5)", "seconds": 8, "from": 1,
+ "show": ["fell", "reached", "in_s", "back"],
+ "cells": [{"weapon": ["rifle", "pistol"], "state": "up", "reach": ["chest", "belt", "well", "door", "gun", "front"]}, {"weapon": "pistol", "state": "up", "reach": ["holster"]}]}

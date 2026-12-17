@@ -74,7 +74,7 @@ if not a.out: raise SystemExit
 pool = good & (over if bool((good & over).any()) else good) if stairs else good
 if not bool(pool.any()): print('none managed it: the one that lasted longest is drawn'); pool = end == end.max()
 ix = pool.nonzero()[:, 0]; key = top[ix] if stairs else tdone[ix]; i = int(ix[key.argsort()[len(ix) // 2]]); F1 = min(len(qs), int(end[i]) // 2 - 1 if int(end[i]) < int(a.seconds / DT) else len(qs)); print('walker', i, 'frames', F1, 'fell', bool(fell[i]))
-xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.hip else 'walker.xml')).read()
+xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml')).read()
 xml = env.T.xml(xml)
 xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builtin="checker" rgb1=".32 .34 .37" rgb2=".24 .25 .28" width="512" height="512"/>
 <material name="grid" texture="grid" texrepeat="60 60" reflectance="0"/></asset>

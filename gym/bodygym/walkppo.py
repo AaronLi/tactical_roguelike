@@ -25,6 +25,7 @@ import torch.nn as nn
 from .walkgpu import WalkGpuEnv, STAGES, EP_LEN, DT, KICK0
 from .terrain import KINDS
 from .ppo_mj import TorchNorm
+from .walksetup import constants, override, parse, record
 
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
 
@@ -139,14 +140,14 @@ def main():
     ap.add_argument('--kick', type=float, default=2.2, help="stage 10: a shot's impulse (N s) per unit of the game's recoil, at the end of its ramp")
     ap.add_argument('--kick-ramp', type=float, default=250e6, help='steps of this run over which the kick grows to it')
     ap.add_argument('--seed', type=int, default=1)
-    ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker.xml pairs); 0: they pass through (only the overlap cost)')
-    a = ap.parse_args()
+    ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker_hip.xml pairs); 0: they pass through (only the overlap cost)')
+    a = ap.parse_args(); st_ = parse(a.st); consts = constants(a.set)  # (a name that is none stops it here)
 
     out = os.path.join(RUNS, a.name); os.makedirs(out, exist_ok=True)
     torch.manual_seed(a.seed)
     stage = a.stage if a.stage >= 0 else a.from_stage
     env = WalkGpuEnv(n=a.envs, seed=a.seed, stage=stage, leg_contacts=bool(a.leg_contacts))
-    dev = env.dev
+    dev = env.dev; env.kick = KICK0
     agent = Agent(env.OBS, env.ACT, env.PRIV, [int(h) for h in a.hidden.split(',')], [int(h) for h in a.critic_hidden.split(',')], a.std0).to(dev)
     opt = torch.optim.Adam(agent.parameters(), lr=a.lr, eps=1e-5)
     norm, pnorm, ret_var = TorchNorm(env.OBS, dev), TorchNorm(env.PRIV, dev), TorchNorm(1, dev)
@@ -197,11 +198,9 @@ def main():
         elif a.init and s.get('e_start') is not None: e_start = s['e_start'] - s['total']
         else: e_start = total
     env.set_stage(stage, assist)
-    if a.st: env.st = dict(env.st, **{k: float(v) for k, v in (kv.split('=') for kv in a.st.split(','))})
-    if a.set:
-        import bodygym.walkgpu as _wg
-        for kv in a.set.split(','): setattr(_wg, kv.split('=')[0], float(kv.split('=')[1]))
+    if a.st: override(env, **st_)
     if not a.picks: env.pick_auto = False
+    setup = record(env, a, consts)
     total0 = total
 
     def save(path):
@@ -213,7 +212,8 @@ def main():
     def _save(path):
         torch.save({'levels': dict(pick_low=env.pick_low, jog_level=env.jog_level, reach_r=env.reach_r, reach_ra=env.reach_ra), 'agent': agent.state_dict(), 'opt': opt.state_dict(), 'norm': norm.state(), 'pnorm': pnorm.state(), 'ret': ret_var.state(),
                     'update': update, 'total': total, 'lr': lr, 'stage': stage, 'assist': assist, 'obs': env.OBS, 'act': env.ACT, 'priv': env.PRIV,
-                    'hidden': agent.hidden, 'critic_hidden': agent.critic_hidden, 'e_start': e_start}, path)
+                    'hidden': agent.hidden, 'critic_hidden': agent.critic_hidden, 'e_start': e_start, 'setup': setup,
+                    'ramps': dict(push=float(env.plevel.mean()), aim=float(env.tlevel[env.armed].mean()) if env.armed.any() else 0.0, level=float(env.level[env.kind > 0].float().mean()) if env.terrain else 0.0)}, path)
 
     N, S = env.n, a.steps
     obs_b = torch.zeros((S, N, env.OBS), device=dev); priv_b = torch.zeros((S, N, env.PRIV), device=dev); act_b = torch.zeros((S, N, env.ACT), device=dev)

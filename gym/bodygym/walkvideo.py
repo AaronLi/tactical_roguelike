@@ -24,7 +24,7 @@ from .walkppo import Agent
 from .mjgpu import qrot, qconj
 from .ppo_mj import TorchNorm
 
-DIRS = {'forward': (0, 0, -1), 'back': (0, 0, 1), 'left': (-1, 0, 0), 'right': (1, 0, 0)}  # (as bodygym/walkpush.py's)
+DIRS = {'forward': (0, 0, -1), 'back': (0, 0, 1), 'left': (-1, 0, 0), 'right': (1, 0, 0)}  # (the way a push sends it)
 BODIES = ['pelvis', 'chest']
 
 ap = argparse.ArgumentParser()
@@ -438,7 +438,7 @@ with torch.no_grad():
 
 if a.patrol: env.cov_kind[:] = 1  # (drawn to the end)
 # ---- render: the walker's model with a checkered floor and a camera beside the pelvis, following it
-xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml' if env.hip else 'walker.xml')).read()
+xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mujoco', 'walker_hip.xml')).read()
 if tiles: xml = env.T.xml(xml)
 xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builtin="checker" rgb1=".32 .34 .37" rgb2=".24 .25 .28" width="512" height="512"/>
 <material name="grid" texture="grid" texrepeat="60 60" reflectance="0"/></asset>

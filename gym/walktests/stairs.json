@@ -1,0 +1,3 @@
+{"about": "across a tile told 0.9 m/s (up and down: a whole storey)", "terrain": "tiles", "seconds": 19, "from": 1, "walkers": 64, "show": ["crossed", "fell"],
+ "cells": [{"weapon": ["none", "rifle"], "fwd": 0.9, "tile": [{"kind": "stairs", "level": 6}, {"kind": "stairs", "level": 9}, {"kind": "up", "level": 6},
+   {"kind": "up", "level": 9}, {"kind": "down", "level": 6}, {"kind": "down", "level": 9}]}]}

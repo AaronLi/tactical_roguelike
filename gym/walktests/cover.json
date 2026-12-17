@@ -1,0 +1,4 @@
+{"about": "behind cover: the shot clear when told out, what the threat sees when told hidden", "seconds": 18, "from": 1, "walkers": 128,
+ "show": ["fell", "clear", "seen", "height"],
+ "cells": [{"weapon": ["rifle", "pistol"], "state": "up", "cover": ["right", "left", "low"]},
+           {"name": "from a crouch", "weapon": "rifle", "state": "up", "cover": ["right", "left"], "low": 1.0}]}

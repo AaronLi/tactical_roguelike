@@ -1,0 +1,4 @@
+{"about": "shots asked at a new target every 3 s, within 3.4 degrees", "seconds": 15, "from": 1,
+ "show": ["fell", "shots", "hit", "aim_off", "goes", "off", "chest", "stoop"],
+ "cells": [{"weapon": ["rifle", "pistol"], "state": "shoot", "aim": "targets", "fwd": [0.0, 0.8, 1.2]},
+           {"name": "crouched", "weapon": ["rifle", "pistol"], "state": "shoot", "aim": "targets", "crouch": 0.7}]}

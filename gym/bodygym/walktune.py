@@ -26,6 +26,7 @@ from .walkppo import Agent
 from .walkdistill import NAMES, PARTS, FAST
 from .terrain import KINDS
 from .ppo_mj import TorchNorm
+from .walksetup import override, parse, record
 
 PHASES = ('patrol', 'run', 'hide', 'peek', 'open', 'reach', 'stand')
 COVER_REACH = dict(legs=0.2, trunk=0.5, arms=1.0)  # (a reach at a cover: the reach expert's legs and trunk copied this much)
@@ -62,10 +63,11 @@ def main():
     ap.add_argument('--rough-level', type=int, default=6); ap.add_argument('--desync', type=int, default=1, help='1: the first episodes end at times drawn apart (student2: all together, a 50 update cycle in every column)')
     ap.add_argument('--led', type=int, default=0, help='a trial, 1: the experts act (the teachers as a policy, phase by phase)')
     ap.add_argument('--leg-contacts', type=int, default=1); ap.add_argument('--st', default='', help='a trial: the stage changed for this run, key=value with commas')
-    a = ap.parse_args()
+    a = ap.parse_args(); st_ = parse(a.st)
     torch.manual_seed(a.seed); dev = 'cuda'
     env = WalkGpuEnv(n=a.envs, seed=a.seed, stage=a.stage, leg_contacts=bool(a.leg_contacts)); env.set_stage(a.stage, 0.0); env.energy_k = 1.0; env.trig_draw = False; env.kick = KICK
-    if a.st: env.st = dict(env.st, **{k: float(v) for k, v in (kv.split('=') for kv in a.st.split(','))})
+    if a.st: override(env, **st_)
+    setup = record(env, a)
     N, S, AJ, NE = a.envs, a.steps, env.ACT - 1, len(NAMES)
 
     def load(path):
@@ -104,7 +106,7 @@ def main():
     def save(name='latest.pt'):
         p = os.path.join(out, name)
         try:
-            torch.save(dict(s0, agent=agent.state_dict(), pnorm=pnorm.state(), ret=ret_var.state(), stage=41, tuned_on=a.stage, update=it, total=total, lr=lr,
+            torch.save(dict(s0, setup=setup, agent=agent.state_dict(), pnorm=pnorm.state(), ret=ret_var.state(), stage=41, tuned_on=a.stage, update=it, total=total, lr=lr,
                             levels=dict(pick_low=env.pick_low, jog_level=env.jog_level, reach_r=env.reach_r, reach_ra=env.reach_ra),
                             experts=dict(zip(NAMES, paths)), beta=beta.tolist(), parts=PARTS), p + '.tmp'); os.replace(p + '.tmp', p)
         except Exception as e: print(f'save failed, the last one kept: {e}', flush=True)

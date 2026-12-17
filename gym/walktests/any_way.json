@@ -1,0 +1,7 @@
+{"about": "standing, backing, side-stepping, crouched and leaning", "seconds": 8, "from": 3,
+ "show": ["fell", "goes", "off", "pelvis", "chest", "stoop", "leans", "height", "unasked"],
+ "cells": [{"weapon": ["none", "rifle", "pistol"], "fwd": [0.0, -0.6]},
+           {"weapon": ["none", "rifle"], "side": [0.5, -0.5]},
+           {"name": "up", "weapon": ["rifle", "pistol"], "state": "up", "fwd": [0.0, 0.8, 1.2, -0.6]},
+           {"name": "up", "weapon": ["rifle", "pistol"], "state": "up", "crouch": [0.5, 1.0]},
+           {"name": "up", "weapon": "rifle", "state": "up", "lean": [1.0, -1.0]}]}

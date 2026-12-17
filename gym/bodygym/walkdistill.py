@@ -22,6 +22,7 @@ import torch.nn.functional as F
 from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
+from .walksetup import override, parse, record
 
 NAMES = ('gait', 'armed', 'reach', 'unarmed')
 # (how much each part copies each expert: legs, trunk, arms)
@@ -44,10 +45,11 @@ def main():
     ap.add_argument('--steps', type=int, default=16); ap.add_argument('--epochs', type=int, default=2); ap.add_argument('--batches', type=int, default=8)
     ap.add_argument('--lr', type=float, default=3e-4); ap.add_argument('--mix', type=float, default=3.0); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--leg-contacts', type=int, default=1); ap.add_argument('--st', default='', help='a trial: the stage changed for this run, key=value with commas')
-    a = ap.parse_args()
+    a = ap.parse_args(); st_ = parse(a.st)
     torch.manual_seed(a.seed); dev = 'cuda'
     env = WalkGpuEnv(n=a.envs, seed=a.seed, stage=a.stage, leg_contacts=bool(a.leg_contacts)); env.set_stage(a.stage, 0.0); env.energy_k = 1.0; env.trig_draw = False; env.kick = KICK
-    if a.st: env.st = dict(env.st, **{k: float(v) for k, v in (kv.split('=') for kv in a.st.split(','))})
+    if a.st: override(env, **st_)
+    setup = record(env, a)
     N, S, AJ = a.envs, a.steps, env.ACT - 1
     NE = len(NAMES)
 
@@ -80,7 +82,7 @@ def main():
     def save():
         p = os.path.join(out, 'latest.pt')
         try:
-            torch.save(dict(s0, agent=student.state_dict(), stage=a.stage, update=it, total=total, levels=dict(pick_low=env.pick_low, jog_level=env.jog_level, reach_r=env.reach_r, reach_ra=env.reach_ra),
+            torch.save(dict(s0, setup=setup, agent=student.state_dict(), stage=a.stage, update=it, total=total, levels=dict(pick_low=env.pick_low, jog_level=env.jog_level, reach_r=env.reach_r, reach_ra=env.reach_ra),
                             experts=dict(zip(NAMES, paths)), parts=PARTS), p + '.tmp'); os.replace(p + '.tmp', p)
         except Exception as e: print(f'save failed, the last one kept: {e}', flush=True)
 

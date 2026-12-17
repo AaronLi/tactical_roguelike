@@ -1,5 +1,5 @@
-"""The walker's gym on the GPU (gym/WALK_DESIGN.md): thousands of walkers (gym/mujoco/walker.xml, js/mjbody.ts
-MjBody.WALKER) stepped at once with MuJoCo Warp, everything else in torch. No reference motion anywhere: the action is
+"""The walker's gym on the GPU (gym/WALK_DESIGN.md): thousands of walkers (gym/mujoco/walker_hip.xml, js/mjbody.ts
+MjBody.WALKER_HIP) stepped at once with MuJoCo Warp, everything else in torch. No reference motion anywhere: the action is
 an absolute PD target around the one neutral standing pose, plus a stiffness for each group of joints.
 
 Milestone 2 of the design: stages 0-2 (stand with the assist; walk with the assist and a forward pull, both eased off;
@@ -450,7 +450,7 @@ STAGES.append(dict(STAGES[43], name='blends2', sc2=True))
 STAGES.append(dict(STAGES[44], name='blends3', runahead=True))
 # 46: stage 45 with whole storeys of stairs (long: that share of the terrain's walkers on terrain.py's up and down tiles, told 0.5-1.1 m/s straight
 # ahead most of the time) and pain in a hurt limb (pain), 4 in 10 hurt. No reaches on the move (blend 0): what walktune has them copy is wrong yet
-# (walkblend). Pain, so a hurt leg is spared and not given up (walklimp.py measures both):
+# (walkblend). Pain, so a hurt leg is spared and not given up (walktests/hurt.json measures both):
 #   a leg: costs PAIN['leg'] x how hurt x what it carries past half the body's weight (0 at half, 1 at all of it on that foot): standing on
 #   both costs nothing, and a limp, the hurt leg's turn kept short, costs less than an even walk.
 #   not used: under PAIN['least'] of the weight on it over the last second or so, up to PAIN['idle'], twice the most the pain can be: hopping,
@@ -500,16 +500,17 @@ def rot6(q):
 
 
 class WalkGpuEnv:
-    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False, walls=None, mags=False):
+    def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False, walls=None, mags=False, long=None):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
         self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
-        self.T = Terrain(device, long=bool(STAGES[stage].get('long'))); self.kinds = self.T.kinds
+        self.T = Terrain(device, long=bool(STAGES[stage].get('long')) if long is None else long); self.kinds = self.T.kinds
         dv = self.dev
         self.gen = torch.Generator(device=dv); self.gen.manual_seed(seed)
-        body = os.environ.get('WALK_BODY', '')  # (for tools on a checkpoint of the hip body: WALK_BODY=compat (a walker of stage 14 on) or hip (a get-up model))
-        self.compat = bool(STAGES[stage].get('hipcompat')) or body == 'compat'; self.hip = bool(STAGES[stage].get('hip')) or self.compat or body == 'hip'
+        # (one body: the hinged hips, mujoco/walker_hip.xml. The ball-hip body of walk1 to walk24 is in git, up to bade0990. compat is how the
+        # hips are seen and driven, as those walkers were: every walker since goes on from them; a get-up model has the hinges as they are)
+        self.compat = bool(STAGES[stage].get('hipcompat')) or not STAGES[stage].get('hip')
         # ---- the body, as the game makes it
-        J = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M." + ('WALKER_HIP' if self.hip else 'WALKER') + ")))"))  # (hip: the hip three hinges, a person's ranges, not a ball)
+        J = json.loads(node("const { MjBody: M } = require('./dist/js/mjbody.js'); process.stdout.write(JSON.stringify(M.joints(M.WALKER_HIP)))"))  # (the hip three hinges, a person's ranges, not a ball)
         # (compat: the hip body driven and seen as the ball-hip walker was: each hip's three hinges shown as the ball's
         # rotation and turn rate, its three action numbers read as the ball's and turned into the hinges' targets. A
         # ball-hip checkpoint (walk24) then moves this body from its first step, and trains on from there)
@@ -521,7 +522,7 @@ class WalkGpuEnv:
             f_ = {'thigh': LEG_HIP, 'shin': LEG_KNEE, 'foot': LEG_ANKLE}.get(j['name'][:-3], 0.0) if j['name'].endswith('_x') else 0.0
             if f_ > 0: j['f'] = f_
         self.J = J
-        xml = open(os.path.join(GYM, 'mujoco', 'walker_hip.xml' if self.hip else 'walker.xml')).read()
+        xml = open(os.path.join(GYM, 'mujoco', 'walker_hip.xml')).read()
         if walls:  # (for tools: solid boxes in the world, (cx, cy, cz, hx, hy, hz) each, that the body touches as it does the floor. The gun has no
             # contacts and passes through them; the height scan does not see them; no walker has trained against one)
             xml = xml.replace('<worldbody>', '<worldbody>' + ''.join(f'<geom type="box" pos="{w[0]:.4f} {w[1]:.4f} {w[2]:.4f}" size="{w[3]:.4f} {w[4]:.4f} {w[5]:.4f}" contype="1" conaffinity="2"/>' for w in walls), 1)
@@ -724,7 +725,7 @@ class WalkGpuEnv:
         nb = self.mjm.nbody
         self.head_p, self.head_v, self.head_q, self.xi_prev = z(3), z(3), z(4), z(nb, 3)
         self.MS = ('ret', 'verr', 'werr', 'cot_w', 'cot_d', 'len', 'effort', 'ankle', 'heel', 'stance', 'head', 'angmom', 'dcmd', 'support', 'herr', 'depth', 'aim', 'legs', 'pose', 'stock', 'shots', 'hits', 'unasked', 'wanted', 'sight', 'lean', 'leant')
-        self.kick = KICK0
+        self.kick = KICK  # (a real gun's, as the game has it; walkppo begins its own ramp)
         # the terrain: each walker's tile kind (fixed; a fifth on the flat), its difficulty (moves with success), where it started
         L_ = torch.long
         if self.terrain:
@@ -1026,7 +1027,7 @@ class WalkGpuEnv:
             if ag:  # (the gun's magazine well, a quarter of the armed's)
                 gp_ = body & self.armed & (self._rand(n) < 0.25); anchor = torch.where(gp_, 2, anchor)
                 off = torch.where(gp_[:, None], torch.where(self.pistol[:, None], torch.tensor(PMAG, device=self.dev).expand(n, 3), self.g_mag) + 0.01 * (self._rand(n, 3) * 2 - 1), off)
-            if self.st.get('pouch'):  # (the armed's: a chest pouch and a belt pouch a quarter each, as walkreach asks; the well 22 in 100 more)
+            if self.st.get('pouch'):  # (the armed's: a chest pouch and a belt pouch a quarter each, as walktests/reach.json asks; the well 22 in 100 more)
                 u = self._rand(n); am = body & self.armed; r3 = self._rand(n, 3); cp = am & (u < 0.25); bp = am & (u >= 0.25) & (u < 0.5); gp2 = am & (u >= 0.5) & (u < 0.5 + self.st.get('well', 0.22))  # (well: the well's share, a key)
                 anchor = torch.where(cp, 1, torch.where(bp, 0, torch.where(gp2, 2, anchor)))
                 off = torch.where(cp[:, None], torch.stack([-0.1 + 0.2 * r3[:, 0], 0.15 * r3[:, 1], torch.full((n,), -0.18, device=self.dev)], -1), off)
@@ -1273,7 +1274,7 @@ class WalkGpuEnv:
                 self.cov_T = torch.where(cs, T2, self.cov_T); self.cov_o = torch.where(cs, g, self.cov_o); self.cov_f = torch.where(cs, hd, self.cov_f)
                 sp = torch.minimum((left * 1.3).clamp_min(0.4), self.sc_v)
         sp = torch.where(runlike, torch.where(err.abs() > 0.6, sp.clamp(max=0.4 if self.st.get('sc2') else 1.0), sp), torch.where(err.abs() > 1.0, sp.clamp(max=0.3), sp))
-        if self.st.get('sc2'):  # (a run is straight: no expert turns at one (walkturn: told 2.3 m/s and 0.25-0.5 rad/s, run9 falls 0.8-1.0 a walker in 10 s, 2 with a rifle). Turned to its goal at a walk first, run once within 0.08 rad, until 0.25 off)
+        if self.st.get('sc2'):  # (a run is straight: no expert turns at one (told 2.3 m/s and 0.5 rad/s, run9 turns at 0.1-0.15. The falls once given here were the old body's). Turned to its goal at a walk first, run once within 0.08 rad, until 0.25 off)
             self.sc_al = torch.where(err.abs() < 0.08, torch.ones_like(self.sc_al), torch.where(err.abs() > 0.25, torch.zeros_like(self.sc_al), self.sc_al)); sp = torch.where(runlike & ~self.sc_al, sp.clamp(max=1.0), sp)
         if self.st.get('hurt'): sp = torch.where((self.t >= self.hurt_tell) & (self.hurt_leg < 0.6), sp.clamp(max=HURT_V), sp)
         tr = torch.where(sp > 1.8, (2.0 * err).clamp(-0.5, 0.5), (2.0 * err).clamp(-1.0, 1.0))
@@ -1522,7 +1523,6 @@ class WalkGpuEnv:
         self.st = dict(self.st, **{k: STAGES[stage][k] for k in ('shoulder', 'shoot', 'sights', 'leave', 'stops', 'armstops', 'pick', 'trigp', 'jog', 'near', 'grab', 'often', 'take', 'cover', 'run', 'post', 'gait', 'covshare', 'armgrab', 'gaitun', 'gaitfast', 'runshare') if k in STAGES[stage]})
         if self.st.get('pick'): self.pick_auto = False  # (its four inputs fed, nothing asked unless the tool asks)
         self.S['stop'][:] = 1.0 if self.st.get('stops') else 0.0; self.S['stop2'][:] = 1.0 if self.st.get('armstops') else 0.0
-        if self.st.get('sights'): self.kick = KICK
 
     def arm(self, idx, weapon, kg=None, recoil=None, hold=True):
         """For tools: these walkers carry 'rifle', 'pistol' or 'none' (its mass; its recoil, the class's own by default).
@@ -1531,6 +1531,9 @@ class WalkGpuEnv:
         rif, pis = weapon == 'rifle', weapon == 'pistol'
         self.armed[idx] = rif or pis; self.pistol[idx] = pis
         m_ = self.bmass.clone(); m_[idx, self.gun] = (kg or 3.5) if rif else 0.0; m_[idx, self.pist] = (kg or 1.0) if pis else 0.0; self.bmass[:] = m_
+        bi = self.binert.clone()  # (and its inertia, as a reset gives it)
+        for b, k0 in ((self.gun, self.gun_kg0), (self.pist, self.pist_kg0)): bi[idx, b] = self.binert0[b] * (m_[idx, b] / k0)[..., None]
+        self.binert[:] = bi
         e = self.eq.clone(); e[idx, 0] = rif and hold; e[idx, 1] = pis and hold and bool(self.st.get('shoot')); self.eq[:] = e
         self.gunkg[idx] = float(m_[idx, self.gun].max() + m_[idx, self.pist].max()) if (rif or pis) else 0.0
         self.recoil[idx] = (recoil if recoil is not None else dict(rifle=1.8, pistol=1.5).get(weapon, 0.0)) * float(bool(self.st.get('shoot')))

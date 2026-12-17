@@ -5,6 +5,7 @@ for 4 s). Both models must be on the same body (the hinge hip: a get-up model of
     python -m bodygym.walkhandover runs/getup10/latest.pt runs/walk25_m14a/model.pt [--after 0.3]   (from gym/)"""
 import argparse, os, torch
 import mujoco_warp as mjw
+from bodygym.walksetup import make_env
 from bodygym.walkgpu import WalkGpuEnv, DT, GETUP_LEN
 from bodygym.walkppo import Agent
 from bodygym.ppo_mj import TorchNorm
@@ -16,8 +17,7 @@ def load(p):
     nm = TorchNorm(s['obs'], 'cuda'); nm.load(s['norm']); return s, ag, nm
 sg, ag, ng = load(a.getup); sw, aw, nw = load(a.walker)
 A = WalkGpuEnv(n=N, graphs=False, stage=sg['stage']); A.set_stage(sg['stage'], 0.0); A.hold = True; A.plevel[:] = 1.0
-os.environ['WALK_BODY'] = 'compat'
-B = WalkGpuEnv(n=N, graphs=False, stage=2, terrain=False); B.set_stage(2, 0.0); B.energy_k = 1.0; B.like(sw['stage'])
+B = make_env(sw['stage'], N, terrain=False)
 assert A.qpos.shape == B.qpos.shape and A.qvel.shape == B.qvel.shape, (A.qpos.shape, B.qpos.shape)
 P, HD = A.bid['pelvis'], A.bid['neck']
 print(f'{a.getup} to {a.walker}: {N} dropped limp, no lift, full strength; the walker told to stand 2 s, then to walk 0.8 m/s for 4 s')
@@ -41,7 +41,7 @@ for after in [float(x) for x in a.after.split(',')]:
                 mjw.kinematics(B.m, B.d); since[i] = 0.0
             live = (since >= 0) & ~out
             walk = (live & (since > 2.0)).float()
-            B.cmd[:] = 0; B.cmd[:, 0] = 0.8 * walk; B.still[:] = 1 - walk; B.depth[:] = 0; B.lean[:] = 0; B.tcmd[:] = 10 ** 6; B.freq[:] = 0.75 + 0.2 * B.cmd[:, 0]; B.want[:] = False
+            B.cmd[:] = 0; B.cmd[:, 0] = 0.8 * walk; B.still[:] = 1 - walk; B.depth[:] = 0; B.lean[:] = 0; B.tcmd[:] = 10 ** 6; B.want[:] = False; B.ready[:] = False; B.taim[:] = B.twant[:] = B.tready[:] = 10 ** 6
             if go.any() or t == 0: ow = B._observe(noise=False)
             ow, _, done, inf = B.step(aw.actor(nw(ow[:, :sw['obs']])))
             f = live & inf['fell']; fell_t = torch.where(f, since, fell_t); out |= f | (live & (since > 6.0))

@@ -8,8 +8,8 @@ from .walkgpu import STAGES, GUNS, KV47, PSUP
 GM6 = dict(butt=0.30, sup=0.36, mag=(0.0, -0.11, 0.075), back=0.32, kg=11.5)  # (back: the model's origin, its butt plate, behind the gym's)
 
 
-def fix(env, stage):
-    name = os.environ.get('GUN', '')
+def fix(env, stage, name=None):
+    name = os.environ.get('GUN', '') if name is None else name
     if STAGES[stage].get('guns'): env.st = dict(env.st, hurt=env.st.get('hurt') or 1e-12, guns=True)  # (its inputs fed, in their places; nobody hurt by it)
     if not name: return ''
     n, dv = env.g_butt.shape[0], env.g_butt.device

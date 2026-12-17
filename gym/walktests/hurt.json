@@ -1,0 +1,3 @@
+{"about": "walking with a hurt limb", "seconds": 12, "from": 2, "show": ["fell", "goes", "off", "on_leg", "too_little", "stoop", "effort"],
+ "cells": [{"weapon": ["none", "rifle"], "fwd": 1.0, "wound": [{"part": "legL", "strength": 0.8}, {"part": "legL", "strength": 0.5}, {"part": "legL", "strength": 0.3}, {"part": "legR", "strength": 0.3}]},
+           {"weapon": "rifle", "fwd": 1.0, "wound": [{"part": "armL", "strength": 0.4}, {"part": "trunk", "strength": 0.5}]}]}

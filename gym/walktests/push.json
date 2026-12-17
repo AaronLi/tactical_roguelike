@@ -1,0 +1,3 @@
+{"about": "a push at 2 s, over 0.1 s (dv: right, ahead, m/s)", "seconds": 6, "from": 1, "show": ["fell"],
+ "cells": [{"weapon": ["none", "rifle"], "fwd": [0.0, 1.0], "push": [{"t": 2, "dv": [1.2, 0], "body": "chest"}, {"t": 2, "dv": [-1.2, 0], "body": "chest"},
+   {"t": 2, "dv": [0, 1.2], "body": "chest"}, {"t": 2, "dv": [0, -1.2], "body": "pelvis"}]}]}
