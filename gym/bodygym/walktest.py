@@ -148,7 +148,7 @@ def run(pol, S, sname):
         for x in (env.tcmd, env.taim, env.tready): x[:] = 10 ** 6
         env.push_next[:] = 10 ** 9; env.twant[:] = torch.where(cov, env.twant, 10 ** 6); env.tol[:] = torch.where(cov, env.tol, within)
         env.ready[:] = ready; env.want[:] = torch.where(cov, env.want, want)
-        if not env.st.get('gait'): env.freq[:] = env.stride(env.cmd)
+        if not env.st.get('gait'): env.freq[:] = env.clock(env.cmd)
         yq = env._heading()[1]; way = lambda y, p: qrot(yq, torch.stack([y.sin() * p.cos(), p.sin(), -y.cos() * p.cos()], -1))
         if t % 180 == 0 or aimt is None: r = torch.rand(N, 2, device=dv) * 2 - 1; aimt = way(r[:, 0] * math.radians(60), r[:, 1] * math.radians(20))
         env.aimw[:] = torch.where(cov[:, None], env.aimw, torch.where(tgt[:, None], aimt, way(ya, pa)))

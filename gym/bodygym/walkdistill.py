@@ -22,6 +22,7 @@ import torch.nn.functional as F
 from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
+from .walkanchor import parts
 from .walksetup import override, parse, record
 
 NAMES = ('gait', 'armed', 'reach', 'unarmed')
@@ -75,6 +76,7 @@ def main():
     for sl, g in zip(env.a_h.tolist(), env.g_h.tolist()): part[sl] = gi[GROUPS[g]]
     for sls, g in zip(env.a_b.tolist(), env.g_b.tolist()):
         for sl in sls: part[sl] = gi[GROUPS[g]]
+    part = parts(env)  # (the stiffness numbers with their own parts: they went with the legs to student1)
     wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES], device=dev)   # [NE, AJ]
     opt = torch.optim.Adam(student.actor.parameters(), lr=a.lr)
     out = os.path.join('runs', a.name); os.makedirs(out, exist_ok=True)

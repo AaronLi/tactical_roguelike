@@ -26,6 +26,7 @@ from .walkgpu import WalkGpuEnv, STAGES, EP_LEN, DT, KICK0
 from .terrain import KINDS
 from .ppo_mj import TorchNorm
 from .walksetup import constants, override, parse, record
+from .walkanchor import Anchor
 
 RUNS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runs'))
 
@@ -140,6 +141,8 @@ def main():
     ap.add_argument('--kick', type=float, default=2.2, help="stage 10: a shot's impulse (N s) per unit of the game's recoil, at the end of its ramp")
     ap.add_argument('--kick-ramp', type=float, default=250e6, help='steps of this run over which the kick grows to it')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--anchor', default='', help='the expert before this one: its actions copied (walkanchor.py), but where this stage asks for what it did badly')
+    ap.add_argument('--beta', type=float, default=0.1, help="the copy's weight, nats of the action's noise")
     ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker_hip.xml pairs); 0: they pass through (only the overlap cost)')
     a = ap.parse_args(); st_ = parse(a.st); consts = constants(a.set)  # (a name that is none stops it here)
 
@@ -197,6 +200,9 @@ def main():
         if a.resume and os.path.exists(ck): e_start = s.get('e_start', total)
         elif a.init and s.get('e_start') is not None: e_start = s['e_start'] - s['total']
         else: e_start = total
+    anchor = Anchor(a.anchor, env) if a.anchor else None
+    if anchor:  # (what it could do already, from the start: full pushes, the aim's own tolerance, the tiles half way up, the episodes apart)
+        env.plevel[:] = 1.0; env.tlevel[:] = 1.0; env.level[:] = torch.where(env.kind > 0, torch.full_like(env.level, 5), env.level)
     env.set_stage(stage, assist)
     if a.st: override(env, **st_)
     if not a.picks: env.pick_auto = False
@@ -218,7 +224,10 @@ def main():
     N, S = env.n, a.steps
     obs_b = torch.zeros((S, N, env.OBS), device=dev); priv_b = torch.zeros((S, N, env.PRIV), device=dev); act_b = torch.zeros((S, N, env.ACT), device=dev)
     logp_b, rew_b, done_b, val_b = (torch.zeros((S, N), device=dev) for _ in range(4))
+    if anchor: tgt_b = torch.zeros((S, N, env.ACT), device=dev); wt_b = torch.zeros((S, N, env.AJ), device=dev)
+    brisk = dict(s=0.0, n=0, b=0.0, bn=0)
     obs = env.reset(); priv = env.priv
+    if anchor: env.t[:] = (torch.rand(N, device=dev) * EP_LEN).long()
     norm.update(torch.cat([obs, env.obs_mirror(obs)])); pnorm.update(torch.cat([priv, env.priv_mirror(priv)]))
     disc = torch.zeros(N, device=dev)
     eps = Episodes()
@@ -240,6 +249,7 @@ def main():
                 on = norm(obs)
                 act, lp_ = agent.sample(agent.actor(on))
                 v = agent.critic(torch.cat([on, pnorm(priv)], -1)).squeeze(-1)
+                if anchor: tgt_b[t], wt_b[t] = anchor(obs)
                 obs_b[t] = obs; priv_b[t] = priv; act_b[t] = act; logp_b[t] = lp_; val_b[t] = v
                 obs2, rew, done, info = env.step(act)
                 priv2 = env.priv
@@ -252,6 +262,8 @@ def main():
                 ret_var.update(disc[:, None])
                 rew_b[t] = r / ret_var.var.float().sqrt().clamp_min(1e-3).squeeze(); done_b[t] = done.float()
                 if 'ep' in info: eps.add(info['ep'])
+                if env.st.get('brisk'): brisk['s'] += float(env.turn_share.sum()); brisk['n'] += int(env.told_turn.sum())
+                if env.st.get('upright'): lw = env.armed & ~env.ready & (env.cov_kind == 0); brisk['b'] += float(env.bend[lw].sum()); brisk['bn'] += int(lw.sum())
                 rv += float(info['r_vel']); rc += float(info['r_clock']); rl += float(info['level']); rm += float(info['lim'])
                 obs, priv = obs2, priv2
             last_v = agent.critic(torch.cat([norm(obs), pnorm(priv)], -1)).squeeze(-1)
@@ -274,9 +286,10 @@ def main():
         B = N * S
         fo, fp, fa = obs_b.reshape(B, -1), priv_b.reshape(B, -1), act_b.reshape(B, -1)
         flp, fadv, fret = logp_b.reshape(B), adv.reshape(B), ret.reshape(B)
+        if anchor: ftg, fwt = tgt_b.reshape(B, -1), wt_b.reshape(B, -1)
         fadv = (fadv - fadv.mean()) / (fadv.std() + 1e-8)
         mb = B // a.minibatches
-        kls, vls, sls = [], [], []
+        kls, vls, sls, cls = [], [], [], []
         for ep in range(a.epochs):
             perm = torch.randperm(B, device=dev)
             for k in range(a.minibatches):
@@ -304,6 +317,7 @@ def main():
                 # (a choice, stage 21: the logit within 4 either side, a pull never surer than 98 in 100)
                 tl = (mu_all[:, env.AJ:].abs() - (4.0 if agent.bern else 0.5)).clamp_min(0).pow(2).mean() if env.ACT > env.AJ else torch.zeros((), device=dev)
                 loss = pg + a.vf * vl + a.sym * sl + a.trig * tl
+                if anchor: cl = anchor.loss(mu_all, ftg[ix], fwt[ix], agent.log_std); loss = loss + a.beta * cl; cls.append(float(cl.detach()))
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(agent.parameters(), 1.0)
@@ -359,10 +373,12 @@ def main():
                   (f'ep {sm["len_s"]:.1f}s fall {sm["fall"]:.2f} surv10 {sm["surv10"]:.2f} surv20 {sm["surv20"]:.2f} verr {sm["verr"]:.2f} werr {sm["werr"]:.2f} cot {sm["cot"]:.2f} | ' if sm else '') +
                   f'std {std:.2f} kl {np.mean(kls):.4f} lr {lr:.1e} sym {np.mean(sls):.4f} r_vel {rv / S:.2f} r_clock {rc / S:.2f} tilt {rl / S:.3f} lim {rm / S:.3f}' +
                   (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
+                  (f' | off the anchor {np.mean(cls):.2f} nats' if cls else '') + (f' | of the turn told {brisk["s"] / max(brisk["n"], 1):.0%}' if brisk['n'] else '') + (f' | bent, the gun low, {math.degrees(brisk["b"] / max(brisk["bn"], 1)):.0f}d' if brisk['bn'] else '') +
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
                   (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') + (f' | lift {(1 - float(env.plevel.mean())) * 0.7:.2f} of its weight' if STAGES[stage].get('getup') else '') + (f' | picked up {env.pick_ok}/{env.pick_n} low items from {env.pick_low:.2f} m ({env.low_ok}/{env.low_n}) points on the body reached {env.reach_ok}/{env.reach_n} within {env.reach_r * 100:.0f} cm (the armed {env.reach_aok}/{env.reach_an} within {env.reach_ra * 100:.0f} cm) pistols brought to both hands {env.draw_ok}/{env.draw_n} holstered {env.hol_ok}/{env.hol_n} head off {env.look_deg:.0f}d' + (f' | cover: seen hidden {env.cov_log[0] / max(env.cov_log[1], 1):.2f} peeking {env.cov_log[2] / max(env.cov_log[3], 1):.2f} clear to shoot {env.cov_log[4] / max(env.cov_log[3], 1):.2f}' if STAGES[stage].get('cover') else '') + (f' | jog to {1.2 + (STAGES[stage]["jog"] - 1.2) * min(1.0, env.jog_level + 0.1):.2f} m/s, {env.jog_ratio:.2f} of the speed told' if STAGES[stage].get('jog') else '') if STAGES[stage].get('pick') else '') +
                   (f' | armed: aim rifle {sm["aim"]:.1f}d pistol {sm["aim_p"]:.1f}d fall {sm["fall_armed"]:.2f} | stuck {sm["stuck"]:.3f} legs {sm["legs"]:.3f} pose {sm["pose"]:.3f} stock {sm["stock"]:.1f}cm' + (f' | shots {sm["shots_s"]:.2f}/s hit {sm["hit_rate"]:.0%} hits {sm["hits_s"]:.2f}/s unasked {sm["unasked"]:.3f}/s trig std {float(agent.log_std[-1].exp()):.2f} tol level {float(env.tlevel[env.armed].mean()):.2f}' + (f' | eye off sights {sm["sight"]:.1f}cm kick {env.kick:.2f}' if STAGES[stage].get("sights") else '') + (f' | lean off {sm["lean"]:.1f}d' if STAGES[stage].get("lean") else '') if STAGES[stage].get("shoot") else '') if sm and STAGES[stage].get('armed') else '') + note, flush=True)
+            brisk = dict(s=0.0, n=0, b=0.0, bn=0)
         if update % a.save == 0: save(ck)
     save(ck)
     print(f'saved {ck}: update {update}, {total:,} steps, stage {stage}', flush=True)

@@ -26,6 +26,7 @@ from .walkppo import Agent
 from .walkdistill import NAMES, PARTS, FAST
 from .terrain import KINDS
 from .ppo_mj import TorchNorm
+from .walkanchor import parts
 from .walksetup import override, parse, record
 
 PHASES = ('patrol', 'run', 'hide', 'peek', 'open', 'reach', 'stand')
@@ -96,6 +97,7 @@ def main():
     for sl, g in zip(env.a_h.tolist(), env.g_h.tolist()): part[sl] = gi[GROUPS[g]]; armside[sl] = sd_.get(GROUPS[g], 0.0)
     for sls, g in zip(env.a_b.tolist(), env.g_b.tolist()):
         for sl in sls: part[sl] = gi[GROUPS[g]]; armside[sl] = sd_.get(GROUPS[g], 0.0)
+    part = parts(env)  # (the stiffness numbers with their own parts: they went with the legs to student5)
     wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part], [MOVE_REACH[pn[int(p_)]] for p_ in part], [ROUGH[pn[int(p_)]] for p_ in part], [LIMP[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 4, AJ]
     arms = torch.cat([part == 2, torch.zeros(1, dtype=torch.bool, device=dev)])  # (the action's arm slots; the trigger is not one)
     opt_a = torch.optim.Adam(list(agent.actor.parameters()) + [agent.log_std], lr=a.lr, eps=1e-5)

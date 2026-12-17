@@ -1367,3 +1367,17 @@ Wrong, so far as measured again (KV-47, flat):
 Still right: armed7 not kept. Its falls were the tool's, its worse shooting is real: standing hits rifle / pistol 82 / 62% (armed6 89 / 82, armed8b 91 / 79).
 Not from such a tool: walkgait, walkcover (stage 28, hinged hips), walkreach, walkcross, walklimp, walkstance (its second version, the table above).
 Not measured again: the other runs' numbers from these tools.
+
+### The cleanup, and stages 47-50 (2026-12-17)
+
+An audit of the trainers and tools (asked for by the user), then: one body (the ball-hip one is in git up to bade0990), walksetup.py (load, make_env, a stage's
+settings checked; a checkpoint keeps the settings, arguments and commit it was trained with), walktest.py with walktests/*.json in place of 13 tools, walkgolden.py
+(what the stages in use do, recorded; all nine the same after all this). Mended on the way: env.arm() gave a gun its mass but not its inertia; cover was measured with 1/29 of the recoil;
+the copy's stiffness numbers of the trunk and arms went by the legs' weights (walktune, walkdistill). walkhouse and walkipsc (scenes for the old body's walkers) are gone.
+Against the old tools, student2: turns and posture as walkstance gave them, clear to shoot 98-100% (94-97, its covers begun out of them too), hits 92 / 86%.
+
+Stages 47 (armed) and 48 (gait): brisk and upright (what and why: walkgpu.py at BRISK). 49 and 50: a student in them, and its tuning with the stairs and the pain, for
+after the experts. Trained with walkppo --anchor (walkanchor.py): the expert before copied at 0.1, less where the stage asks for what it did badly. Found
+while writing them: a lowered gun's butt was paid to stay at the aiming hold's place on the chest with the bore 45 degrees down, which draws the chest forward.
+armed9: stage 47 from armed8b, 150 min; run10: stage 48 from run9, 120 min (runs/chain45.sh, after the baseline; each against the one before by walktest). student6 (chain44) is
+not to be run: it would keep the old turns and stoop. The game has to have the clock's part (TURN_CLOCK) before it runs a student of these stages.
