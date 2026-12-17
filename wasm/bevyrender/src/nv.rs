@@ -213,6 +213,8 @@ fn nv_level_system(
     mut ctx: RenderContext,
 ) {
     let (vt, depth, idx) = view.into_inner();
+    // (night vision just turned off: the camera's multisampled again before its NvLevel's gone from here; its depth can't be read)
+    if vt.sampled_main_texture().is_some() { return; }
     let Some(pipes) = pipes else { return };
     let (Some(uni), Some(pipe), Some(dv)) = (uniforms.uniforms().binding(), cache.get_render_pipeline(pipes.dist), depth.attachment.depth_stencil_views().depth_only_view()) else {
         return;
@@ -243,6 +245,7 @@ fn nv_system(
     mut ctx: RenderContext,
 ) {
     let (vt, nv, idx, depth) = view.into_inner();
+    if vt.sampled_main_texture().is_some() { return; } // (as nv_level_system)
     let Some(pipes) = pipes else { return };
     let (Some(uni), Some(copy), Some(gain), Some(halo), Some(comp), Some(vm), Some(dv)) = (
         uniforms.uniforms().binding(),

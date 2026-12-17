@@ -675,9 +675,51 @@ export const BevyView = {
     const hook = o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender;
     if (hook) o.onBeforeRender(r, scene, cam, o.geometry, o.material, null);
     if (!o.visible) return;
+    if (!Array.isArray(o.material) && o.material && o.material.wireframe) { this.drawWire(o, scene, cam, layer, r); return; }
     this._hook = hook;
     try { this.drawMesh2(o, layer, m, m2); } finally { this._hook = false; }
   },
+  // A wireframe (three's wireframe: true: the hitboxes and the armour's hit shapes, F9): its triangles' edges as lines (the module has
+  // no wireframe of its own on WebGL2), in the material's colour, through the lines' program. A skinned one's vertices are posed here
+  // (three's applyBoneTransform), in the world, each frame it's drawn: only the debug view has any.
+  _wire: new WeakMap<THREE.BufferGeometry, Uint32Array>(),
+  drawWire(o: any, scene: THREE.Scene, cam: THREE.Camera, layer: number, r: any) {
+    const g: THREE.BufferGeometry = o.geometry, P = g.attributes.position as THREE.BufferAttribute;
+    if (!P) return;
+    let ed = this._wire.get(g);
+    if (!ed) { // (each edge once: from the index's triangles, or the vertices' own in threes)
+      const seen = new Set<number>(), out: number[] = [], I = g.index, n = I ? I.count : P.count, nv = P.count;
+      const at = (i: number) => (I ? I.getX(i) : i);
+      for (let t = 0; t + 2 < n; t += 3) for (let k = 0; k < 3; k++) {
+        const a = at(t + k), b = at(t + (k + 1) % 3), lo = Math.min(a, b), hi = Math.max(a, b), key = lo * nv + hi;
+        if (!seen.has(key)) { seen.add(key); out.push(lo, hi); }
+      }
+      ed = Uint32Array.from(out); this._wire.set(g, ed);
+    }
+    let w = o.__bvw as THREE.LineSegments | undefined;
+    const mat = o.material;
+    if (!w) {
+      const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ed.length * 3), 3));
+      w = o.__bvw = new THREE.LineSegments(lg, new THREE.LineBasicMaterial());
+      w.matrixAutoUpdate = false;
+      o.addEventListener('removed', () => { w!.geometry.dispose(); delete o.__bvw; });
+    }
+    const lm = w.material as THREE.LineBasicMaterial;
+    lm.color.copy(mat.color); lm.opacity = mat.opacity; lm.transparent = mat.transparent; lm.depthTest = mat.depthTest; lm.depthWrite = mat.depthWrite; lm.fog = mat.fog;
+    const A = w.geometry.attributes.position as THREE.BufferAttribute, a = A.array as Float32Array, v = this._wv || (this._wv = new THREE.Vector3());
+    const skin = !!o.isSkinnedMesh && !!o.skeleton;
+    let changed = false;
+    for (let i = 0; i < ed.length; i++) {
+      v.fromBufferAttribute(P, ed[i]);
+      if (skin) { o.applyBoneTransform(ed[i], v); v.applyMatrix4(o.matrixWorld); }
+      if (a[i * 3] !== v.x || a[i * 3 + 1] !== v.y || a[i * 3 + 2] !== v.z) { a[i * 3] = v.x; a[i * 3 + 1] = v.y; a[i * 3 + 2] = v.z; changed = true; }
+    }
+    if (changed) A.needsUpdate = true;
+    w.matrixWorld.copy(skin ? this._ident || (this._ident = new THREE.Matrix4()) : o.matrixWorld);
+    w.renderOrder = o.renderOrder;
+    this.drawFx(w, scene, cam, layer, r);
+  },
+  _wv: null as THREE.Vector3 | null, _ident: null as THREE.Matrix4 | null,
   drawMesh2(o: any, layer: number, m: THREE.Matrix4, m2: THREE.Matrix4) {
     let g: THREE.BufferGeometry = o.geometry;
     if (!g || !g.attributes || !g.attributes.position) return;
