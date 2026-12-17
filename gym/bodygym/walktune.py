@@ -24,12 +24,14 @@ import torch.nn.functional as F
 from .walkgpu import WalkGpuEnv, STAGES, GROUPS, KICK, EP_LEN, qrot
 from .walkppo import Agent
 from .walkdistill import NAMES, PARTS, FAST
+from .terrain import KINDS
 from .ppo_mj import TorchNorm
 
 PHASES = ('patrol', 'run', 'hide', 'peek', 'open', 'reach', 'stand')
 COVER_REACH = dict(legs=0.2, trunk=0.5, arms=1.0)  # (a reach at a cover: the reach expert's legs and trunk copied this much)
 MOVE_REACH = dict(legs=1.0, trunk=0.5, arms=1.0)   # (a reach on the move, stage 43: the legs and trunk are the mover's expert's, the arms the reach expert's)
 ROUGH = dict(legs=0.3, trunk=0.6, arms=1.0)        # (the armed on the rough tiles from --rough-level up: armed8b falls on 33 in 100 of the steepest stairs, run9 with the rifle 7; the reward has the legs there)
+LIMP = dict(legs=0.3, trunk=0.6, arms=1.0)         # (a walker told of a hurt leg, in a stage with pain: the experts walk it evenly, and the reward would have it limp)
 
 
 def whose(env):
@@ -92,7 +94,7 @@ def main():
     for sl, g in zip(env.a_h.tolist(), env.g_h.tolist()): part[sl] = gi[GROUPS[g]]; armside[sl] = sd_.get(GROUPS[g], 0.0)
     for sls, g in zip(env.a_b.tolist(), env.g_b.tolist()):
         for sl in sls: part[sl] = gi[GROUPS[g]]; armside[sl] = sd_.get(GROUPS[g], 0.0)
-    wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part], [MOVE_REACH[pn[int(p_)]] for p_ in part], [ROUGH[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 3, AJ]
+    wt = torch.tensor([[PARTS[nm][pn[int(p_)]] for p_ in part] for nm in NAMES] + [[COVER_REACH[pn[int(p_)]] for p_ in part], [MOVE_REACH[pn[int(p_)]] for p_ in part], [ROUGH[pn[int(p_)]] for p_ in part], [LIMP[pn[int(p_)]] for p_ in part]], device=dev)   # [NE + 4, AJ]
     arms = torch.cat([part == 2, torch.zeros(1, dtype=torch.bool, device=dev)])  # (the action's arm slots; the trigger is not one)
     opt_a = torch.optim.Adam(list(agent.actor.parameters()) + [agent.log_std], lr=a.lr, eps=1e-5)
     opt_c = torch.optim.Adam(agent.critic.parameters(), lr=a.critic_lr, eps=1e-5)
@@ -125,7 +127,7 @@ def main():
     ar = torch.arange(N, device=dev); disc = torch.zeros(N, device=dev)
     z = lambda k: torch.zeros(k, device=dev)
     # the log's sums: by expert (falls, reward, decisions), by a scripted walker's phase, in the 1.5 s after a phase's change, shots
-    A = dict(fo=z(NE), ro=z(NE), no=z(NE), fp=z(7), rp=z(7), np_=z(7), fc=z(1), nc=z(1), sh=z(1), hit=z(1), want=z(1), clear=z(1), cw=z(1), seen=z(1), hid=z(1), rph=z(1), rrun=z(1), ft=z(2), fg=z(2), fn=z(2))
+    A = dict(fo=z(NE), ro=z(NE), no=z(NE), fp=z(7), rp=z(7), np_=z(7), fc=z(1), nc=z(1), sh=z(1), hit=z(1), want=z(1), clear=z(1), cw=z(1), seen=z(1), hid=z(1), rph=z(1), rrun=z(1), ft=z(2), fg=z(2), fn=z(2), pain=z(1), pn=z(1), ld=z(1), ln=z(1), idle=z(1), lc=z(2), lf=z(2), le=z(2))
     R0 = F0 = None; base = dict(ro=z(NE), fo=z(NE), no=z(NE)); Re = Fe = None; fall0 = None; guard = dict(f=0.0, n=0.0)
     print(f'tune: {N} walkers x {S} steps, stage {a.stage} ({STAGES[a.stage]["name"]}), {env.OBS} inputs; from {a.init}; scripted {float(env.sc_on.float().mean()):.0%}; '
           + ', '.join(f'{nm} {p}' for nm, p in zip(NAMES, paths)), flush=True)
@@ -147,6 +149,8 @@ def main():
                     rarm = arms[None, :] & (env.armed[:, None] | (armside[None, :] == env.pick_hand[:, None]))
                     tgt = torch.where(mr[:, None], torch.where(rarm, mu_rc, mu_mv), tgt); row = torch.where(mr, NE + 1, row)
                 row = torch.where((own == 1) & (env.kind > 0) & (env.level >= a.rough_level), NE + 2, row)
+                if env.st.get('long'): row = torch.where((own <= 1) & (env.kind >= len(KINDS)), NE + 2, row)  # (a storey's flight: no expert has had one)
+                if env.st.get('pain'): row = torch.where((own <= 1) & (env.t >= env.hurt_tell) & (env.hurt_leg < 0.8), NE + 3, row)
                 tgt[:, AJ] = torch.where(env.want, tgt[:, AJ], tgt[:, AJ].clamp(max=-3.0))
                 on = norm(obs)
                 act, lp_ = agent.sample(tgt if a.led else agent.actor(on))
@@ -173,6 +177,12 @@ def main():
                 rp_ = env.sc_on & (env.sc_ph == 1); A['rph'] += rp_.sum(); A['rrun'] += (rp_ & (env.cmd[:, 0] > 1.8)).sum()
                 fs = (env.cmd[:, 0] > 2.0) & ~done; yq_ = env._heading()[1]; vf_ = (env.qvel[:, :3] * qrot(yq_, env.enz.expand(N, 3))).sum(-1); ar_ = env.armed[fs].long()
                 A['ft'].index_add_(0, ar_, env.cmd[fs, 0]); A['fg'].index_add_(0, ar_, vf_[fs]); A['fn'].index_add_(0, ar_, one[fs])
+                if env.st.get('pain'):
+                    hl = env.pain_leg.sum(-1) > 0.3; mvh = hl & (env.cmd[:, 0] > 0.4) & ~done; wl = (env.load_ema * (env.pain_leg > 0)).sum(-1)
+                    A['pain'] += env.pain_now[hl].sum(); A['pn'] += hl.sum(); A['ld'] += wl[mvh].sum(); A['ln'] += mvh.sum(); A['idle'] += (env.idle[hl] > 0).sum()
+                if env.st.get('long') and 'ep' in info:
+                    kd_ = info['ep']['kind'].long() - len(KINDS); lg = kd_ >= 0
+                    if lg.any(): A['lc'].index_add_(0, kd_[lg], info['ep']['crossed'][lg]); A['lf'].index_add_(0, kd_[lg], info['ep']['fell'][lg]); A['le'].index_add_(0, kd_[lg], torch.ones_like(info['ep']['fell'][lg]))
                 obs, priv = obs2, priv2
             last_v = agent.critic(torch.cat([norm(obs), pnorm(priv)], -1)).squeeze(-1)
             adv = torch.zeros_like(rew_b); g = torch.zeros(N, device=dev)
@@ -251,6 +261,8 @@ def main():
                   + f' | falls/s in the 1.5 s after a change {float(A["fc"] / A["nc"].clamp_min(1) * 60):.4f}'
                   + f' | shots/s {float(A["sh"] / A["want"].clamp_min(1) * 60):.2f} hit {float(A["hit"] / A["sh"].clamp_min(1)):.0%} clear to shoot {float(A["clear"] / A["cw"].clamp_min(1)):.0%} seen hidden {float(A["seen"] / A["hid"].clamp_min(1)):.0%}'
                   + f' | run phase told to run {float(A["rrun"] / A["rph"].clamp_min(1)):.0%}; told over 2 m/s, goes of it: ' + ' '.join(f'{nm} {float(A["fg"][i] / A["ft"][i].clamp_min(1)):.0%} of {float(A["ft"][i] / A["fn"][i].clamp_min(1)):.2f}' for i, nm in enumerate(('unarmed', 'armed')))
+                  + (f' | a hurt leg: carries {float(A["ld"] / A["ln"].clamp_min(1)):.0%} walking, too little {float(A["idle"] / A["pn"].clamp_min(1)):.0%} of the time, pain {float(A["pain"] / A["pn"].clamp_min(1)):.2f}' if env.st.get('pain') else '')
+                  + (' | a storey ' + ' '.join(f'{nm} L{float(env.level[env.kind == len(KINDS) + i].float().mean()):.1f} made {float(A["lc"][i] / A["le"][i].clamp_min(1)):.0%} fell {float(A["lf"][i] / A["le"][i].clamp_min(1)):.0%}' for i, nm in enumerate(('up', 'down'))) if env.st.get('long') else '')
                   + f' | push {float(env.plevel.mean()):.2f} level {float(env.level[env.kind > 0].float().mean()):.1f} | points reached {env.pick_ok}/{env.pick_n} hands back {env.draw_ok}/{env.draw_n} holstered {env.hol_ok}/{env.hol_n}', flush=True)
             for v_ in A.values(): v_.zero_()
             env.pick_ok = env.pick_n = env.draw_ok = env.draw_n = env.hol_ok = env.hol_n = 0

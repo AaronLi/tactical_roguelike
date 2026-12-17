@@ -448,6 +448,17 @@ STAGES.append(dict(STAGES[43], name='blends2', sc2=True))
 # it runs at once: stage 44 held it at 1.0 m/s until within 0.08 rad, its run phase was told over 1.8 m/s a quarter of the time (student3: 5%
 # with a rifle, as it no longer turned at small turns told), and student3 lost its running.
 STAGES.append(dict(STAGES[44], name='blends3', runahead=True))
+# 46: stage 45 with whole storeys of stairs (long: that share of the terrain's walkers on terrain.py's up and down tiles, told 0.5-1.1 m/s straight
+# ahead most of the time) and pain in a hurt limb (pain), 4 in 10 hurt. No reaches on the move (blend 0): what walktune has them copy is wrong yet
+# (walkblend). Pain, so a hurt leg is spared and not given up (walklimp.py measures both):
+#   a leg: costs PAIN['leg'] x how hurt x what it carries past half the body's weight (0 at half, 1 at all of it on that foot): standing on
+#   both costs nothing, and a limp, the hurt leg's turn kept short, costs less than an even walk.
+#   not used: under PAIN['least'] of the weight on it over the last second or so, up to PAIN['idle'], twice the most the pain can be: hopping,
+#   or standing on the good leg alone, never pays.
+#   an arm: PAIN['arm'] x how hurt x its torques past PAIN['arm_free'] of what it has left. The gun's terms are many times that: it is still held.
+# How hurt: 0 whole, 1 at 30% of its strength. Nothing new is told: the inputs have each part's strength, so student2 goes on from where it is.
+PAIN = dict(leg=0.6, idle=1.2, least=0.2, arm=0.3, arm_free=0.35)
+STAGES.append(dict(STAGES[45], name='stairspain', blend=0.0, long=0.5, pain=1.0, hurt=0.4))
 # (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
 # quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
 # under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
@@ -492,7 +503,7 @@ class WalkGpuEnv:
     def __init__(self, n=4096, device='cuda', seed=1, graphs=True, stage=0, terrain=None, leg_contacts=True, stock=False, walls=None, mags=False):
         self.n, self.dev, self.graphs = n, torch.device(device), graphs
         self.terrain = STAGES[stage].get('terrain', False) if terrain is None else terrain
-        self.T = Terrain(device)
+        self.T = Terrain(device, long=bool(STAGES[stage].get('long'))); self.kinds = self.T.kinds
         dv = self.dev
         self.gen = torch.Generator(device=dv); self.gen.manual_seed(seed)
         body = os.environ.get('WALK_BODY', '')  # (for tools on a checkpoint of the hip body: WALK_BODY=compat (a walker of stage 14 on) or hip (a get-up model))
@@ -690,6 +701,8 @@ class WalkGpuEnv:
         self.sc_on = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_auto = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_ph, self.sc_prev, self.sc_t, self.sc_since, self.sc_ck, self.sc_seq, self.sc_nseq, self.sc_tw = (zl() for _ in range(8))
         self.sc_goal = torch.zeros(n_, 3, device=dv_); self.sc_v = torch.zeros(n_, device=dv_); self.sc_mr = torch.zeros(n_, dtype=torch.bool, device=dv_); self.sc_cmd = torch.zeros(n_, 3, device=dv_)
         self.sc_mrt = torch.full((n_,), 10 ** 6, dtype=torch.long, device=dv_); self.sc_dep = torch.zeros(n_, device=dv_); self.sc_al = torch.zeros(n_, dtype=torch.bool, device=dv_)
+        if self.terrain and self.st.get('long'):  # (that share of those on the terrain on a storey's flight, up or down)
+            self.kind = torch.where((self.kind > 0) & (self._rand(n_) < self.st['long']), len(KINDS) + (self._rand(n_) < 0.5).long(), self.kind)
         if self.terrain and self.st.get('flat'): self.kind = torch.where(self._rand(n_) < self.st['flat'], torch.zeros_like(self.kind), self.kind)
         self.graph = None
 
@@ -720,6 +733,7 @@ class WalkGpuEnv:
         else:
             self.kind = torch.zeros(n, dtype=L_, device=dv); self.level = torch.zeros(n, dtype=L_, device=dv)
         self.hold = False  # (True: the levels stay put, for tools)
+        self.load_ema = torch.full((n, 2), 0.5, device=dv)  # (each foot's share of the weight, over about a second: _pain)
         self.zstart = z()
         # pushes: the force (world), on which body (0 the pelvis, 1 the chest), decisions it has left, decisions to the next
         self.push_f = z(3); self.push_b = torch.zeros(n, dtype=L_, device=dv)
@@ -792,6 +806,8 @@ class WalkGpuEnv:
             jg = ~still & (self._rand(k) < st.get('runshare', 0.9 if st.get('run') else 0.6)) & ((self.kind[idx] == 0) if self.terrain else True)
             jv_ = JOG0 + (st['jog'] - JOG0) * (self.jog_level * self._rand(k) + 0.1).clamp(max=1.0)
             v = torch.where(jg, jv_, v); sd = torch.where(jg, torch.zeros_like(sd), sd); tr = torch.where(jg, (self._rand(k) * 2 - 1) * 0.5, tr); dep = torch.where(jg, torch.zeros_like(dep), dep)
+        if st.get('long') and self.terrain:  # (a storey's flight: straight up or down it, most of the time, as the game sends them)
+            lg = (self.kind[idx] >= len(KINDS)) & (self._rand(k) < 0.85); v = torch.where(lg, 0.5 + 0.6 * self._rand(k), v); sd = torch.where(lg, torch.zeros_like(sd), sd); dep = torch.where(lg, dep * 0.5, dep); still = still & ~lg
         c = torch.stack([v, sd, tr], -1) * (~still)[:, None]
         self.cmd[idx] = c; self.still[idx] = still.float(); self.depth[idx] = dep
         self.lean[idx] = torch.where((self._rand(k) < st.get('lean', 0.0)) & ~jg, self._rand(k) * 2 - 1, torch.zeros(k, device=self.dev))
@@ -1499,6 +1515,7 @@ class WalkGpuEnv:
         # told to stand each time, the unarmed all but stopped walking: told 0.8 m/s on the flat, walk28 went 0.46 and walk30 0.16)
         self.tpick[idx] = torch.where(self._rand(k) < (0.0 if self.st.get('often') else 0.4), torch.full((k,), 10 ** 9, device=dv), (60 + 300 * self._rand(k)).long())
         if self.st.get('scen') and self.terrain: self._scen_reset(idx)
+        self.load_ema[idx] = 0.5
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
@@ -1576,7 +1593,7 @@ class WalkGpuEnv:
         if idx.numel() == 0: return
         k = idx.numel()
         a = self._rand(k) * 2 * math.pi; m = self._rand(k) * self.st['push'] * self.plevel[idx]
-        if self.st.get('stuck') and self.terrain: m = m * torch.where(self.kind[idx] == KINDS.index('stairs'), 0.5, 1.0)  # (half on the stairs)
+        if self.st.get('stuck') and self.terrain: m = m * torch.where(self.kind[idx] == KINDS.index('stairs'), 0.5, 1.0) * torch.where(self.kind[idx] >= len(KINDS), 0.5, 1.0)  # (half on the stairs)
         dv = torch.stack([a.cos() * m, torch.zeros_like(m), a.sin() * m], -1)
         self.shove(idx, dv, (self._rand(k) < 0.5).long(), (3 + 10 * self._rand(k)).long())
         self._next_push(idx)
@@ -1724,6 +1741,26 @@ class WalkGpuEnv:
         c = self.cmd if idx is None else self.cmd[idx]
         moving = torch.hypot(c[:, 0], c[:, 1]) > 1e-3
         return torch.where(moving, torch.atan2(c[:, 1], c[:, 0]), torch.zeros_like(c[:, 0]))
+
+    def _pain(self, down):
+        """What a hurt limb costs this decision (stage 46, PAIN), from the feet on the ground [n, 2] and the joints' torques."""
+        dv = self.dev; n = self.n
+        ww = lambda g: ((self.weak_h * self.m_part[g][0]).sum(-1) + (self.weak_b * self.m_part[g][1]).sum(-1)) / (self.m_part[g][0].sum() + self.m_part[g][1].sum())
+        bad = lambda g: ((1 - ww(g)) / 0.7).clamp(0, 1)
+        self.pain_leg = torch.stack([bad('legL'), bad('legR')], -1); arm = torch.stack([bad('armL'), bad('armR')], -1)
+        # the share of the weight on each foot: all of it on the only one down; on both, by where the pelvis is between them
+        f = self.xpos[:, [self.bid['footL'], self.bid['footR']]][..., [0, 2]]; ax = f[:, 1] - f[:, 0]
+        r = (((self.qpos[:, [0, 2]] - f[:, 0]) * ax).sum(-1) / (ax ** 2).sum(-1).clamp_min(1e-4)).clamp(0, 1); both = down.sum(-1) > 1.5
+        self.load = torch.where(both[:, None], torch.stack([1 - r, r], -1), down)
+        self.load_ema = self.load_ema + (self.load - self.load_ema) * DT
+        leg = (self.pain_leg * ((self.load - 0.5) / 0.5).clamp(0, 1)).sum(-1)
+        self.idle = (self.pain_leg * ((PAIN['least'] - self.load_ema) / PAIN['least']).clamp(0, 1)).sum(-1)
+        S = self.S; th = (S['kh'] * (S['th'] - self.qpos[:, self.H_qa])).abs() / S['fh'].clamp_min(1e-6)
+        tb = (S['kb'] * rotvec(qmul(qconj(self.qpos[:, self.B_qa]), S['tb'])).norm(dim=-1)) / S['fb'].clamp_min(1e-6)
+        over = lambda g: ((((th.clamp(max=1) - PAIN['arm_free']).clamp_min(0) * self.m_part[g][0]).sum(-1) + ((tb.clamp(max=1) - PAIN['arm_free']).clamp_min(0) * self.m_part[g][1]).sum(-1))
+                          / (self.m_part[g][0].sum() + self.m_part[g][1].sum()) / (1 - PAIN['arm_free']))
+        ar = (arm * torch.stack([over('armL'), over('armR')], -1)).sum(-1)
+        return PAIN['leg'] * leg + PAIN['idle'] * self.idle + PAIN['arm'] * ar
 
     @staticmethod
     def stride(c):
@@ -2179,6 +2216,8 @@ class WalkGpuEnv:
             # Free: 10 degrees, 2.3 more a m/s told, a lean's and a crouch's own, a reach's (above), 14 more armed (an aim up or down))
             self.trunk_over = (torch.acos(chest_up) - (0.17 + 0.04 * torch.hypot(self.cmd[:, 0], self.cmd[:, 1]) + 0.42 * self.lean.abs() + 0.3 * self.depth + reach_free + 0.25 * self.armed.float())).clamp_min(0)
             self.hunch = self.trunk_over; rew = rew - TRUNK * self.trunk_over
+        if self.st.get('pain'):
+            p_ = self._pain(down); self.pain_now = p_; rew = rew - self.st['pain'] * p_
         if self.st.get('gait'):
             g_ = self._gait()[0]; mvg = (self.still < 0.5).float(); nd = down.sum(-1)
             self.flight = (nd == 0).float()

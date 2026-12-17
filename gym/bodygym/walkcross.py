@@ -8,10 +8,10 @@ import argparse
 
 import torch
 
-from .walkgpu import WalkGpuEnv, EP_LEN
+from .walkgpu import WalkGpuEnv, EP_LEN, STAGES
 from .walkppo import Agent
 from .ppo_mj import TorchNorm
-from .terrain import KINDS, LEVELS
+from .terrain import KINDS, KINDS_LONG
 
 ap = argparse.ArgumentParser()
 ap.add_argument('ckpt')
@@ -22,6 +22,7 @@ ap.add_argument('--speed', type=float, default=0.0, help='every walker told this
 a = ap.parse_args()
 s = torch.load(a.ckpt, map_location='cuda', weights_only=False)
 levels = [int(x) for x in a.levels.split(',')]
+if STAGES[a.stage].get('long'): KINDS = KINDS_LONG  # (whole storeys of stairs too)
 cells = [(k, l) for k in range(1, len(KINDS)) for l in levels]
 N = a.n * len(cells)
 env = WalkGpuEnv(n=N, graphs=False, stage=a.stage)

@@ -1300,3 +1300,38 @@ counted as on the point, at about 1.7 m/s when told 2.6.
 Told to reach while crouched it stands up: the pelvis 0.62 m up before, 0.92 m reaching, the crouch still told 0.8 (ask_reach has always
 asked for a body point standing, but behind a low wall). Runs were only ever on the flat (_commands: jog on kind 0). Both are gaps in what
 was trained, not in the copy: for the next round, reaches at any crouch, and speeds over 1.2 m/s on the stairs.
+
+### Stage 46 (stairspain), student6's: whole storeys of stairs, and pain in a hurt limb (written 2026-12-16, not trained)
+
+In the game student2 falls on the houses' stairs: 21 steps of 20.5 cm by 29, and it had only ever had flights of 5. And a suspect with a broken
+leg walks as before. Stage 46 is stage 45 with both, and no reaches on the move (what they copy is wrong yet: walkblend).
+
+**Stairs.** Two more tiles (terrain.py KINDS_LONG), a whole storey up and a whole storey down: 7 steps of 12 x 33 cm at level 0 to 21 of 21 x 27 at level 9.
+Half of the terrain's walkers are on them, told 0.5-1.1 m/s straight ahead 85% of the time. Earlier stages' tiles are the same, box for box.
+student2 on them, told 0.9 m/s (across / fell):
+
+| | L3 | L6 | L9 |
+|---|---|---|---|
+| up, unarmed | 99 / 1% | 92 / 1% | 29 / 5% |
+| down, unarmed | 99 / 1% | 90 / 10% | 51 / 48% |
+| up, rifle | 98 / 2% | 77 / 22% | 55 / 44% |
+| down, rifle | 97 / 2% | 89 / 6% | 40 / 54% |
+
+**Pain** (PAIN, _pain), made so that a hurt leg is spared, not given up:
+- a leg: 0.6 x how hurt x what it carries past half the body's weight. Standing on both is free, so what costs is the time alone on it: an even walk pays
+  for 40% of the time, a limp for less. The load is worked out from which feet are down and where the pelvis is between them.
+- not used: the leg's share of the weight, over about a second, under 20%: up to 1.2, twice the most the pain can be. Hopping never pays.
+- an arm: 0.3 x how hurt x its torques past 35% of what it has left. The gun's terms are many times that.
+How hurt is 0 for whole, 1 at 30% of its strength. No new inputs. Walkers told of a hurt leg copy the experts' legs at 0.3 (walktune LIMP: the experts walk evenly).
+
+student2 at 1.0 m/s, the left leg hurt (walklimp.py, new; on it: its share of the weight; alone: the time on that leg only):
+
+| strength | on it | alone | the other alone | pain | reward | fell |
+|---|---|---|---|---|---|---|
+| 100% | 49% | 38% | 40% | 0 | 6.94 | 0% |
+| 80% | 45% | 33% | 45% | 0.06 | 6.62 | 0% |
+| 55% | 41% | 29% | 49% | 0.12 | 6.08 | 0% |
+| 30% | 42% | 28% | 50% | 0.20 | 4.42 | 21% (1% with a rifle) |
+
+The pain is 1 to 5% of the reward. To watch in the log: "a hurt leg: carries" (43-46% now) going down, "too little" staying near 0. If it doesn't limp, --st pain=2;
+if "too little" climbs, --st pain=0.5. The loop was run 3 minutes with the policy held (nothing learned). runs/chain44.sh trains and measures it; not started.

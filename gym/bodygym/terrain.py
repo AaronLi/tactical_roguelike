@@ -18,6 +18,10 @@ TILE_Z = 14.0        # (m between tile centres along: a row a difficulty; no til
 HALF = 3.5           # (a tile's boxes keep within ±HALF in x; a walker past ±(HALF + 0.2) has left its tile)
 START = 4.5          # (the walker starts at local z = +START; past -START it has crossed)
 KINDS = ['flat', 'curb', 'stairs', 'clutter', 'gaps']
+# (stage 46 on, Terrain(long=True): whole storeys of stairs, as the game's houses have them, one tile up and one down: 7 steps of 12 x 33 cm
+# at difficulty 0 to 21 of 21 x 27 cm at 1; a house's are 21 of 20.5 x 29. The stairs above are 5 steps: student2, down 21, fell 1 time in 8 to 1 in 2.
+# After the others, so the tiles and the walkers of every earlier stage are as they were)
+KINDS_LONG = KINDS + ['up', 'down']
 LEVELS = 10
 
 # the height scan (§4.4): a grid in the heading frame, its columns left to right (the body's left is -x), its rows from
@@ -42,6 +46,15 @@ def tile_boxes(kind, d, rng):
         b.append((0, z - 0.6, HALF, 0.6, rise * n)); z -= 1.2
         for i in range(n):
             b.append((0, z - tread / 2, HALF, tread / 2, rise * (n - i))); z -= tread
+    elif kind in ('up', 'down'):  # a whole storey: the flight from 1.2 m ahead of the start, the upper floor beyond it, or under the start
+        rise, tread, n = 0.12 + 0.09 * d, 0.33 - 0.06 * d, int(round(7 + 14 * d)); z0 = START - 1.2; zm = TILE_Z / 2 - 0.1
+        if kind == 'up':
+            for i in range(n): b.append((0, z0 - tread * (i + 0.5), HALF, tread / 2, rise * (i + 1)))
+            e = z0 - tread * n; b.append((0, (e - zm) / 2, HALF, (e + zm) / 2, rise * n))
+            return b, 0.0
+        b.append((0, (zm + z0) / 2, HALF, (zm - z0) / 2, rise * n))
+        for i in range(n - 1): b.append((0, z0 - tread * (i + 0.5), HALF, tread / 2, rise * (n - 1 - i)))
+        return b, rise * n
     elif kind == 'clutter':  # low debris ahead
         hmax = 0.04 + 0.16 * d
         for _ in range(30):
@@ -59,10 +72,10 @@ def tile_boxes(kind, d, rng):
 
 
 class Terrain:
-    def __init__(self, device, seed=3):
-        rng = np.random.default_rng(seed)
+    def __init__(self, device, seed=3, long=False):
+        rng = np.random.default_rng(seed); self.kinds = KINDS_LONG if long else KINDS
         tiles, boxes = [], []
-        for ki, kind in enumerate(KINDS):
+        for ki, kind in enumerate(self.kinds):
             for li in range(LEVELS):
                 d = li / (LEVELS - 1)
                 cx, cz = ki * TILE, li * TILE_Z
