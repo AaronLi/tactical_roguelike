@@ -84,6 +84,9 @@ fn th_system(
     mut ctx: RenderContext,
 ) {
     let (vt, depth, idx) = view.into_inner();
+    // (the scope's camera multisampled: its depth can't be read; a frame as the sight's turned on or off, the camera's sample count
+    // changing with it: lib.rs Host::scope)
+    if vt.sampled_main_texture().is_some() { return; }
     let Some(pipe) = pipe else { return };
     let (Some(uni), Some(rp), Some(dv), Some(hv)) = (
         uniforms.uniforms().binding(),

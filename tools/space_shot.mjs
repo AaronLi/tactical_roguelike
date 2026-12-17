@@ -32,7 +32,7 @@ ws.addEventListener('message', (e) => {
   if (m.id && pend.has(m.id)) { const p = pend.get(m.id); pend.delete(m.id); m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); return; }
   if (m.method && subs.has(m.method)) subs.get(m.method)(m.params);
   if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; errs.push('EXCEPTION ' + ((d.exception && d.exception.description) || d.text) + (d.url ? ' @ ' + d.url.split('/').pop() + ':' + d.lineNumber : '')); }
-  if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || (m.params.type === 'log' && process.argv.includes('--logs')))) errs.push(m.params.type.toUpperCase() + ' ' + m.params.args.map((a) => a.value || a.description || '').join(' ').slice(0, 400));
+  if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || (m.params.type === 'log' && process.argv.includes('--logs')))) errs.push(m.params.type.toUpperCase() + ' ' + m.params.args.map((a) => a.value || a.description || '').join(' ').slice(0, +(process.env.LOGLEN || 400)));
 });
 const send = (method, params = {}) => { const id = ++seq; ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => pend.set(id, { res, rej })); };
 async function ev(expr, timeout = 60000) {
