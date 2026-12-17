@@ -1355,3 +1355,15 @@ Both come from the experts: student2 is armed8b within a few hundredths of a rad
 - the stoop: the chest's tilt is free to 24 degrees for anyone armed (TRUNK's free room, the 14 meant for an aim up or down), the spine's bend to 40
   (POSE_FREE trunk_armed). With the gun lowered it stands near the edge of what is free; with the gun up it is upright.
 A fine-tuning of the student with the copy at 0.1 would be held to this, and with less copy student3 and 4 lost the run. So: the experts first, then the copy.
+
+### Correction, 2026-12-17: the tools that build stage 2 measured the old body
+
+walkspeed, walkshoot, walkturn, walkpose, walkomni, walkready (and others that make WalkGpuEnv(stage=2) and call like()) have the old ball-hip body unless
+WALK_BODY=compat is set; no script in runs/ set it. Told a walk or a run on it student2 falls; on its own body it does not (one thing changed at a time:
+the stage alone brings the falls, WALK_BODY alone takes them away; wounds and pushes did not bring them).
+Wrong, so far as measured again (KV-47, flat):
+- every fall these tools gave armed6, armed7, armed8b, student1 and student2 at 0.8 and 1.2 m/s: 0.00 for all. student2 did not better student1 there.
+- "a run with a turn told falls" (walkturn): none at 2.3 m/s with 0.5 rad/s, student2 and run9. It turns at 0.1-0.2. Stage 44's rule of no turn over 1.8 m/s came of it.
+Still right: armed7 not kept. Its falls were the tool's, its worse shooting is real: standing hits rifle / pistol 82 / 62% (armed6 89 / 82, armed8b 91 / 79).
+Not from such a tool: walkgait, walkcover (stage 28, hinged hips), walkreach, walkcross, walklimp, walkstance (its second version, the table above).
+Not measured again: the other runs' numbers from these tools.
