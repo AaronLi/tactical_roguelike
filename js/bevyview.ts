@@ -11,6 +11,7 @@
 // What it can't draw yet is skipped and counted (BevyView.skipped): three's ShaderMaterials (the game's own shaders), sprites,
 // points, lines, skinned meshes, render targets used as textures.
 import { MatKind } from './matkind.js';
+import { Precompile } from './precompile.js';
 // The ported shaders (wasm/bevyrender/src/sh.wesl): a program's number and how its numbers (p: 16 vec4s, p[0] the program) and
 // textures (t: four) come from three's material; it returns the transparent sort's bias, if any. A material is given one by its
 // maker: m.userData.bevy = the program's name.
@@ -533,7 +534,14 @@ export const BevyView = {
   // (started: the module there and ready, the matrices made)
   start1(): boolean {
     if (!this.host) return false;
-    if (!this.ready) { this.ready = this.host.poll(); if (!this.ready) return false; console.log('[bevy] renderer ready'); }
+    if (!this.ready) {
+      this.ready = this.host.poll(); if (!this.ready) return false; console.log('[bevy] renderer ready');
+      // (its context made, with wgpu's attributes: the shader programs compiled on it in the background, js/precompile.ts)
+      if (!this.webgpu && this.canvas instanceof HTMLCanvasElement) Precompile.start(this.canvas.getContext('webgl2'));
+    }
+    // (nothing drawn while they compile: a frame now would ask for one of them and stop the page until it's done, the background's
+    // compile of it no help; as if the renderer were still loading)
+    if (Precompile.waiting()) return false;
     if (!this._m) { this._m = new THREE.Matrix4(); this._m2 = new THREE.Matrix4(); }
     return true;
   },

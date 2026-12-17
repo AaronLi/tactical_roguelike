@@ -384,3 +384,20 @@ Warehouse: pipelines 108 -> 65; the warm-up 25 s -> 9 s, ready-to-play 62 s -> 2
 
 What's left to merge is the sample count (MSAA 4 on the main view, 1 on the image cameras), the blend, cull and vertex
 layouts: those are fixed per pipeline in WebGL2.
+
+### Compiled in the background (2026-12-17)
+
+The links themselves no longer stop the page. js/precompile.ts fetches a list of the renderer's programs at the page's start
+(assets/shaders/bevy_programs.json.gz: each one's two sources and the attribute locations bound before its link, recorded by
+`node tools/bevy_programs.mjs` from a few headless starts) and, once Bevy has made its WebGL2 context, links them all on that
+context with KHR_parallel_shader_compile, polling for completion instead of waiting. Meanwhile BevyView draws nothing and the
+warm-up waits, with the veil counting them. When Bevy then links the same program it's the browser's cache, ~2 ms. Found out on
+the way:
+
+- it has to be Bevy's own context: a context of our own, even with every extension turned on, compiled a copy that Bevy's links
+  never found;
+- a frame drawn while they compile asks for one of them and waits for its own compile (6 s), so nothing's drawn until they're done.
+
+Warehouse from a fresh browser profile: ready to play 25 s -> 12.7 s, the warm-up 8.4 s -> 2.9 s (now only its frames), all of
+Bevy's links 16 s -> 0.13 s, the page never stopped by one. Rerun tools/bevy_programs.mjs after changing the renderer's shaders:
+a program missing from the list is compiled the old way, when it's asked for. ?noprecompile turns it off, to compare.

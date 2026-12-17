@@ -4,6 +4,8 @@
 // that reads another while it loads comes after it, and tools/deps.mjs checks that against the real order (npm run deps:check), reading this
 // file for the page's roots. Files nothing imports (residents and gunshot-synth register themselves and export nothing) are why they are all named.
 // js/threeboot.ts first: three.js (its module build) on the global THREE, which the files read as they load.
+// js/precompile.ts before it: the renderer's shader programs set compiling in the background from the start (it reads nothing else)
+import './precompile.js';
 import './threeboot.js';
 import './util.js';
 import './medical.js';

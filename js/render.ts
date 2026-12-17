@@ -26,6 +26,7 @@ import { Hooks, U } from './util.js';
 import { Scars } from './scars.js';
 import { Stickers } from './stickers.js';
 import { Wind } from './wind.js';
+import { Precompile } from './precompile.js';
 const _tv = new THREE.Vector3(), _tv2 = new THREE.Vector3();
 const _fq = new THREE.Quaternion(), _fq2 = new THREE.Quaternion(), _fz = new THREE.Vector3(0, 0, 1), _fn = new THREE.Vector3(), _fp = new THREE.Vector3(), _fs = new THREE.Vector3(), _fm = new THREE.Matrix4(), _fc = new THREE.Color();
 const _bjc = new THREE.Color();
@@ -1328,8 +1329,8 @@ export const R = {
   // and through thermal night vision, through the menus' blur. A frame a step (warmStep, from the game's loop: the veil's drawn
   // between them).
   _kit: null as null | { world: THREE.Group; vm: THREE.Group },
-  _warm: null as null | { step: number; done: (() => void) | null; undo: (() => void)[]; t0: number; steps: number[] },
-  warmStats: null as null | { ms: number; frames: number; steps: number[] },
+  _warm: null as null | { step: number; done: (() => void) | null; undo: (() => void)[]; t0: number; steps: number[]; pre: number | null },
+  warmStats: null as null | { ms: number; frames: number; steps: number[]; pre: number | null; precompile: { n: number; ms: number; failed: string } },
   warmKit() {
     if (this._kit) return this._kit;
     const T = THREE, geo = new T.BoxGeometry(0.02, 0.02, 0.02), world = new T.Group(), vm = new T.Group();
@@ -1392,7 +1393,7 @@ export const R = {
   warmup(done?: () => void) {
     if (!this.scene || !this.camera || !BevyView.host || /[?&]nowarm\b/.test(location.search)) { if (done) setTimeout(done, 0); return; } // (?nowarm: none, to compare)
     if (this._warm) this._warmEnd();
-    const W = (this._warm = { step: 0, done: done || null, undo: [] as (() => void)[], t0: performance.now(), steps: [] as number[] });
+    const W = (this._warm = { step: 0, done: done || null, undo: [] as (() => void)[], t0: performance.now(), steps: [] as number[], pre: null as number | null });
     const extras: THREE.Object3D[] = [];
     // (in front of the camera, a metre and a half down and on: in the frame, so it isn't culled, and drawn under the veil)
     const at = this.camera.localToWorld(new THREE.Vector3(0, -0.3, -1.5));
@@ -1425,7 +1426,12 @@ export const R = {
   warmStep() {
     const W = this._warm;
     if (!W) return false;
-    const Gm: any = ReplayEnv.Game, step = W.step++;
+    const Gm: any = ReplayEnv.Game;
+    // first the programs compiling in the background (js/precompile.ts): nothing drawn meanwhile, so the page never waits on a
+    // compile, the veil's line counting them
+    if (Precompile.waiting()) { Gm.veilSay(`Compiling shaders ${Precompile.done} / ${Precompile.total}`); return true; }
+    if (W.pre == null) W.pre = Math.round(performance.now() - W.t0);
+    const step = W.step++;
     W.steps.push(Math.round(performance.now() - W.t0)); // (when each began: warmStats)
     const nvs = (Object.values(Gear.DEFS) as any[]).filter((d) => d.nv);
     const tube = nvs.find((d) => !d.nv.thermal), therm = nvs.find((d) => d.nv.thermal);
@@ -1461,7 +1467,7 @@ export const R = {
     if (!W) return;
     this._warm = null;
     for (const f of W.undo) f();
-    this.warmStats = { ms: performance.now() - W.t0, frames: W.step, steps: W.steps };
+    this.warmStats = { ms: performance.now() - W.t0, frames: W.step, steps: W.steps, pre: W.pre, precompile: { n: Precompile.total, ms: Precompile.ms, failed: Precompile.failed } };
     if (W.done) W.done();
   },
   // (what a level made ahead would ask of the module in its first frame is sent as it's first walked: js/space.ts's calls kept)
