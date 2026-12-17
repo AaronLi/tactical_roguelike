@@ -492,7 +492,7 @@ An NVIDIA GPU with 16 GB (the trainers simulate on it; 12,288 walkers fill most 
 From a clone, at the root:
 
 ```bash
-git lfs install && git lfs pull --include "gym/models/*"   # the models (without LFS they are pointer files of 130 bytes)
+git lfs install && git lfs pull --include "gym/models/run9.pt,gym/models/armed8.pt,gym/models/reach19.pt,gym/models/reach8.pt,gym/models/student2.pt,gym/models/getup14.pt"   # the six in use, 69 MB (without LFS they are pointer files of 130 bytes)
 npm install && npx tsc -p .                        # the game's modules, dist/js: the body's joints are read from them
 cd gym
 python -m venv .venv
