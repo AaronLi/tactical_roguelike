@@ -88,6 +88,7 @@ export const BevyView = {
       const mod: any = await import(new URL('bevyrender.js', base).href);
       await mod.default({ module_or_path: new URL('bevyrender_bg.wasm', base) });
       this.host = new mod.Host(canvas, Math.max(1, canvas.width), Math.max(1, canvas.height), this.webgpu);
+      { const n = +(new URLSearchParams(location.search).get('msaa') || 0); if (n) this.host.set_msaa(n); } // (?msaa=1|2|4: every camera's sample count, 4 unless asked)
       console.log('[bevy] module loaded' + (this.webgpu ? ' (WebGPU)' : ' (WebGL2)'));
     } catch (e) { this.failed = String(e); console.error('[bevy] failed to start', e); }
   },

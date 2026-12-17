@@ -331,6 +331,7 @@ struct Store {
     scope_img: Handle<Image>,
     white: Handle<Image>,
     want_nv: bool,
+    msaa: Msaa, // (the sample count of every camera that can have one: Host::set_msaa; 4 unless the page asks, Msaa's default)
     out_cam: Option<Entity>,
     out_img: Handle<Image>,
     out_res: (f32, f32),
@@ -365,6 +366,14 @@ pub struct Host {
     ready: bool,
     store: Store,
     size: (u32, u32),
+}
+
+/// A camera's sample count, and its depth readable while that's 1 (night vision's and a thermal sight's passes read it).
+fn let_msaa(e: &mut EntityWorldMut, msaa: Msaa) {
+    if e.get::<Msaa>() != Some(&msaa) {
+        let du = if msaa == Msaa::Off { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING } else { TextureUsages::RENDER_ATTACHMENT };
+        e.insert((msaa, Camera3d { depth_texture_usages: du.into(), ..default() }));
+    }
 }
 
 fn mat4(a: &[f32]) -> Mat4 {
@@ -474,7 +483,7 @@ impl Host {
                         ..default()
                     },
                     Projection::Perspective(PerspectiveProjection::default()),
-                    Msaa::Sample4,
+                    self.store.msaa,
                     Hdr, // (the over-bright kept for the tone curve: a pass of its own, src/tone.wesl)
                     Tonemapping::None,
                     Exposure { ev100: -(1.2f32.log2()) }, // (exposure 1: three's lights' units as they are)
@@ -543,11 +552,11 @@ impl Host {
         let simg = world.resource_mut::<Assets<Image>>().add(Image::new_target_texture(512, 512, TextureFormat::Rgba16Float, None));
         let sc = world
             .spawn((
-                Camera3d { depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(), ..default() }, // (its depth read by a thermal sight's pass: src/thermal.rs)
+                Camera3d::default(), // (its depth read by a thermal sight's pass, src/thermal.rs, while MSAA's off then: Host::scope)
                 Camera { order: -2, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
                 RenderTarget::Image(ImageRenderTarget { handle: simg.clone(), scale_factor: 1.0 }),
                 Projection::Perspective(PerspectiveProjection::default()),
-                Msaa::Off, // (WebGL2 can't make a multisampled texture for an image's camera: glow panics)
+                self.store.msaa, // (off while a thermal sight's up, whose pass reads its depth: Host::scope)
                 Hdr,
                 Tonemapping::None,
                 Exposure { ev100: -(1.2f32.log2()) },
@@ -567,7 +576,7 @@ impl Host {
                 Camera { order: -6, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
                 RenderTarget::Image(ImageRenderTarget { handle: face0, scale_factor: 1.0 }),
                 Projection::Perspective(PerspectiveProjection { fov: std::f32::consts::FRAC_PI_2, aspect_ratio: 1.0, near: 0.0501, far: 80.0, ..default() }),
-                Msaa::Off,
+                self.store.msaa, // (as every camera that draws the level: one set of pipelines, not one a sample count)
                 Hdr,
                 Tonemapping::None,
                 Exposure { ev100: -(1.2f32.log2()) },
@@ -661,7 +670,7 @@ impl Host {
                 Camera { order: -3, is_active: false, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
                 RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: 1.0 }),
                 Projection::Perspective(PerspectiveProjection::default()),
-                Msaa::Off,
+                self.store.msaa,
                 Hdr,
                 Tonemapping::None,
                 Exposure { ev100: -(1.2f32.log2()) },
@@ -755,7 +764,7 @@ impl Host {
                 Camera { order: -20 - slot as isize, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
                 RenderTarget::Image(ImageRenderTarget { handle: img.clone(), scale_factor: 1.0 }),
                 Projection::Perspective(PerspectiveProjection::default()),
-                Msaa::Sample4,
+                self.store.msaa,
                 Tonemapping::None,
                 Exposure { ev100: -(1.2f32.log2()) },
                 AmbientLight { color: Color::BLACK, brightness: 1.0, affects_lightmapped_meshes: true },
@@ -897,6 +906,27 @@ impl Host {
         }
     }
 
+    /// The sample count (1, 2 or 4: js/bevyview.ts, ?msaa=) of every camera that draws the level or a studio's scene, the same
+    /// for all so their materials need one set of pipelines.
+    pub fn set_msaa(&mut self, n: u32) {
+        self.store.msaa = match n {
+            0 | 1 => Msaa::Off,
+            2 => Msaa::Sample2,
+            _ => Msaa::Sample4,
+        };
+        let msaa = self.store.msaa;
+        let mut cams: Vec<Entity> = self.store.views.values().map(|v| v.0).collect();
+        cams.extend(self.store.probe_cam);
+        cams.extend(self.store.scope_cam);
+        cams.extend(self.store.studios.values().map(|st| st.cam));
+        let world = self.app.world_mut();
+        for c in cams {
+            if let Ok(mut e) = world.get_entity_mut(c) {
+                let_msaa(&mut e, msaa);
+            }
+        }
+    }
+
     /// The scope's camera (OP_SCOPE): on, its world matrix, fov (deg), near, far, the fog's stretch.
     fn scope(&mut self, a: &[f32]) {
         let Some(sc) = self.store.scope_cam else { return };
@@ -912,6 +942,9 @@ impl Host {
         let thermal = on && a[21] > 0.5;
         let tf = gt(&a[1..17]);
         let proj = Projection::Perspective(PerspectiveProjection { fov: a[17].to_radians(), aspect_ratio: 1.0, near: a[18], far: a[19], ..default() });
+        // (multisampled as the level's, but not while a thermal sight's up: its pass reads the depth, and a multisampled texture
+        // that's sampled is one WebGL2 can't make, glow panics)
+        let_msaa(&mut e, if thermal { Msaa::Off } else { self.store.msaa });
         if thermal {
             e.insert(ThScope { world: tf.to_matrix(), p: Vec4::new(a[18], (a[17].to_radians() * 0.5).tan(), 1.0 / 512.0, 1.0 / 512.0) });
         } else {
@@ -1485,14 +1518,10 @@ impl Host {
             *seen = false;
         }
         // (and the depth readable only then: a multisampled texture that's sampled is one WebGL2 can't make, glow panics)
-        let msaa = if self.store.want_nv { Msaa::Off } else { Msaa::Sample4 };
+        let msaa = if self.store.want_nv { Msaa::Off } else { self.store.msaa };
         let world = self.app.world_mut();
         for &c in &self.store.cams {
-            let mut e = world.entity_mut(c);
-            if e.get::<Msaa>() != Some(&msaa) {
-                let du = if msaa == Msaa::Off { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING } else { TextureUsages::RENDER_ATTACHMENT };
-                e.insert((msaa, Camera3d { depth_texture_usages: du.into(), ..default() }));
-            }
+            let_msaa(&mut world.entity_mut(c), msaa);
         }
         // (the views' readbacks that start this frame: those with Readback on them as it's drawn)
         let rbs: Vec<Entity> = self.store.studios.values().map(|st| st.rb).filter(|&rb| world.entity(rb).contains::<Readback>()).collect();
