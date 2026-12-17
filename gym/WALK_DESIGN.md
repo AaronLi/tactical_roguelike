@@ -1262,3 +1262,28 @@ maximum and the rate at its floor: by accident it was kept near the experts. Wit
 over the start's, and gait and armed reach beta-min 0.005 in 20-60 min; the armed ended 36 nats off from 7. The reward rose while
 the speed fell, so the rule for beta cannot see the loss. The reach expert's beta stayed at its 0.2 and the reaches got better.
 Not yet shown by a run over the full time. Next: stage 45 from student2 with --beta-min 0.1.
+
+### student5 measured (stage 45, the copy at 0.1 or more, 150 min from student2, 737M steps; 2026-12-16): the skills kept, the reach on the move lost
+
+The copy's strength was it: unarmed told 2.5 / 3.0 goes 2.55 / 2.99, KV-47 2.52 / 2.92 (student2 2.57 / 3.01, 2.56 / 2.97; student4
+2.32 / 2.66, 2.40 / 2.78); pistol hits at 0.8 m/s 84 / 53% (84 / 54). Level 9 stairs / gaps crossed unarmed 85 / 82% (student2 93 / 87), KV-47
+73 / 95% (75 / 97). Hand back after the well 94% (79), door 78% (71); 4 cm points: chest pouch 76% (86), belt pouch 81% (86).
+So level with student2 on the standard measures, the stairs unarmed a little under.
+
+**walkblend** (new) measures the script itself, which none of the measures did: a rifle's reaches, how near the palm was held 0.2 s:
+
+| | told to 1.2 m/s: within 4 / 8 cm, median | over 1.2 m/s |
+|---|---|---|
+| student2 (never trained on it) | 40 / 93%, 4.4 cm | 30 / 70%, 5.6 cm |
+| student4 | 3 / 24%, 10.0 cm | 0 / 23%, 10.4 cm |
+| student5 | 5 / 27%, 9.8 cm | 3 / 28%, 9.4 cm |
+| walktune's teacher itself (legs, trunk: the mover's expert; arms: the reach expert), on student2 | 5 / 37%, 9.2 cm | 3 / 37%, 9.5 cm |
+| the reach expert's arms on student2's own legs and trunk | 66 / 99%, 3.9 cm | 40 / 89%, 4.4 cm |
+
+(447-648 points a cell told to 1.2 m/s, 57-75 over it; falls about level, 0.2-0.4 a minute.) The teacher for a reach on the move was
+wrong: the reach expert's arms count on a trunk that helps, and the mover's does not. Stages 43-45's students copied its miss. Next:
+on a reach on the move the arms from the reach expert, the legs and trunk from the student as it came (--init, frozen); student2 again
+the start; the copy at 0.1 or more.
+
+A whole reload at a run (walkscen --reload 1): with 4 cm none of student5's finished in the clip's time; student2's do with 8 cm
+counted as on the point, at about 1.7 m/s when told 2.6.

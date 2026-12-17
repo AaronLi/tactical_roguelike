@@ -18,6 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('ckpt'); ap.add_argument('--stage', type=int, default=44); ap.add_argument('--n', type=int, default=96); ap.add_argument('--seconds', type=float, default=19.0)
 ap.add_argument('--out', default=None); ap.add_argument('--w', type=int, default=960); ap.add_argument('--h', type=int, default=540); ap.add_argument('--seed', type=int, default=3)
 ap.add_argument('--blend', type=float, default=-1, help='the share of reaches made on the move (-1: the stage\'s)'); ap.add_argument('--walker', type=int, default=-1, help='this one drawn, not the chosen')
+ap.add_argument('--reach-r', type=float, default=0.0, help='m: the palm this near a point counts as on it (0: the checkpoint\'s, 4 cm for a rifle)'); ap.add_argument('--cam', default='2.9,1.3,3.4', help='the camera from the walker, m (they set out toward -z: a negative z is in front; pass it as --cam=-2,1,-2)'); ap.add_argument('--reload', type=int, default=0, help='1: the walker with the most of a reload (well, pouch, well) reached at a run, the clip cut to it')
 a = ap.parse_args()
 dev = 'cuda'; N = a.n
 s = torch.load(a.ckpt, map_location=dev, weights_only=False)
@@ -27,6 +28,7 @@ env.st = dict(env.st, scen=1.0)
 if a.blend >= 0: env.st = dict(env.st, blend=a.blend)
 for k_, v_ in s.get('levels', {}).items(): setattr(env, k_, v_)
 env.jog_level = 1.0; env.tlevel[:] = 1.0; env.kind[:] = 0
+if a.reach_r > 0: env.reach_r = env.reach_ra = a.reach_r
 agent = Agent(s['obs'], s['act'], s['priv'], s['hidden'], s['critic_hidden'], 0.1).to(dev); agent.load_state_dict(s['agent'])
 norm = TorchNorm(s['obs'], dev); norm.load(s['norm'])
 obs = env.reset(); T = int(a.seconds / DT)
@@ -36,7 +38,7 @@ with torch.no_grad():
     for t in range(T):
         if t % 2 == 0:
             qs.append(c(env.qpos)); mr = env.sc_on & env.sc_mr & (env.sc_ph == 5)
-            L.append(dict(ph=c(env.sc_ph), mr=c(mr), cmd=c(env.cmd), dep=c(env.depth), want=c(env.want), pick=c(env.pick), pp=c(env.pick_p), goal=c(env.sc_goal), ck=c(env.sc_ck),
+            L.append(dict(ph=c(env.sc_ph), mr=c(mr), seq=c(env.sc_seq), aut=c(env.sc_auto), okn=c(env.sc_nseq), cmd=c(env.cmd), dep=c(env.depth), want=c(env.want), pick=c(env.pick), pp=c(env.pick_p), goal=c(env.sc_goal), ck=c(env.sc_ck),
                           cov=c(env.cov_kind), co=c(env.cov_o), cf=c(env.cov_f), cd=c(env.cov_d), cs=c(env.cov_side), ce=c(env.cov_edge), ct=c(env.cov_top), aim=c(env.aimw), rdy=c(env.ready), cT=c(env.cov_T), clear=c(env.cov_clear), expo=c(env.cov_expo), v=c(env.qvel[:, 0:3]), yaw=c(env._heading()[0]), still=c(env.still), fire=np.zeros(N, bool), hit=np.zeros(N, bool)))
         obs, rew, done, info = env.step(agent.actor(norm(obs)))
         gone |= done; L[-1]['fire'] |= c(info['fire']); L[-1]['hit'] |= c(info['hit'].bool())
@@ -45,6 +47,19 @@ ok = (arm0 & ~pis0 & ~gone & env.sc_on).cpu().numpy()
 ckr = np.stack([(l['ph'] == 1) & (l['ck'] > 0) for l in L]).any(0)
 fired = np.stack([l['fire'] & (l['ph'] == 3) for l in L]).sum(0)
 score = np.minimum(mrs.sum(0), 150) + np.minimum((ph == 3).sum(0), 120) + 150 * ckr + 10 * np.minimum(fired, 10) - 10 ** 6 * ~ok
+CUT = (0, len(L))
+if a.reload:  # (the reload's own walkers: told over 1.8 m/s and going over 1.5 for most of it, the furthest in its three points)
+    fast = np.stack([(l['cmd'][:, 0] > 1.8) & (np.hypot(l['v'][:, 0], l['v'][:, 2]) > 1.5) for l in L]); rl = np.stack([l['mr'] & ~l['aut'] for l in L]); seq = np.stack([l['seq'] for l in L])
+    best = []
+    for w in np.nonzero(ok)[0]:
+        f = 0
+        while f < len(L):
+            if not rl[f, w]: f += 1; continue
+            g = f
+            while g < len(L) and rl[g, w]: g += 1
+            done3 = g < len(L) and seq[g - 1, w] >= 2; best.append((bool(done3) + fast[f:g, w].mean() + 0.2 * seq[f:g, w].max(), int(w), f, g, float(fast[f:g, w].mean()), int(seq[f:g, w].max()))); f = g
+    best.sort(reverse=True); print('reloads on the move:', len(best), '; the best (score, walker, from s, to s, at a run, last point):', [(round(b[0], 2), b[1], round(b[2] * 2 * DT, 1), round(b[3] * 2 * DT, 1), round(b[4], 2), b[5]) for b in best[:6]])
+    score = np.full(N, -1.0); score[best[0][1]] = 1.0; CUT = (max(0, best[0][2] - 45), min(len(L), best[0][3] + 45))
 i = a.walker if a.walker >= 0 else int(score.argmax())
 print(f'{int(ok.sum())} of {N} armed with a rifle and never down in {a.seconds:g} s; fell or ended: {int(gone.sum())}; reaching on the move, s, the best five: {sorted((mrs.sum(0) * ok * 2 * DT).round(1).tolist())[-5:]}')
 assert a.walker >= 0 or ok[i], 'no walker to draw'
@@ -73,7 +88,7 @@ xml = xml.replace('<worldbody>', '''<asset><texture name="grid" type="2d" builti
 <visual><global offwidth="1280" offheight="720"/><headlight ambient=".45 .45 .45" diffuse=".6 .6 .6"/></visual>
 <worldbody><light pos="0 6 4" dir="0 -1 -0.5" directional="true" castshadow="false"/>''', 1)
 xml = xml.replace('<geom name="floor"', '<geom name="floor" material="grid"', 1)
-c_ = np.array([2.9, 1.3, 3.4]); z_ = c_ / np.linalg.norm(c_); x_ = np.cross(np.array([0.0, 1.0, 0.0]), z_); x_ /= np.linalg.norm(x_); y_ = np.cross(z_, x_)
+c_ = np.array([float(x) for x in a.cam.split(',')]); z_ = c_ / np.linalg.norm(c_); x_ = np.cross(np.array([0.0, 1.0, 0.0]), z_); x_ /= np.linalg.norm(x_); y_ = np.cross(z_, x_)
 assert xml.count('<freejoint name="root"/>') == 1
 xml = xml.replace('<freejoint name="root"/>', f'<freejoint name="root"/><camera name="follow" mode="trackcom" pos="{c_[0]:.3f} {c_[1]:.3f} {c_[2]:.3f}" xyaxes="{x_[0]:.4f} {x_[1]:.4f} {x_[2]:.4f} {y_[0]:.4f} {y_[1]:.4f} {y_[2]:.4f}"/>', 1)
 GUNBOX = '<geom type="box" size="0.02 0.04 0.2" pos="0 0 -0.12" mass="3" contype="0" conaffinity="0"/>'
@@ -97,10 +112,10 @@ def lab(f):
     return what(min(f, len(L) - 1)), f'fwd {cm[0]:+.2f}  side {cm[1]:+.2f}  turn {cm[2]:+.2f}  crouch {l["dep"][i]:.1f}' + ('  SHOT ASKED' if l['want'][i] else '') + ('  HAND ASKED TO A POINT' if l['pick'][i] else '')
 cmdf = os.path.splitext(out)[0] + '_labels.txt'
 with open(cmdf, 'w') as fh:
-    for f in range(0, len(qs), 3):
-        fh.write(f'{f / 30:.3f} ' + ', '.join(f"drawtext@p{ab} reinit 'text={tx}'" for ab, tx in zip('ab', lab(f))) + ';' + chr(10))
-vf = (f"sendcmd=f='{os.path.relpath(cmdf).replace(os.sep, '/')}',drawtext@pa=fontfile='{FONT}':text='{lab(0)[0]}':x=14:y=10:fontsize=26:fontcolor=white,"
-      f"drawtext@pb=fontfile='{FONT}':text='{lab(0)[1]}':x=14:y=44:fontsize=18:fontcolor=0xd0d0c8")
+    for f in range(CUT[0], CUT[1], 3):
+        fh.write(f'{(f - CUT[0]) / 30:.3f} ' + ', '.join(f"drawtext@p{ab} reinit 'text={tx}'" for ab, tx in zip('ab', lab(f))) + ';' + chr(10))
+vf = (f"sendcmd=f='{os.path.relpath(cmdf).replace(os.sep, '/')}',drawtext@pa=fontfile='{FONT}':text='{lab(CUT[0])[0]}':x=14:y=10:fontsize=26:fontcolor=white,"
+      f"drawtext@pb=fontfile='{FONT}':text='{lab(CUT[0])[1]}':x=14:y=44:fontsize=18:fontcolor=0xd0d0c8")
 ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{a.w}x{a.h}', '-r', '30', '-i', '-', '-vf', vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', out], stdin=subprocess.PIPE)
 def geom(kind, size, pos, mat, rgba):
     sc = r.scene; g = sc.geoms[sc.ngeom]; sc.ngeom += 1
@@ -111,6 +126,7 @@ def line(p0, p1, wd, rgba):
     mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), np.array(rgba, dtype=np.float32)); mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, wd, np.array(p0, dtype=float), np.array(p1, dtype=float)); g.category = mujoco.mjtCatBit.mjCAT_DECOR
 WALL = None; FL = 0; HT = 0; gb = m.body('gun').id
 for f, q in enumerate(qs):
+    if not CUT[0] <= f < CUT[1]: continue
     l = L[f]; d.qpos[:] = q[i]; mujoco.mj_forward(m, d); r.update_scene(d, camera='follow'); p = int(l['ph'][i])
     if p <= 1 or l['mr'][i]: geom(mujoco.mjtGeom.mjGEOM_CYLINDER, [0.18, 0.006, 0], l['goal'][i] + np.array([0, 0.008, 0]), UP, [0.2, 0.75, 0.9, 0.8])
     if l['pick'][i]: geom(mujoco.mjtGeom.mjGEOM_SPHERE, [0.035, 0, 0], l['pp'][i], np.eye(3), [1.0, 0.85, 0.1, 1])
