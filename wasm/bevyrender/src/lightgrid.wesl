@@ -6,7 +6,7 @@
 // A surface's own small bumps (LG_BUMP), a mark's relief turning the grid's light (LG_NDIFF), the deck's roughness in its normal map's
 // alpha (LG_RGH_NA). A port of the GLSL line for line. (Night vision's illuminator is a light of Bevy's: js/bevyview.ts IR_ID.)
 import bevy_pbr::render::pbr_bindings;
-import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE};
+import bevy_pbr::render::pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE, STANDARD_MATERIAL_FLAGS_UNLIT_BIT};
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -30,6 +30,7 @@ struct LgM {
     fx: vec4<f32>,
     clip: vec4<f32>, // a clipping plane in the view's frame (normal, constant: kept where it's positive; 0 none): the stock by the eye
     env: vec4<f32>,  // the drawing it's in (js/bevyview.ts ctx): the reflection (0 the room's, 1 the studio's, 2 none), the grid's light off (1), the studio's strength
+    vx: vec4<f32>,   // the depth bias (src/lgvert.wesl), plain (1: not lit, Bevy's standard shading)
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> lgm: LgM;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var lg_light: texture_2d<f32>;
@@ -110,6 +111,16 @@ fn lg_fbm(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    // a material that isn't lit (three's basic, and the rest the grid doesn't light): Bevy's own standard shader's (pbr.wesl), so it's
+    // drawn with the same pipelines as the lit ones
+    if (lgm.vx.y > 0.5) {
+        var pi = pbr_input_from_standard_material(in, is_front);
+        pi.material.base_color = alpha_discard(pi.material.flags, pi.material.alpha_cutoff, pi.material.base_color);
+        var o: FragmentOutput;
+        if ((pi.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) { o.color = apply_pbr_lighting(pi); } else { o.color = pi.material.base_color; }
+        o.color = main_pass_post_lighting_processing(pi, o.color);
+        return o;
+    }
     let lg = lg_load();
     if (any(lgm.clip != vec4(0.0)) && dot(lgm.clip.xyz, (view.view_from_world * vec4(in.world_position.xyz, 1.0)).xyz) + lgm.clip.w < 0.0) { discard; }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -273,27 +284,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let q0 = floor(q);
                 let qf = q - q0;
                 let row = i32((f * lg.band.x + tb) * lg.size.y);
-                var ids: array<f32, 12>;
-                var wts: array<f32, 12>;
+                // (each of the four cells' four lamps by that cell's weight: a lamp two cells share is counted twice at each's weight, the
+                // same as once at their sum, every sum below being linear in it. Walked directly, with no list of lamps seen: a dynamically
+                // indexed local array in nested loops is what Direct3D's compiler (ANGLE, Windows) takes tens of seconds over)
                 var ws = 0.0;
-                var n8 = 0;
                 for (var k = 0; k < 4; k = k + 1) {
                     let o = vec2(f32(k & 1), f32(k >> 1u));
                     let cc = vec2<i32>(clamp(q0 + o, vec2(0.0), lg.size.xy - 1.0));
-                    let w0 = select(1.0 - qf.x, qf.x, o.x > 0.5) * select(1.0 - qf.y, qf.y, o.y > 0.5);
                     let t = textureLoad(lg_top, vec2<i32>(cc.x, cc.y + row), 0);
-                    if (t.r < -0.5) { continue; }
-                    ws += w0;
-                    for (var j = 0; j < 4; j = j + 1) {
-                        let id = t[j];
-                        if (id < 0.5) { continue; }
-                        var seen = false;
-                        for (var m = 0; m < 12; m = m + 1) {
-                            if (m >= n8) { break; }
-                            if (ids[m] == id) { wts[m] += w0; seen = true; break; }
-                        }
-                        if (!seen && n8 < 12) { ids[n8] = id; wts[n8] = w0; n8 = n8 + 1; }
-                    }
+                    if (t.r >= -0.5) { ws += select(1.0 - qf.x, qf.x, o.x > 0.5) * select(1.0 - qf.y, qf.y, o.y > 0.5); }
                 }
                 var vs = 0.0;
                 var vw = 0.0;
@@ -303,9 +302,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let a2 = rough * rough * rough * rough;
                 let f0 = mix(vec3(0.04), pbr_input.material.base_color.rgb, pbr_input.material.metallic);
                 let lw = max(i32(lg.lamp.x), 1);
-                for (var m = 0; m < 12; m = m + 1) {
-                    if (m >= n8) { break; }
-                    let ii = i32(ids[m]) - 1;
+                for (var e = 0; e < 16; e = e + 1) {
+                    let k = e >> 2u;
+                    let o = vec2(f32(k & 1), f32(k >> 1u));
+                    let cc = vec2<i32>(clamp(q0 + o, vec2(0.0), lg.size.xy - 1.0));
+                    let t = textureLoad(lg_top, vec2<i32>(cc.x, cc.y + row), 0);
+                    let id = t[e & 3];
+                    if (t.r < -0.5 || id < 0.5) { continue; }
+                    let wt = select(1.0 - qf.x, qf.x, o.x > 0.5) * select(1.0 - qf.y, qf.y, o.y > 0.5);
+                    let ii = i32(id) - 1;
                     let la = vec2<i32>(ii % lw, i32(lg.lamp.y) + (ii / lw) * 2);
                     let p4 = textureLoad(lg_top, la, 0);
                     let c4 = textureLoad(lg_top, la + vec2<i32>(0, 1), 0);
@@ -334,14 +339,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                         let cpen = 0.1 + 0.55 * cs / max(d - cs, 0.2);
                         v1 *= mix(0.35, 1.0, smoothstep(ca.w - cpen * 0.6, ca.w + cpen, ch));
                     }
-                    let iw = (c4.r + c4.g + c4.b) * fall * clamp(0.5 + 0.5 * dot(n, u), 0.0, 1.0) * wts[m];
+                    let iw = (c4.r + c4.g + c4.b) * fall * clamp(0.5 + 0.5 * dot(n, u), 0.0, 1.0) * wt;
                     vs += iw * v1;
                     vw += iw;
                     // the lamp's highlight: a point light where it hangs, by the surface's roughness and metalness (what's level with
                     // it or over it takes no glint: it shines down out of its fitting)
                     if (want_spec) {
                         let nl = clamp(dot(N, u), 0.0, 1.0) * smoothstep(0.0, 0.3, u.y);
-                        spec += c4.rgb * fall * nl * lg_ggx(u, V, N, a2, f0) * ao * lg.misc.y * v1 * wts[m] / max(ws, 1e-3);
+                        spec += c4.rgb * fall * nl * lg_ggx(u, V, N, a2, f0) * ao * lg.misc.y * v1 * wt / max(ws, 1e-3);
                     }
                 }
                 if (vw > 1e-4) { vis = mix(1.0, vs / vw, 0.6); } // (the grid's light is the lamps' and the room's bounce: the bounce isn't shadowed)

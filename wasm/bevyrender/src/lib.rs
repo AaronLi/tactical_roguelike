@@ -178,6 +178,9 @@ pub struct LgParams {
     // (the drawing it's in, js/bevyview.ts ctx: the reflection (0 the room's, 1 the studio's, 2 none), the grid's light kept off (1: a
     // view that isn't the frame's, as three's LightGrid.on(false)), the studio's strength (envMapIntensity × the scene's))
     env: Vec4,
+    // (the depth bias, done in the vertex shader (src/lgvert.wesl) so it's no pipeline of its own; plain (1): a material that isn't lit,
+    // Bevy's own standard shading (src/lightgrid.wesl's first branch), so every material is this one kind)
+    vx: Vec4,
 }
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct Lg {
@@ -242,6 +245,21 @@ fn no_mesh_metadata(mut ex: ResMut<bevy::render::render_asset::ExtractedAssets<b
         }
     }
 }
+/// A fog that never reaches anything: every camera has one (DistanceFog is a pipeline's shader def, so a camera with none would need
+/// every material's pipelines again); a camera that has no fog has this (every_fog).
+fn no_fog() -> DistanceFog {
+    DistanceFog { color: Color::NONE, falloff: FogFalloff::Linear { start: 1.0e30, end: 2.0e30 }, ..default() }
+}
+fn every_fog(q: Query<Entity, (With<Camera3d>, Without<DistanceFog>)>, f: Query<Entity, (With<Camera3d>, Without<bevy::light::ShadowFilteringMethod>)>, mut cmd: Commands) {
+    for e in &q {
+        cmd.entity(e).insert(no_fog());
+    }
+    // (and the shadows read by the hardware's own 2×2 filter: Bevy's default (Castaño's 13 taps, per cascade) is most of a lit
+    // shader's build on Windows (ANGLE's Direct3D compiler: ~15 of 17 s a program), for the weapon lights' shadows alone)
+    for e in &f {
+        cmd.entity(e).insert(bevy::light::ShadowFilteringMethod::Hardware2x2);
+    }
+}
 fn write_grid(gw: Option<Res<LgWrites>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>, mut last: Local<[u32; 6]>) {
     let Some(gw) = gw else { return };
     for (k, w) in gw.w.iter().enumerate() {
@@ -263,6 +281,9 @@ fn write_grid(gw: Option<Res<LgWrites>>, images: Res<RenderAssets<GpuImage>>, qu
     }
 }
 impl MaterialExtension for Lg {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://bevyrender/lgvert.wesl".into()
+    }
     fn fragment_shader() -> ShaderRef {
         "embedded://bevyrender/lightgrid.wesl".into()
     }
@@ -273,7 +294,7 @@ type LgMat = ExtendedMaterial<StandardMaterial, Lg>;
 #[derive(Clone)]
 enum MatH {
     Std(Handle<StandardMaterial>),
-    Lg(Handle<LgMat>, [Vec4; 4]),
+    Lg(Handle<LgMat>, [Vec4; 5]),
     Sh(Handle<ShMat>), // (every other: src/sh.rs)
 }
 
@@ -386,8 +407,15 @@ impl Host {
         // (the hands' camera takes up the level's frame as the level's passes left it, multisampled or not: the writeback copies it back
         // into the multisampled texture the hands draw over; without it they drew over the level as it was before its outlines and fisheye)
         app.add_plugins(bevy::post_process::msaa_writeback::MsaaWritebackPlugin);
+        // (Bevy's shadows module with the directional lights' left out, put in its place before it's read: src/shadows_lite.wesl)
+        app.world().resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>().insert_asset(
+            std::path::PathBuf::new(),
+            std::path::Path::new("bevy_pbr/render/shadows.wesl"),
+            include_bytes!("shadows_lite.wesl"),
+        );
         app.add_plugins(MaterialPlugin::<LgMat>::default());
         app.add_plugins(ExtractResourcePlugin::<LgWrites>::default());
+        app.add_systems(PostUpdate, every_fog);
         if let Some(ra) = app.get_sub_app_mut(RenderApp) {
             ra.add_systems(Render, write_grid.in_set(RenderSystems::PrepareResources));
             ra.add_systems(Render, no_mesh_metadata.in_set(RenderSystems::PrepareAssets).before(bevy::render::mesh::allocator::allocate_and_free_meshes));
@@ -408,6 +436,7 @@ impl Host {
         bevy::asset::embedded_asset!(app, "blur_v.wesl");
         bevy::asset::embedded_asset!(app, "tone.wesl");
         bevy::asset::embedded_asset!(app, "lightgrid.wesl");
+        bevy::asset::embedded_asset!(app, "lgvert.wesl");
         Host { app, ready: false, store: Store::default(), size: (w, h) }
     }
 
@@ -692,7 +721,7 @@ impl Host {
                 let falloff = if a[37] == 2.0 { FogFalloff::ExponentialSquared { density: a[41] } } else { FogFalloff::Linear { start: a[41], end: a[42] } };
                 ce.insert(DistanceFog { color: Color::linear_rgb(a[38], a[39], a[40]), falloff, ..default() });
             } else {
-                ce.remove::<DistanceFog>();
+                ce.insert(no_fog());
             }
         }
         if kind != 1 {
@@ -770,6 +799,32 @@ impl Host {
     }
 
     /// A view of its own's picture, when one's come back since last asked (RGBA, sRGB, its rows top first), or nothing (empty).
+    /// What the pipeline cache holds (a debug readout: docs/bevy-render.md's pipelines): one line a render pipeline, tab-separated:
+    /// its label, its state, the samples, the cull, depth compare and write, the blend, the target format, the vertex buffers'
+    /// attributes, and the shader defs (vertex's and fragment's together, sorted).
+    pub fn pipeline_report(&mut self) -> String {
+        use bevy::render::render_resource::{CachedPipelineState, PipelineCache, PipelineDescriptor};
+        let Some(ra) = self.app.get_sub_app(RenderApp) else { return String::new() };
+        let pc = ra.world().resource::<PipelineCache>();
+        let mut out = String::new();
+        for cp in pc.pipelines() {
+            let PipelineDescriptor::RenderPipelineDescriptor(d) = &cp.descriptor else { continue };
+            let st = match &cp.state { CachedPipelineState::Ok(_) => "ok", CachedPipelineState::Err(_) => "err", _ => "wait" };
+            let mut defs: Vec<String> = d.vertex.shader_defs.iter().chain(d.fragment.iter().flat_map(|f| f.shader_defs.iter())).map(|v| format!("{v:?}")).collect();
+            defs.sort(); defs.dedup();
+            let attrs: Vec<String> = d.vertex.buffers.iter().map(|b| b.attributes.iter().map(|a| format!("{}", a.shader_location)).collect::<Vec<_>>().join(".")).collect();
+            let tgt = d.fragment.as_ref().and_then(|f| f.targets.first().cloned().flatten());
+            out.push_str(&format!("{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{}\n",
+                d.label.as_deref().unwrap_or("?"), st, d.multisample.count, d.primitive.cull_mode,
+                d.depth_stencil.as_ref().map(|z| (z.depth_compare, z.depth_write_enabled)), tgt.as_ref().and_then(|t| t.blend), tgt.map(|t| t.format),
+                attrs.join("|"), defs.join(" ")));
+            out.pop();
+            let lay: Vec<String> = d.layout.iter().map(|l| format!("{}:{}", l.label, l.entries.len())).collect();
+            out.push_str(&format!("\t{:?}\t{}\t{:?}\n", d.depth_stencil.as_ref().map(|z| (z.bias.constant, z.bias.slope_scale)), lay.join(","), d.vertex.shader));
+        }
+        out
+    }
+
     pub fn studio_pixels(&mut self, slot: u32) -> Vec<u8> {
         self.app.world_mut().get_resource_mut::<StudioPix>().and_then(|mut p| p.out.remove(&slot)).unwrap_or_default()
     }
@@ -834,7 +889,7 @@ impl Host {
                 em.insert(f);
             }
             None => {
-                em.remove::<DistanceFog>();
+                em.insert(no_fog());
             }
         }
         if let Some(amb) = amb {
@@ -928,14 +983,19 @@ impl Host {
             Some(n) => m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, v3(&n)),
             None => m.compute_normals(),
         }
-        if let Some(u) = uv {
-            m.insert_attribute(Mesh::ATTRIBUTE_UV_0, v2(&u));
+        // (every mesh with uvs and colours: none is zeros, white (the shading's the same), so meshes are one vertex layout, not four,
+        // and the pipelines with them)
+        let nv = pos.len() / 3;
+        match uv {
+            Some(u) => m.insert_attribute(Mesh::ATTRIBUTE_UV_0, v2(&u)),
+            None => m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; nv]),
         }
         if let Some(u) = uv1 {
             m.insert_attribute(Mesh::ATTRIBUTE_UV_1, v2(&u));
         }
-        if let Some(c) = col {
-            m.insert_attribute(Mesh::ATTRIBUTE_COLOR, c.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect::<Vec<[f32; 4]>>());
+        match col {
+            Some(c) => m.insert_attribute(Mesh::ATTRIBUTE_COLOR, c.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect::<Vec<[f32; 4]>>()),
+            None => m.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; nv]),
         }
         if let (Some(j), Some(w)) = (joints, weights) {
             m.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(j.chunks_exact(4).map(|c| [c[0] as u16, c[1] as u16, c[2] as u16, c[3] as u16]).collect()));
@@ -1129,7 +1189,7 @@ impl Host {
             },
             unlit: p[12] != 0.0,
             fog_enabled: p[13] != 0.0,
-            depth_bias: p[14],
+            depth_bias: 0.0, // (in the vertex shader: LgParams vx)
             flip_normal_map_y: p[15] != 0.0,
             base_color_texture: tex(maps[0]),
             emissive_texture: tex(maps[1]),
@@ -1141,35 +1201,28 @@ impl Host {
             reflectance: 0.5,
             ..default()
         };
-        if lit {
-            let g = |i: usize| p.get(i).copied().unwrap_or(0.0);
-            // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit; then bumps a metre, their depth, the relief's turn, the roughness in the normal map)
-            let flags = [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31)), Vec4::new(g(32), g(33), g(34), g(35)), Vec4::new(g(36), g(37), g(38), g(39))];
-            let ext = self.lg_ext(flags);
-            let world = self.app.world_mut();
-            let mut mats = world.resource_mut::<Assets<LgMat>>();
-            let lm = LgMat { base: m, extension: ext };
-            match self.store.mats.get(&id) {
-                Some(MatH::Lg(h, _)) => {
-                    let h = h.clone();
-                    let _ = mats.insert(h.id(), lm);
-                    self.store.mats.insert(id, MatH::Lg(h, flags));
-                }
-                _ => {
-                    let h = mats.add(lm);
-                    self.store.mats.insert(id, MatH::Lg(h, flags));
-                }
-            }
+        // (every material the one kind, the light grid's, so each pass's pipelines are as few as can be: one that isn't lit is plain,
+        // Bevy's standard shading in the same shader)
+        let g = |i: usize| p.get(i).copied().unwrap_or(0.0);
+        // (w: the kind: 0 lit, 1 pbrVertex, 2 rockLit; then bumps a metre, their depth, the relief's turn, the roughness in the normal map)
+        let flags = if lit {
+            [Vec4::new(p[24], p[25], p[26], g(27)), Vec4::new(g(28), g(29), g(30), g(31)), Vec4::new(g(32), g(33), g(34), g(35)), Vec4::new(g(36), g(37), g(38), g(39)), Vec4::new(p[14], 0.0, 0.0, 0.0)]
         } else {
-            let mut mats = self.app.world_mut().resource_mut::<Assets<StandardMaterial>>();
-            match self.store.mats.get(&id) {
-                Some(MatH::Std(h)) => {
-                    let _ = mats.insert(h.id(), m);
-                }
-                _ => {
-                    let h = mats.add(m);
-                    self.store.mats.insert(id, MatH::Std(h));
-                }
+            [Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::new(2.0, 1.0, 0.0, 0.0), Vec4::new(p[14], 1.0, 0.0, 0.0)]
+        };
+        let ext = self.lg_ext(flags);
+        let world = self.app.world_mut();
+        let mut mats = world.resource_mut::<Assets<LgMat>>();
+        let lm = LgMat { base: m, extension: ext };
+        match self.store.mats.get(&id) {
+            Some(MatH::Lg(h, _)) => {
+                let h = h.clone();
+                let _ = mats.insert(h.id(), lm);
+                self.store.mats.insert(id, MatH::Lg(h, flags));
+            }
+            _ => {
+                let h = mats.add(lm);
+                self.store.mats.insert(id, MatH::Lg(h, flags));
             }
         }
     }
@@ -1231,7 +1284,7 @@ impl Host {
     /// The state image's floats changed by f, then written in place.
     fn grid_state(&mut self, f: impl FnOnce(&mut [f32])) {
         if self.store.grid.state.is_none() {
-            let _ = self.lg_ext([Vec4::ZERO; 4]); // (the image made)
+            let _ = self.lg_ext([Vec4::ZERO; 5]); // (the image made)
         }
         let g = &mut self.store.grid;
         f(&mut g.st);
@@ -1468,7 +1521,7 @@ impl Host {
 
 impl Host {
     /// A lit material's grid part: the grid as it is now, this material's flags.
-    fn lg_ext(&mut self, flags: [Vec4; 4]) -> Lg {
+    fn lg_ext(&mut self, flags: [Vec4; 5]) -> Lg {
         let world = self.app.world_mut();
         let mut images = world.resource_mut::<Assets<Image>>();
         let g = &mut self.store.grid;
@@ -1490,7 +1543,7 @@ impl Host {
             }
         }
         let im = |i: usize| g.images[i].clone().unwrap();
-        let lg = Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2], env: flags[3] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap(), env: Handle::default() };
+        let lg = Lg { p: LgParams { flags: flags[0], fx: flags[1], clip: flags[2], env: flags[3], vx: flags[4] }, light: im(0), dir: im(1), paint: im(2), ao: im(3), top: im(4), state: g.state.clone().unwrap(), env: Handle::default() };
         Lg { env: self.probe_imgs().env, ..lg }
     }
     /// The probe camera's six face images and the reflections' atlas (src/probe.rs), made the first time they're asked for.
@@ -1540,7 +1593,7 @@ impl Host {
     }
     /// Every lit material given the grid as it is now (a texture made again at another size or format).
     fn lg_refresh(&mut self) {
-        let lits: Vec<(Handle<LgMat>, [Vec4; 4])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
+        let lits: Vec<(Handle<LgMat>, [Vec4; 5])> = self.store.mats.values().filter_map(|m| if let MatH::Lg(h, f) = m { Some((h.clone(), *f)) } else { None }).collect();
         if lits.is_empty() {
             return;
         }
@@ -1590,7 +1643,7 @@ impl Host {
             let falloff = if a[24] == 2.0 { FogFalloff::ExponentialSquared { density: a[28] } } else { FogFalloff::Linear { start: a[28], end: a[29] } };
             em.insert(DistanceFog { color: Color::linear_rgb(a[25], a[26], a[27]), falloff, ..default() });
         } else {
-            em.remove::<DistanceFog>();
+            em.insert(no_fog());
         }
         em.insert(AmbientLight { color: Color::linear_rgb(a[30], a[31], a[32]), brightness: 1.0, affects_lightmapped_meshes: true });
         let _ = a[33];

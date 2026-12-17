@@ -76,6 +76,12 @@ impl Material for ShMat {
     }
     fn specialize(_: &MaterialPipeline, d: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         let k = key.bind_group_data;
+        // (its shadow (Bevy's prepass shader): the mesh's own layout as Bevy makes it, the faces culled as the material has them; the
+        // layout below is this shader's, at its own locations, not the prepass's)
+        if d.label.as_deref() == Some("prepass_pipeline") {
+            d.primitive.cull_mode = match k.side { 1 => None, 2 => Some(Face::Front), _ => Some(Face::Back) };
+            return Ok(());
+        }
         for st in [Some(&mut d.vertex.shader_defs), d.fragment.as_mut().map(|f| &mut f.shader_defs)].into_iter().flatten() {
             st.push(ShaderDefVal::Bool(format!("SH_P{}", k.prog).into(), true));
         }

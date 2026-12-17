@@ -362,3 +362,25 @@ frame each (and a 7 s one seen once), with it none over 52 ms. The cost is the f
 it in the module building pipelines (17 s of it the level's own: without the sample kit), so the level is playable ~12 s
 later than without (62.7 against 50.3 s). Chrome keeps compiled programs on disk, so a second visit should be quicker
 (not measured). Fewer pipeline variants is the way to cut it.
+
+### Fewer, cheaper shaders (2026-12-17)
+
+What the warm-up waits for is a few programs, not many: a link is timed in `getProgramParameter(LINK_STATUS)`, where ANGLE
+hands the GLSL to Direct3D's compiler, and an identical source links in ~8 ms the second time (ANGLE's cache, and the browser's
+on disk, so a second visit's warm-up is ~3 s). Of ~40 programs a level, five lit ones took 16–18 s each. Stubbing parts of a
+captured one out (scratch harness: compile it with a function's body replaced) put almost all of it in Bevy's shadow
+sampling, which the lit shader carries whether a light casts a shadow or not:
+
+- every camera has `ShadowFilteringMethod::Hardware2x2` (src/lib.rs `every_fog`): the default, Castaño's 13 taps, is unrolled
+  per light kind. Only the weapon lights cast shadows here, at 512 square, and look the same;
+- Bevy's `shadows.wesl` is replaced (src/shadows_lite.wesl, put in the embedded registry under its path before Bevy's plugins
+  read it) with `fetch_directional_shadow` returning 1: no directional light casts a shadow in these scenes, and its cascades
+  (two blended per pixel) were a third of the rest. A directional light given `castShadow` would now go unshadowed.
+
+And fewer kinds of pipeline: every material is one type (the light-grid extension; a plain flag in `LgParams.vx.y` takes the
+standard PBR path, `vx.x` the depth bias, applied in src/lgvert.wesl instead of as pipeline state), every camera has fog (one
+that never starts where there was none), and meshes always carry UVs and colours (zeros, white) so the vertex layouts agree.
+Warehouse: pipelines 108 -> 65; the warm-up 25 s -> 9 s, ready-to-play 62 s -> 26 s, all links 74 s -> 18 s.
+
+What's left to merge is the sample count (MSAA 4 on the main view, 1 on the image cameras), the blend, cull and vertex
+layouts: those are fixed per pipeline in WebGL2.

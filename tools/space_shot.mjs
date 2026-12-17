@@ -17,7 +17,8 @@ function browserPath() {
 }
 const exe = browserPath(); if (!exe) { console.error('no Chromium found (set BROWSER)'); process.exit(1); }
 fs.mkdirSync(out, { recursive: true });
-const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'space-shot-'));
+// (--profile <dir>: that browser profile, kept between runs (its caches: a second visit's), else a fresh one)
+const prof = arg('--profile') ? (fs.mkdirSync(arg('--profile'), { recursive: true }), path.resolve(arg('--profile'))) : fs.mkdtempSync(path.join(os.tmpdir(), 'space-shot-'));
 const proc = spawn(exe, ['--headless=new', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--remote-debugging-port=0', `--user-data-dir=${prof}`, '--no-first-run', '--no-default-browser-check', '--mute-audio',
   ...(process.argv.includes('--gpu') ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), ...(process.argv.includes('--webgpu') ? ['--enable-unsafe-webgpu'] : []), // (--webgpu: WebGPU headless)
   '--window-size=1280,720', ...(process.argv.includes('--mute-audio') ? ['--mute-audio'] : []), 'about:blank'], { stdio: 'ignore' });
@@ -46,6 +47,7 @@ const key = (code, down) => send('Input.dispatchKeyEvent', { type: down ? 'rawKe
 let code = 0;
 try {
   await send('Runtime.enable'); await send('Page.enable');
+  if (arg('--init')) await send('Page.addScriptToEvaluateOnNewDocument', { source: fs.readFileSync(arg('--init'), 'utf8') }); // (--init <file>: run in the page before its own scripts)
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/?${query}` });
   const t0 = Date.now();
@@ -57,5 +59,5 @@ try {
 for (const e of [...new Set(errs)].slice(0, 40)) console.log(e);
 try { await Promise.race([send('Browser.close'), sleep(1500)]); } catch { /* gone */ }
 proc.kill(); await sleep(300);
-try { fs.rmSync(prof, { recursive: true, force: true }); } catch { /* held */ }
+if (!arg('--profile')) { try { fs.rmSync(prof, { recursive: true, force: true }); } catch { /* held */ } }
 process.exit(code);
