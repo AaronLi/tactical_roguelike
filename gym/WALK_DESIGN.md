@@ -1335,3 +1335,23 @@ student2 at 1.0 m/s, the left leg hurt (walklimp.py, new; on it: its share of th
 
 The pain is 1 to 5% of the reward. To watch in the log: "a hurt leg: carries" (43-46% now) going down, "too little" staying near 0. If it doesn't limp, --st pain=2;
 if "too little" climbs, --st pain=0.5. The loop was run 3 minutes with the policy held (nothing learned). runs/chain44.sh trains and measures it; not started.
+
+### Turning and posture, measured (walkstance.py, new; 2026-12-17; flat, no pushes or wounds, 32 walkers a cell)
+
+Asked for by the user: better posture, faster turns. On the spot, rad/s made (+ left, - right), and the chest's pitch with the rifle lowered (forward +):
+
+| | told +1 / -1 | told +2.5 / -2.5 | 90 degrees, told 2.5, left / right | pelvis / chest standing | walking 1 m/s |
+|---|---|---|---|---|---|
+| student2 unarmed | 0.70 / 0.57 | 1.43 / 1.31 | 1.2 / 1.4 s | -2 / 0 | 2 / 7 |
+| student2 rifle lowered | 0.31 / 0.03 | 0.87 / 0.41 | 1.8 / 4.7 s | -6 / 17 | -10 / 17 |
+| student2 rifle up | 0.36 / 0.09 | 0.88 / 0.66 | 2.0 / 2.8 s | -5 / -1 | -10 / 1 |
+| armed8b rifle lowered | 0.33 / 0.03 | 0.90 / - | 2.0 s / - | -7 / 15 | -9 / 18 |
+| run9 unarmed | 0.87 / 0.81 | 1.65 / 1.60 | 1.2 / 1.2 s | -3 / 0 | 4 / 10 |
+| run9 rifle lowered | 0.40 / 0.42 | 1.52 / 1.08 | 1.3 / 1.5 s | -14 / 18 | -9 / 20 |
+
+Both come from the experts: student2 is armed8b within a few hundredths of a rad/s and a degree or two. Why, from the code:
+- the turn's reward is 0.5 x exp(-(error)^2 / 0.5), of some 13 a decision armed: told 1 and not turning at all costs 0.43; nothing pays for which way.
+  Told at most 1.5, and on the spot for 1 in 10 commands.
+- the stoop: the chest's tilt is free to 24 degrees for anyone armed (TRUNK's free room, the 14 meant for an aim up or down), the spine's bend to 40
+  (POSE_FREE trunk_armed). With the gun lowered it stands near the edge of what is free; with the gun up it is upright.
+A fine-tuning of the student with the copy at 0.1 would be held to this, and with less copy student3 and 4 lost the run. So: the experts first, then the copy.
