@@ -1,0 +1,593 @@
+{
+ "suite": "cover",
+ "about": "behind cover: the shot clear when told out, what the threat sees when told hidden",
+ "checkpoint": "runs/student2/latest.pt",
+ "actor": "3c1d19fc28",
+ "code": "469a914a52",
+ "spec": {
+  "about": "behind cover: the shot clear when told out, what the threat sees when told hidden",
+  "terrain": "flat",
+  "seconds": 18,
+  "walkers": 128,
+  "gun": "kv47",
+  "stage": {},
+  "show": [
+   "fell",
+   "clear",
+   "seen",
+   "height"
+  ],
+  "seed": 1,
+  "radius": 0.06,
+  "from": 1
+ },
+ "setup": {
+  "stage": 41,
+  "st": {
+   "name": "studentguns",
+   "vmin": 0.03,
+   "vmax": 1.2,
+   "vback": 0.8,
+   "vside": 0.6,
+   "side": 0.0,
+   "turn": 1.5,
+   "spin": 0.1,
+   "still": 0.2,
+   "pull": 0.0,
+   "dr": true,
+   "terrain": true,
+   "crouch": 0.5,
+   "push": 0.0,
+   "omni": true,
+   "armed": 0.6,
+   "pose": true,
+   "stuck": true,
+   "shoulder": true,
+   "shoot": true,
+   "sights": true,
+   "lean": 0.3,
+   "twist": true,
+   "arch": true,
+   "leave": true,
+   "dry": true,
+   "ready": 0.35,
+   "hip": true,
+   "hipcompat": true,
+   "stops": true,
+   "armstops": true,
+   "pick": true,
+   "trigp": true,
+   "jog": 3.0,
+   "near": true,
+   "grab": true,
+   "often": false,
+   "take": false,
+   "armgrab": true,
+   "cover": true,
+   "post": true,
+   "covshare": 1.0,
+   "regrab": true,
+   "freearm": true,
+   "pouch": true,
+   "hurt": 0.3,
+   "guns": true,
+   "gait": true,
+   "gaitun": true,
+   "gaitfast": true,
+   "cornerlow": 0.2,
+   "run": true,
+   "runshare": 0.6,
+   "holster": 1,
+   "well": 0.25,
+   "wide": 0.4,
+   "rmin": 0.04,
+   "lookpath": 1,
+   "looksharp": 1.0,
+   "lookdown": 0.1,
+   "scen": 0.0
+  },
+  "kick": 2.2,
+  "compat": true,
+  "terrain": false,
+  "levels_held": true,
+  "training": null
+ },
+ "cells": [
+  {
+   "name": "rifle right",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "right",
+    "low": 0.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.03344632597530589,
+    "pelvis": 1.8133098228304996,
+    "chest": -8.168995935776655,
+    "head": 1.667721617455576,
+    "stoop": 9.982305758607154,
+    "leans": 15.119027889476103,
+    "height": 0.9374289867924709,
+    "effort": 0.0611618771272547,
+    "clear": 0.9998788857488898,
+    "seen": 0.022354478473208587
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.0006852127855850206,
+    "pelvis": 0.05773422286574997,
+    "chest": 0.0669632547272227,
+    "head": 0.22049334727608372,
+    "stoop": 0.07915072662022302,
+    "leans": 0.10368843436208836,
+    "height": 0.0001091047668870915,
+    "effort": 0.0013002201752132505,
+    "clear": 0.00012111425111022146,
+    "seen": 0.0030868933868334588
+   }
+  },
+  {
+   "name": "rifle left",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "left",
+    "low": 0.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.06302545023899453,
+    "pelvis": -2.1505892585305606,
+    "chest": -7.057949051202512,
+    "head": 2.6603194292853862,
+    "stoop": 4.907359792671952,
+    "leans": -14.896576286764706,
+    "height": 0.9399241578345205,
+    "effort": 0.051449514837826,
+    "clear": 0.9774733155519009,
+    "seen": 0.01973630310533818
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.0015346994814619762,
+    "pelvis": 0.09378634538245874,
+    "chest": 0.13517715813598738,
+    "head": 0.2532701946726656,
+    "stoop": 0.16217937571646804,
+    "leans": 0.3166703368326079,
+    "height": 0.0004227007695107323,
+    "effort": 0.0011950299777163944,
+    "clear": 0.005693536159533439,
+    "seen": 0.0029247410999443525
+   }
+  },
+  {
+   "name": "rifle low",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "low",
+    "low": 0.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.000977446913134818,
+    "pelvis": -11.713136201746325,
+    "chest": -0.09578435935226143,
+    "head": 3.367835190716912,
+    "stoop": 11.617351842394061,
+    "leans": -3.8787915996476716,
+    "height": 0.7630522933660768,
+    "effort": 0.05059159316268622,
+    "clear": 0.9899973556739985,
+    "seen": 0.046794656991595705
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.0003449854798690011,
+    "pelvis": 0.26266271482249753,
+    "chest": 0.1735731259096427,
+    "head": 0.2720041290166689,
+    "stoop": 0.2794945922835663,
+    "leans": 0.11816362686042417,
+    "height": 0.002758350979967984,
+    "effort": 0.00026513999953048026,
+    "clear": 0.006240392989965856,
+    "seen": 0.005817515026922416
+   }
+  },
+  {
+   "name": "pistol right",
+   "cell": {
+    "weapon": "pistol",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "right",
+    "low": 0.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.033013529871024336,
+    "pelvis": -3.0805390002680757,
+    "chest": -9.359358963311887,
+    "head": 3.498540242513021,
+    "stoop": 6.278819963043812,
+    "leans": 16.726639571844363,
+    "height": 0.9374521292892157,
+    "effort": 0.04356785007551604,
+    "clear": 0.9973290229780536,
+    "seen": 0.03155929024651027
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.001063583474456932,
+    "pelvis": 0.052348360391701126,
+    "chest": 0.08959719044164503,
+    "head": 0.03454021479228072,
+    "stoop": 0.13254689315027915,
+    "leans": 0.014078942649527129,
+    "height": 0.00021534808062811548,
+    "effort": 0.0008707709267114681,
+    "clear": 0.0012591839421777938,
+    "seen": 0.00472153165497659
+   }
+  },
+  {
+   "name": "pistol left",
+   "cell": {
+    "weapon": "pistol",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "left",
+    "low": 0.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.029157202384051152,
+    "pelvis": -4.343690041934742,
+    "chest": -8.91232048483456,
+    "head": 1.2468917248295803,
+    "stoop": 4.568630442899816,
+    "leans": -15.686923157935048,
+    "height": 0.9365315156824449,
+    "effort": 0.04355393204034543,
+    "clear": 0.9977179256635329,
+    "seen": 0.02172227626046887
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.0019164504787488185,
+    "pelvis": 0.049427418439016824,
+    "chest": 0.0504477225448572,
+    "head": 0.11887084755670375,
+    "stoop": 0.02323883815133863,
+    "leans": 0.18629741533837052,
+    "height": 0.0003469007895694544,
+    "effort": 0.0008334418918923307,
+    "clear": 0.0019476016881035734,
+    "seen": 0.0025644237337540303
+   }
+  },
+  {
+   "name": "pistol low",
+   "cell": {
+    "weapon": "pistol",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "low",
+    "low": 0.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": -0.0017340186472032586,
+    "pelvis": -15.55671314912684,
+    "chest": -4.9795762005974264,
+    "head": -3.558931657379749,
+    "stoop": 10.57713694852941,
+    "leans": -5.998119758157169,
+    "height": 0.7404705870385263,
+    "effort": 0.04495458696402755,
+    "clear": 0.995879453030714,
+    "seen": 0.03852519294964961
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.00012564314610183857,
+    "pelvis": 0.37107731865540694,
+    "chest": 0.13641483266772286,
+    "head": 0.0767725087946676,
+    "stoop": 0.376623261459851,
+    "leans": 0.13986026635003712,
+    "height": 0.007009120455459875,
+    "effort": 0.0009612745173766644,
+    "clear": 0.0025108102853630978,
+    "seen": 0.0027257568903987428
+   }
+  },
+  {
+   "name": "from a crouch right",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "right",
+    "low": 1.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.027046407905279422,
+    "pelvis": -26.780352424172793,
+    "chest": 4.657343008003982,
+    "head": 3.0588517731311273,
+    "stoop": 31.437695432176778,
+    "leans": 13.750343232996324,
+    "height": 0.6279122745289523,
+    "effort": 0.0945435785779766,
+    "clear": 0.9991621165854335,
+    "seen": 0.0337811166884695
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.0009530773864768004,
+    "pelvis": 0.11898264791508438,
+    "chest": 0.16243897031250096,
+    "head": 0.03947436933486493,
+    "stoop": 0.2140659853618816,
+    "leans": 0.05563119349865797,
+    "height": 0.0010396359482770386,
+    "effort": 0.0027352188737868374,
+    "clear": 0.0006011542803874608,
+    "seen": 0.00387680309609203
+   }
+  },
+  {
+   "name": "from a crouch left",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "up",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.0,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": "left",
+    "low": 1.0,
+    "reach": null,
+    "tile": null
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.0,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "goes": 0.06731807671341242,
+    "pelvis": -34.98909983915441,
+    "chest": 0.6399744445202398,
+    "head": 2.562675146963082,
+    "stoop": 35.629074283674655,
+    "leans": -14.87193172679228,
+    "height": 0.6400007659313726,
+    "effort": 0.08721386404598461,
+    "clear": 0.9769722712857971,
+    "seen": 0.007835646744781965
+   },
+   "spread": {
+    "fell": 0.0,
+    "goes": 0.0015391221810348494,
+    "pelvis": 0.16450655599377653,
+    "chest": 0.1964239250397538,
+    "head": 0.0609417755985506,
+    "stoop": 0.35348230921811724,
+    "leans": 0.20696426292511955,
+    "height": 0.0008985954062135103,
+    "effort": 0.0014121328501837346,
+    "clear": 0.006499914471950144,
+    "seen": 0.0011518135407136724
+   }
+  }
+ ]
+}

@@ -9,6 +9,14 @@ or trained on from (`--init`), with the code of its time. The milestones (`*_mNa
 and the snapshots' own notes in `gym/README.md`; the runs between were trained with code that was changing, not all of
 it committed. `walk21.pt` is the newest (stage 11, not yet a snapshot; code at 3fe52331).
 
+## The ones in use
+
+`run9` (gait), `armed8` (armed; the run `armed8b`), `reach19` and `reach8` (reaching), `student2` (the student of the four, in the game) and `getup14`
+(getting up). `python -m bodygym.walkmodels --check` (from gym/) puts them, and what walktest measured of them (`tests/`), in `runs/`, where every
+command names them. Setting up a machine: "The walker on another machine" in `gym/README.md`.
+
+## All of them
+
 | File | From (gym/runs/) | Saved |
 |---|---|---|
 | `walk1.pt` | `walk1/latest.pt` | 2026-12-04 |
@@ -75,6 +83,7 @@ it committed. `walk21.pt` is the newest (stage 11, not yet a snapshot; code at 3
 | `reach18.pt` | `reach18/latest.pt` (the general gun) | 2026-12-13 |
 | `armed8.pt` | `armed8b/latest.pt` (corners peeked from a crouch too) | 2026-12-15 |
 | `armed6.pt` | `armed6/latest.pt` (the general gun) | 2026-12-13 |
+| `student2.pt` | `student2/latest.pt` (the student of the four experts, tuned in stage 42) | 2026-12-15 |
 | `run9.pt` | `run9/latest.pt` (the head along the path, the rifle carried) | 2026-12-14 |
 | `run7.pt` | `run7/latest.pt` (the general gun) | 2026-12-13 |
 | `reach15.pt` | `reach15/latest.pt` | 2026-12-13 |

@@ -1,0 +1,671 @@
+{
+ "suite": "stairs",
+ "about": "across a tile told 0.9 m/s (up and down: a whole storey)",
+ "checkpoint": "runs/student2/latest.pt",
+ "actor": "3c1d19fc28",
+ "code": "469a914a52",
+ "spec": {
+  "about": "across a tile told 0.9 m/s (up and down: a whole storey)",
+  "terrain": "tiles",
+  "seconds": 19,
+  "walkers": 64,
+  "gun": "kv47",
+  "stage": {},
+  "show": [
+   "crossed",
+   "fell"
+  ],
+  "seed": 1,
+  "radius": 0.06,
+  "from": 1
+ },
+ "setup": {
+  "stage": 41,
+  "st": {
+   "name": "studentguns",
+   "vmin": 0.03,
+   "vmax": 1.2,
+   "vback": 0.8,
+   "vside": 0.6,
+   "side": 0.0,
+   "turn": 1.5,
+   "spin": 0.1,
+   "still": 0.2,
+   "pull": 0.0,
+   "dr": true,
+   "terrain": true,
+   "crouch": 0.5,
+   "push": 0.0,
+   "omni": true,
+   "armed": 0.6,
+   "pose": true,
+   "stuck": true,
+   "shoulder": true,
+   "shoot": true,
+   "sights": true,
+   "lean": 0.3,
+   "twist": true,
+   "arch": true,
+   "leave": true,
+   "dry": true,
+   "ready": 0.35,
+   "hip": true,
+   "hipcompat": true,
+   "stops": true,
+   "armstops": true,
+   "pick": true,
+   "trigp": true,
+   "jog": 3.0,
+   "near": true,
+   "grab": true,
+   "often": false,
+   "take": false,
+   "armgrab": true,
+   "cover": true,
+   "post": true,
+   "covshare": 0.0,
+   "regrab": true,
+   "freearm": true,
+   "pouch": true,
+   "hurt": 0.3,
+   "guns": true,
+   "gait": true,
+   "gaitun": true,
+   "gaitfast": true,
+   "cornerlow": 0.2,
+   "run": true,
+   "runshare": 0.6,
+   "holster": 1,
+   "well": 0.25,
+   "wide": 0.4,
+   "rmin": 0.04,
+   "lookpath": 1,
+   "looksharp": 1.0,
+   "lookdown": 0.1,
+   "scen": 0.0
+  },
+  "kick": 2.2,
+  "compat": true,
+  "terrain": true,
+  "levels_held": true,
+  "training": null
+ },
+ "cells": [
+  {
+   "name": "none stairs L6",
+   "cell": {
+    "weapon": "none",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "stairs",
+     "level": 6
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "crossed": 1.0
+   },
+   "spread": {
+    "fell": 0.0,
+    "crossed": 0.0
+   }
+  },
+  {
+   "name": "none stairs L9",
+   "cell": {
+    "weapon": "none",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "stairs",
+     "level": 9
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.015625,
+    "crossed": 0.984375
+   },
+   "spread": {
+    "fell": 0.015625,
+    "crossed": 0.015625
+   }
+  },
+  {
+   "name": "none up L6",
+   "cell": {
+    "weapon": "none",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "up",
+     "level": 6
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0,
+    "crossed": 0.921875
+   },
+   "spread": {
+    "fell": 0.0,
+    "crossed": 0.029919597117385566
+   }
+  },
+  {
+   "name": "none up L9",
+   "cell": {
+    "weapon": "none",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "up",
+     "level": 9
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.09375,
+    "crossed": 0.15625
+   },
+   "spread": {
+    "fell": 0.03125,
+    "crossed": 0.040343576522993925
+   }
+  },
+  {
+   "name": "none down L6",
+   "cell": {
+    "weapon": "none",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "down",
+     "level": 6
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.15625,
+    "crossed": 0.84375
+   },
+   "spread": {
+    "fell": 0.03125,
+    "crossed": 0.03125
+   }
+  },
+  {
+   "name": "none down L9",
+   "cell": {
+    "weapon": "none",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "down",
+     "level": 9
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.640625,
+    "crossed": 0.359375
+   },
+   "spread": {
+    "fell": 0.029919597117385566,
+    "crossed": 0.029919597117385566
+   }
+  },
+  {
+   "name": "rifle stairs L6",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "stairs",
+     "level": 6
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.015625,
+    "unasked": 1.100674076473366,
+    "crossed": 0.96875
+   },
+   "spread": {
+    "fell": 0.015625,
+    "unasked": 0.04151407270403775,
+    "crossed": 0.03125
+   }
+  },
+  {
+   "name": "rifle stairs L9",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "stairs",
+     "level": 9
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.109375,
+    "unasked": 1.1225149898549767,
+    "crossed": 0.859375
+   },
+   "spread": {
+    "fell": 0.029919597117385566,
+    "unasked": 0.02479924036806483,
+    "crossed": 0.05915529526875285
+   }
+  },
+  {
+   "name": "rifle up L6",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "up",
+     "level": 6
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.203125,
+    "unasked": 1.1645780855484738,
+    "crossed": 0.78125
+   },
+   "spread": {
+    "fell": 0.06442352540027595,
+    "unasked": 0.046057875884634454,
+    "crossed": 0.07864410870073697
+   }
+  },
+  {
+   "name": "rifle up L9",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "up",
+     "level": 9
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.265625,
+    "unasked": 1.1675056326047577,
+    "crossed": 0.71875
+   },
+   "spread": {
+    "fell": 0.039322054350368486,
+    "unasked": 0.046747247509990125,
+    "crossed": 0.040343576522993925
+   }
+  },
+  {
+   "name": "rifle down L6",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "down",
+     "level": 6
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.0625,
+    "unasked": 1.0411401518924506,
+    "crossed": 0.90625
+   },
+   "spread": {
+    "fell": 0.02551551815399144,
+    "unasked": 0.05460564609303982,
+    "crossed": 0.018042195912175804
+   }
+  },
+  {
+   "name": "rifle down L9",
+   "cell": {
+    "weapon": "rifle",
+    "kg": null,
+    "recoil": null,
+    "state": "lowered",
+    "aim": [
+     0,
+     0
+    ],
+    "within": 0.06,
+    "fwd": 0.9,
+    "side": 0.0,
+    "turn": 0.0,
+    "crouch": 0.0,
+    "lean": 0.0,
+    "at": null,
+    "wound": null,
+    "push": null,
+    "cover": null,
+    "low": 0.0,
+    "reach": null,
+    "tile": {
+     "kind": "down",
+     "level": 9
+    }
+   },
+   "told": [
+    {
+     "t": 0.0,
+     "fwd": 0.9,
+     "side": 0.0,
+     "turn": 0.0,
+     "crouch": 0.0,
+     "lean": 0.0
+    }
+   ],
+   "mean": {
+    "fell": 0.5,
+    "unasked": 1.1245059393137924,
+    "crossed": 0.375
+   },
+   "spread": {
+    "fell": 0.11121956512532616,
+    "unasked": 0.03046199656410276,
+    "crossed": 0.08462540004829125
+   }
+  }
+ ]
+}

@@ -486,6 +486,33 @@ python -m bodygym.walkgolden check                           # what the stages i
 # (--envs 12288: stage 9 at 16,384 needs more than a 16 GB card, spills into shared memory and runs at a third of the speed)
 ```
 
+### The walker on another machine
+
+An NVIDIA GPU with 16 GB (the trainers simulate on it; 12,288 walkers fill most of it), Python 3.10, Node, Git LFS, and ffmpeg for the videos.
+From a clone, at the root:
+
+```bash
+git lfs install && git lfs pull --include "gym/models/*"   # the models (without LFS they are pointer files of 130 bytes)
+npm install && npx tsc -p .                        # the game's modules, dist/js: the body's joints are read from them
+cd gym
+python -m venv .venv
+.venv/Scripts/python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m bodygym.walkmodels --check  # models/ to runs/<name>/latest.pt, each one loaded
+.venv/Scripts/python -m bodygym.walktest runs/student2/latest.pt --suites turn --again   # simulates: about a minute after the kernels' first build
+```
+
+Then the round under way (WALK_DESIGN.md, "The cleanup, and stages 47-50"), one at a time, each from the expert before it and measured against it:
+
+```bash
+python -m bodygym.walkppo --name armed9 --envs 12288 --init runs/armed8b/latest.pt --anchor runs/armed8b/latest.pt --beta 0.1 --stage 47 --picks 0 --kick-ramp 1 --minutes 150
+python -m bodygym.walktest runs/armed9/latest.pt --against runs/armed8b/latest.pt
+python -m bodygym.walkppo --name run10 --envs 12288 --init runs/run9/latest.pt --anchor runs/run9/latest.pt --beta 0.1 --stage 48 --picks 0 --kick-ramp 1 --minutes 120
+python -m bodygym.walktest runs/run10/latest.pt --against runs/run9/latest.pt
+```
+
+(`--minutes` is the clock's: a slower card gets less practice in it. `walkgolden check` compares with a record made on the same machine: `record` first.)
+
 ## Tests
 
 - `tools/rig_parity_steps.mjs` (at the root, through the game in a headless browser): the game's rig and physics
