@@ -583,9 +583,9 @@ export const BevyView = {
     this.ms.walk = t1 - t0; this.ms.frame = t2 - t1;
     for (const [slot, w] of this._studioW) {
       const px: Uint8Array = this.host.studio_pixels(slot);
-      if (!px.length) continue;
-      if (px.length === w.w * w.h * 4) w.done(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length), w.w, w.h));
+      if (px.length !== w.w * w.h * 4) continue; // (none yet, or a picture of the slot's last size: this one's still to come)
       if (w.once) this._studioW.delete(slot);
+      w.done(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length), w.w, w.h));
     }
   },
 

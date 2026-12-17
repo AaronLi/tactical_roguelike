@@ -331,6 +331,11 @@ struct Studio {
 struct StudioPix {
     by_ent: HashMap<Entity, (u32, u32, u32)>, // (slot, width, height)
     out: HashMap<u32, Vec<u8>>,
+    // (a slot's readbacks in order, by its readback's entity: how many started (a frame drawn with Readback on it), how many came
+    // back, and which one is this request's (the next to start when it's asked): one from before it isn't its picture)
+    started: HashMap<Entity, u32>,
+    back: HashMap<Entity, u32>,
+    want: HashMap<Entity, u32>,
 }
 
 #[wasm_bindgen]
@@ -693,7 +698,11 @@ impl Host {
         if kind != 1 {
             let world = self.app.world_mut();
             world.entity_mut(rb).insert(Readback::texture(img));
-            world.resource_mut::<StudioPix>().by_ent.insert(rb, (slot, w, h));
+            let mut px = world.resource_mut::<StudioPix>();
+            px.by_ent.insert(rb, (slot, w, h));
+            px.out.remove(&slot); // (a picture from before this one's not it)
+            let next = px.started.get(&rb).copied().unwrap_or(0) + 1;
+            px.want.insert(rb, next);
         }
     }
 
@@ -734,8 +743,13 @@ impl Host {
         let rb = world.spawn_empty().id();
         if !world.contains_resource::<StudioPix>() {
             world.init_resource::<StudioPix>();
-            world.add_observer(|ev: On<ReadbackComplete>, mut px: ResMut<StudioPix>| {
+            world.add_observer(|ev: On<ReadbackComplete>, mut px: ResMut<StudioPix>, mut cmd: Commands| {
                 let Some(&(slot, w, h)) = px.by_ent.get(&ev.entity) else { return };
+                let n = { let b = px.back.entry(ev.entity).or_insert(0); *b += 1; *b };
+                if n < px.want.get(&ev.entity).copied().unwrap_or(0) { return; } // (one asked for before this request: the slot's last picture)
+                // (one picture a request: Readback reads every frame it's on, and a later frame's would be whatever the slot drew
+                // next (the next icon's gun, or a size that's not this one's): studio puts it back for the next)
+                cmd.entity(ev.entity).remove::<Readback>();
                 // (the rows as read: each padded to 256 bytes)
                 let row = (w * 4) as usize;
                 let stride = row.div_ceil(256) * 256;
@@ -1426,6 +1440,12 @@ impl Host {
                 let du = if msaa == Msaa::Off { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING } else { TextureUsages::RENDER_ATTACHMENT };
                 e.insert((msaa, Camera3d { depth_texture_usages: du.into(), ..default() }));
             }
+        }
+        // (the views' readbacks that start this frame: those with Readback on them as it's drawn)
+        let rbs: Vec<Entity> = self.store.studios.values().map(|st| st.rb).filter(|&rb| world.entity(rb).contains::<Readback>()).collect();
+        if !rbs.is_empty() {
+            let mut px = world.resource_mut::<StudioPix>();
+            for rb in rbs { *px.started.entry(rb).or_insert(0) += 1; }
         }
         self.app.update();
     }
