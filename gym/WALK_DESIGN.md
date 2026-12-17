@@ -1287,3 +1287,16 @@ the start; the copy at 0.1 or more.
 
 A whole reload at a run (walkscen --reload 1): with 4 cm none of student5's finished in the clip's time; student2's do with 8 cm
 counted as on the point, at about 1.7 m/s when told 2.6.
+
+### student2 through mixes it was not trained on (walkmix, new; KV-47, steps 17 cm by 27, no pushes, 128 walkers)
+
+| | |
+|---|---|
+| crouched (0.8) up the stairs, told 0.5 m/s | 87-94% on the landing, 0.36-0.38 m/s |
+| up the stairs told 1.2 / 1.6 / 2.0 / 2.5 m/s, gun carried | 84 / 53-55 / 15 / 0% on the landing (11 cm steps, 2.5: 22%) |
+| a reload standing, crouch 0 / 0.4 / 0.8 told | all three points (6 cm) 100 / 81-87 / 1-2% |
+| crouched (0.6) up the stairs, told 0.4, reloading on the way | 44% on the landing, 11% the whole reload, 0.14 m/s |
+
+Told to reach while crouched it stands up: the pelvis 0.62 m up before, 0.92 m reaching, the crouch still told 0.8 (ask_reach has always
+asked for a body point standing, but behind a low wall). Runs were only ever on the flat (_commands: jog on kind 0). Both are gaps in what
+was trained, not in the copy: for the next round, reaches at any crouch, and speeds over 1.2 m/s on the stairs.
