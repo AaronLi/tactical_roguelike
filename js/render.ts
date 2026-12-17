@@ -5,7 +5,11 @@ import { NV } from './nightvision.js';
 import { Dyn } from './dynamic.js';
 import { AudioEnv } from './audioenv.js';
 import { Ballistics } from './ballistics.js';
-import { AMMO } from './data.js';
+import { AMMO, ENEMIES } from './data.js';
+import { Callsigns } from './callsigns.js';
+import { Gear } from './gear.js';
+import { Damage } from './damage.js';
+import { GunMaterials } from './gunmaterials.js';
 import { Level } from './level.js';
 import { LevelView } from './levelview.js';
 import { GunModels } from './gunmodels.js';
@@ -1311,13 +1315,156 @@ export const R = {
     const far = Math.max(cam.far, SCOPE_FAR), f = fog && fog.far < 1e4 ? fog.far : 0;
     return { k: f ? Math.min(mag, Math.max(1, far / f)) : 1, far };
   },
-  // ------------------------------------------------------------ the loading screen's wait
-  // (three built its shaders ahead here, under the veil, and what a level made ahead would ask of the graphics card; the module
-  // builds its pipelines as they're first drawn and sends what's new as it's walked, js/bevyview.ts. The calls are kept: the
-  // veil's wait (js/views.ts), a level's ahead (js/space.ts).)
-  warmup(done?: () => void) { if (done) setTimeout(done, 0); },
-  /** a frame of the warm-up: true while it's going (never now) */
-  warmStep() { return false; },
+  // ------------------------------------------------------------ the loading screen's wait: the pipelines built ahead
+  // The module builds a pipeline (a shader for a kind of mesh, its material's kind, the pass it's in: the screen, the scope's
+  // picture, a light's shadow map, night vision's heat) the first time something needs it, there and then: on WebGL2 that stops
+  // the page a tenth of a second to a few seconds (the graphics driver translating it), the first chip off a wall, the first gun
+  // picked up, the first look through a scope. Nothing in a level is truly random, though: whatever can turn up is one of a known
+  // set. So once a level's built and populated, under the veil, all of it is drawn: every hidden thing shown (the effects' pools,
+  // the flash), nothing culled, with samples of what's made later (warmKit: every catalogue material and a sticker, every kind of
+  // body in every piece of kit with a gun, a scope's lens, a reflex sight, the outlines, the marks rounds leave, sprites, points,
+  // lines; and made for the level and not kept, cases, a dropped magazine and box, a loot box, a spatter, a hole's lining), in a
+  // few frames: plain with the outlines and a weapon light's shadow, through a scope, through a thermal sight, through night vision
+  // and through thermal night vision, through the menus' blur. A frame a step (warmStep, from the game's loop: the veil's drawn
+  // between them).
+  _kit: null as null | { world: THREE.Group; vm: THREE.Group },
+  _warm: null as null | { step: number; done: (() => void) | null; undo: (() => void)[]; t0: number; steps: number[] },
+  warmStats: null as null | { ms: number; frames: number; steps: number[] },
+  warmKit() {
+    if (this._kit) return this._kit;
+    const T = THREE, geo = new T.BoxGeometry(0.02, 0.02, 0.02), world = new T.Group(), vm = new T.Group();
+    const M = GunMaterials.M as Record<string, () => THREE.Material>, tex = this.flashTexture();
+    // every gun's surfaces (a baked gun only names them: js/gunmaterials.ts), and a sticker on one (js/stickers.ts), in the world and
+    // in your hands; and in your hands a stock cut off by the eye (clearStockNearEye: a clipping plane)
+    const sticker = new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.03, depthWrite: false, roughness: 0.45, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    for (const g of [world, vm]) { for (const k of Object.keys(M)) g.add(new T.Mesh(geo, M[k]())); g.add(new T.Mesh(geo, sticker)); }
+    const plane = new T.Plane(new T.Vector3(0, 0, -1), 0);
+    for (const k of Object.keys(M)) { const c = M[k]().clone() as THREE.Material; c.clippingPlanes = [plane]; vm.add(new T.Mesh(geo, c)); }
+    // the gun in your hands' own pieces (js/viewmodel.ts): a reflex sight's window and reticle, a scope's lens, a muzzle flash, a
+    // display surface, a fire-mode dial's marker
+    try {
+      const V = Viewmodel, g = new T.Group();
+      V.reflex(g, { f: 0.1, y: 0, w: 0.02, h: 0.02, kind: 'dot' } as any);
+      V.pipLens(g, { f: 0.1, y: 0, r: 0.02 } as any, { reticle: 'cross' });
+      g.add(V.flash(0xffc070));
+      const d = new T.Mesh(new T.PlaneGeometry(0.02, 0.01), M.black()); d.name = 'display_warm'; d.userData.display = { width: 8, height: 4 }; g.add(d); V.surfaces(g);
+      g.add(new T.Mesh(geo, new T.MeshBasicMaterial({ color: 0xffd36a })));
+      vm.add(g);
+    } catch (e) { console.warn('warm kit', e); }
+    // every kind of body: officers in every piece of kit and every look, with a gun; every kind of suspect, a few of each, in the
+    // armour they come in; civilians
+    try {
+      const RG = Rig as any, byKind: Record<string, string[]> = {};
+      for (const d of Object.values(Gear.DEFS) as any[]) (byKind[d.kind] || (byKind[d.kind] = [])).push(d.id);
+      const looks = RG.LOOKS as Record<string, string[]>, of = (k: string, i: number) => { const a = byKind[k] || []; return a.length ? a[i % a.length] : 0; };
+      const n = Math.max(...['helmet', 'face', 'carrier', 'plate', 'shoulder', 'groin', 'belt', 'legs', 'pack'].map((k) => (byKind[k] || []).length), ...Object.values(looks).map((v) => v.length));
+      const animals = (Callsigns as any).LIST as { id: string }[];
+      for (let i = 0; i < n; i++) {
+        const look: Record<string, string> = {};
+        for (const [k, v] of Object.entries(looks)) look[k] = v[i % v.length];
+        const rig = (ReplayEnv.Views as any).newPlayerRig({ color: [0x4080ff, 0xff5040, 0x40d060, 0xffc030][i % 4], animal: animals[i % animals.length].id, name: 'Warm', look }, 'warm' + i);
+        rig.setKit({ helmet: of('helmet', i), face: of('face', i), carrier: of('carrier', i), plate: of('plate', i) ? 1 : 0, sh: of('shoulder', i), gr: of('groin', i), cp: 4, belt: of('belt', i), lg: of('legs', i), bp: 2, pack: of('pack', i), ifak: of('ifak', i) });
+        rig.setGun('m4');
+        rig.root.removeFromParent(); rig.root.visible = true; world.add(rig.root);
+      }
+      const vests = ['soft2', 'soft', 'steel', 'ceramic', 'assault', ''], helms = ['ach', 'riflehelm', 'visor', ''];
+      Object.values(ENEMIES as Record<string, any>).forEach((def, j) => {
+        for (let k = 0; k < 3; k++) {
+          const rig = RG.create({ style: def.style, scale: def.scale, boss: !!def.boss, leader: !!def.leader, seed: j * 7919 + k * 131 + 13, dressed: true });
+          if (!def.civ) rig.setKit(RG.armourKit(vests[(j + k) % vests.length], helms[(j + k) % helms.length], def.style === 'armored', k % 2, []));
+          if (def.wpn) rig.setGun(def.wpn);
+          world.add(rig.root);
+        }
+      });
+    } catch (e) { console.warn('warm kit', e); }
+    // the outlines over evidence and what F would take (js/views.ts outlineMats: layer 2)
+    try { for (const blue of [false, true]) { const o = (ReplayEnv.Views as any).outlineMats(blue); for (const m of [o.silhouette, ...o.bands]) { const x = new T.Mesh(geo, m); x.layers.set(2); world.add(x); } } } catch (e) { console.warn('warm kit', e); }
+    // the marks a round leaves (js/scars.ts, js/damage.ts), and a few plain kinds the effects use (sprites, particles, lines)
+    const pts = new T.BufferGeometry(); pts.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0], 3)); pts.setAttribute('color', new T.Float32BufferAttribute([1, 1, 1, 1, 1, 1], 3));
+    for (const m of [new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }), new T.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false }), new T.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false })]) world.add(new T.Mesh(geo, m));
+    for (const m of [new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending, depthWrite: false }), new T.MeshBasicMaterial({ transparent: true, side: T.DoubleSide }), new T.MeshBasicMaterial({ map: tex, transparent: true }), new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.BackSide })]) world.add(new T.Mesh(geo, m));
+    world.add(new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })));
+    world.add(new T.Points(pts, new T.PointsMaterial({ map: tex, transparent: true, depthWrite: false })), new T.Points(pts, new T.PointsMaterial({ vertexColors: true, transparent: true, depthWrite: false })));
+    world.add(new T.Line(pts, new T.LineBasicMaterial({ transparent: true })), new T.LineSegments(pts, new T.LineBasicMaterial({ vertexColors: true })));
+    return (this._kit = { world, vm });
+  },
+  // Starts the warm-up (above); done() once it's drawn its frames and the level can be shown (js/views.ts applySnap).
+  warmup(done?: () => void) {
+    if (!this.scene || !this.camera || !BevyView.host || /[?&]nowarm\b/.test(location.search)) { if (done) setTimeout(done, 0); return; } // (?nowarm: none, to compare)
+    if (this._warm) this._warmEnd();
+    const W = (this._warm = { step: 0, done: done || null, undo: [] as (() => void)[], t0: performance.now(), steps: [] as number[] });
+    const extras: THREE.Object3D[] = [];
+    // (in front of the camera, a metre and a half down and on: in the frame, so it isn't culled, and drawn under the veil)
+    const at = this.camera.localToWorld(new THREE.Vector3(0, -0.3, -1.5));
+    const put = (m: THREE.Object3D | null | undefined) => { if (m) { m.position.copy(at); this.dynRoot.add(m); extras.push(m); } };
+    try {
+      { const CA: any = ReplayEnv.Casings; if (CA && CA.warm) for (const m of CA.warm()) put(m); }
+      { const LO: any = ReplayEnv.Loot; if (LO && LO.meshFor) put(LO.meshFor(Gear.pack((Gear as any).medItem('bandage')))); }
+      put(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.bloodMats.spatter));
+      const map = ReplayEnv.Game && ReplayEnv.Game.map; if (map) for (const m of Damage.warm(map as unknown as Parameters<typeof Damage.warm>[0])) put(m);
+      this.debrisFx(); this.pipTexture();
+      if (!this._arc) this.throwArc([], false); // (a throw's arc: its dots and the ring where it lands)
+    } catch (e) { console.warn('warmup', e); }
+    const kit = this.warmKit();
+    kit.world.position.copy(at); this.dynRoot.add(kit.world);
+    kit.vm.position.set(0, 0, -0.6); this.vmHolder.add(kit.vm);
+    // everything shown, and nothing culled (each a pipeline wherever it is)
+    const hidden: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
+    for (const sc of [this.scene, this.vmScene]) sc.traverse((o: THREE.Object3D) => { if (!o.visible && !(o as THREE.Light).isLight) { o.visible = true; hidden.push(o); } if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
+    W.undo.push(() => {
+      for (const o of hidden) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+      kit.world.removeFromParent(); kit.vm.removeFromParent();
+      for (const m of extras) { m.removeFromParent(); m.traverse((o: any) => { if (o.geometry) o.geometry.dispose(); }); }
+    });
+    (ReplayEnv.Game as any).veilSay('Compiling shaders');
+  },
+  // A frame of the warm-up (from the game's loop, instead of the frame): true while it's going. Each step one frame drawn a
+  // different way, so every pass's pipelines are built: the scene's own pass with the outlines and a weapon light's shadow; a
+  // scope's picture; a thermal sight's; night vision, then thermal night vision; the menus' blur. Then the scene put back.
+  warmStep() {
+    const W = this._warm;
+    if (!W) return false;
+    const Gm: any = ReplayEnv.Game, step = W.step++;
+    W.steps.push(Math.round(performance.now() - W.t0)); // (when each began: warmStats)
+    const nvs = (Object.values(Gear.DEFS) as any[]).filter((d) => d.nv);
+    const tube = nvs.find((d) => !d.nv.thermal), therm = nvs.find((d) => d.nv.thermal);
+    const STEPS = 6;
+    if (step < STEPS) {
+      Gm.veilSay(`Compiling shaders ${step + 1} / ${STEPS}`);
+      const nv0 = this.nv, glow = this.hasGlow, s0 = this.spots && this.spots[0], si = s0 ? s0.intensity : 0, sv = s0 ? s0.visible : false, sc0 = s0 ? s0.castShadow : false, blur = this.focusBlur;
+      try {
+        if (step === 0) { this.hasGlow = true; if (s0) { s0.visible = true; s0.intensity = Math.max(si, 1); s0.castShadow = true; } }
+        if (step === 3 && tube) this.nv = { spec: tube.nv, k: 1, fov: this.camera.fov, ir: true };
+        if (step === 4 && therm) this.nv = { spec: therm.nv, k: 1, fov: this.camera.fov, ir: false };
+        if (step === 5) this.focusBlur = true;
+        this.frameBegin();
+        const dbs = this.renderer.getDrawingBufferSize(this._fsz || (this._fsz = new THREE.Vector2()));
+        if (step === 1 || step === 2) { // (a scope's picture: its camera where the eye is; then a thermal sight's)
+          const sc = this.scopeCam || (this.scopeCam = new THREE.PerspectiveCamera(10, 1, 0.05, 200));
+          sc.position.copy(this.camera.position); sc.quaternion.copy(this.camera.quaternion); sc.updateMatrixWorld();
+          const scope = { m: sc.matrixWorld.elements, fov: 10, near: 0.05, far: 200, k: 1, thermal: step === 2 ? NV.heatItems() : undefined };
+          const draw = BevyView.draw.bind(BevyView);
+          BevyView.draw = (passes: any, size: any) => { BevyView.scope = scope; draw(passes, size); };
+          try { this.drawFrame(dbs); } finally { BevyView.draw = draw; }
+        } else this.drawFrame(dbs);
+      } catch (e) { console.warn('warmup', e); }
+      this.nv = nv0; this.hasGlow = glow; this.focusBlur = blur;
+      if (s0) { s0.intensity = si; s0.visible = sv; s0.castShadow = sc0; }
+      return true;
+    }
+    this._warmEnd();
+    return true;
+  },
+  _warmEnd() {
+    const W = this._warm;
+    if (!W) return;
+    this._warm = null;
+    for (const f of W.undo) f();
+    this.warmStats = { ms: performance.now() - W.t0, frames: W.step, steps: W.steps };
+    if (W.done) W.done();
+  },
+  // (what a level made ahead would ask of the module in its first frame is sent as it's first walked: js/space.ts's calls kept)
   preload(_root: THREE.Object3D, _points = 0) { return (_ms: number) => true; },
   progsReady() { return true; },
   // A frame: what's done before anything's drawn (frameBegin), then the frame itself, drawn by the module (js/bevyview.ts): the

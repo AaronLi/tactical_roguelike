@@ -345,3 +345,20 @@ and the game's own code.
 `?play=warehouse&level=1&nofoes&mute&gfx=bevy` (then the flag) draws the level and the gun: 12,633 items, 821 meshes, 316 materials, 51 textures.
 Starting the renderer and the first uploads took about 0.6 s of the page's time. Frame times on software rendering mean nothing;
 real measurements wait for the GPU to be free.
+
+## The warm-up (2026-12-17)
+
+On WebGL2 Bevy builds a pipeline the moment something first needs it, stopping the page (a tenth of a second to several seconds
+while the driver translates it): the first chip off a wall, the first look through a scope. three's renderer had a warm-up under
+the loading veil and it went with it; js/render.ts warmup/warmStep is its port. Under "Compiling shaders", once the level is
+populated: every hidden thing shown and nothing culled, a sample kit added (warmKit: every catalogue gun material and a sticker,
+in the world and in the hands, clipped; every officer kit and look, every suspect kind in its armour; the outlines; the scope's
+lens, a reflex sight, the flash; sprites, points, lines; cases, a magazine, a loot box, a spatter, a hole's lining), then a frame
+each: plain with the outlines and a weapon light's shadow, through a scope, a thermal sight, night vision, thermal night
+vision, the menus' blur. `?nowarm` skips it; R.warmStats has its time and when each step began.
+
+Measured headless on the RTX 5080 (fresh shader cache), the autopilot's run on Warehouse and Suburbs L2: without it a 230-250 ms
+frame each (and a 7 s one seen once), with it none over 52 ms. The cost is the first frame: ~25 s on Warehouse, almost all of
+it in the module building pipelines (17 s of it the level's own: without the sample kit), so the level is playable ~12 s
+later than without (62.7 against 50.3 s). Chrome keeps compiled programs on disk, so a second visit should be quicker
+(not measured). Fewer pipeline variants is the way to cut it.
