@@ -118,6 +118,7 @@ def ask(env, C, rep, rch, pis):
 def run(pol, S, sname):
     C = S['cells']; n = S['walkers']; assert n % BLOCKS == 0, 'walkers in fours'
     N = n * len(C); dv = 'cuda'; torch.manual_seed(S['seed']); tiles = S['terrain'] == 'tiles'; over = dict(S['stage'])
+    if STAGES[pol.stage].get('carry'): over['carry'] = 0  # (training's: every gun lowered. A suite says which are up)
     if STAGES[pol.stage].get('cover'): over['covshare'] = 1.0 if any(c['cover'] for c in C) else 0.0
     env = make_env(pol.stage, N, terrain=tiles, seed=S['seed'], long=tiles or None, graphs=True, **over)
     rep = lambda xs: torch.tensor(xs, device=dv).repeat_interleave(n); ar = torch.arange(N, device=dv); Z = lambda: torch.zeros(N, device=dv)

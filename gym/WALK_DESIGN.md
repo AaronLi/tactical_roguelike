@@ -1381,3 +1381,11 @@ after the experts. Trained with walkppo --anchor (walkanchor.py): the expert bef
 while writing them: a lowered gun's butt was paid to stay at the aiming hold's place on the chest with the bore 45 degrees down, which draws the chest forward.
 armed9: stage 47 from armed8b, 150 min; run10: stage 48 from run9, 120 min (runs/chain45.sh, after the baseline; each against the one before by walktest). student6 (chain44) is
 not to be run: it would keep the old turns and stoop. The game has to have the clock's part (TURN_CLOCK) before it runs a student of these stages.
+
+armed9 and run10, measured 2026-12-17 (runs/armed9_test.txt, runs/run10_test.txt): neither turns faster. armed9: what armed8b could do is kept (hits 92 / 68%, clear 99-100%), the rifle
+lowered and told 2.5 rad/s turns 0.83 / 0.46 as before, the stoop 2-7 degrees less. run10: the stoop with a rifle carried 29 > 12 at 0.8 m/s, 26 > 10 at 1.2, standing 29 > 14; turns as
+run9's; a storey up with a rifle at level 6 crossed 97 > 86%. Neither kept yet. In training the share of the turn told that is made stood at 34% (armed9) and 45% (run10) from first to last.
+Why, so far (15-minute trials of stage 47 from armed8b, runs/_d*.log): with the gun up, those who turn more are paid 1.5 a decision less (the gun's hold -1.3: the shoulder -0.85, the
+aim -0.28; the turn's own +0.73), so the reward is against it; lowered it is +1.0 for it. Without the anchor the share rises (TURN_W 2: 28 > 32%; 8: 28 > 42%, the stoop 25 > 21); with it,
+it does not (8: 30 > 36%, and the same with the legs' and trunk's copy at 0 in a turn). The anchored runs also start at full pushes, the tight aim and the tiles half way: not yet told apart.
+(walktest: a stage with carry measured with it off.)

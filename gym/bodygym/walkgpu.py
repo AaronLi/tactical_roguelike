@@ -2289,7 +2289,8 @@ class WalkGpuEnv:
             self.dbg = dict(height=hk * W['height'] * r_height, lean=r_lean, vel=W['vel'] * r_vel, fine=W['vel_fine'] * r_fine, turn=W['turn'] * r_turn, upright=W['upright'] * r_up, clock=W['clock'] * r_clock,
                             slip=-W['slip'] * p_slip, clear=-W['clear'] * p_clear, smooth=-W['smooth'] * p_smooth, limits=-W['limits'] * p_lim, energy=-W['energy'] * self.energy_k * (1 - (0.9 if leans else 0.6) * self.depth) * p_energy,
                             head=-W['head'] * p_head, angmom=-W['angmom'] * p_angmom, support=-W['support'] * p_support, level=-W['level'] * p_level, legs=-W['legs'] * p_legs, pose=-W['pose'] * p_pose, twist=-W['twist'] * p_twist,
-                            arch=-W['arch'] * p_arch, gun=r_gun + r_shot, pick=r_pick, cover=r_cover, total=rew)
+                            arch=-W['arch'] * p_arch, gun=r_gun + r_shot, pick=r_pick, cover=r_cover, total=rew, aim=r_aim, shoulder=r_shoulder, shot=r_shot, e_aim=e_aim, e_stock=e_stock, e_fore=e_fore, herr=herr,
+                            brisk=TURN_W * self.turn_share if self.st.get('brisk') else torch.zeros_like(rew), trunk=-TRUNK * self.trunk_over if hasattr(self, 'trunk_over') else torch.zeros_like(rew))
         self.fresh.zero_()
         getup = bool(self.st.get('getup'))
         if getup:  # (the head and the pelvis up, the chest and the pelvis upright; standing: a bonus, more of it still; nothing while it is limp)
