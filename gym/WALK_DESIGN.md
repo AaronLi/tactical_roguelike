@@ -1404,3 +1404,12 @@ Stage 51 (armedreact; 52 the student's): someone to shoot 17-180 degrees round, 
 15-minute trials from armed8b (runs/_rA.log, _rB.log; TURN_W 4): without the anchor the share of the turn told 32 > 36%, the stoop 30 > 22; with it (the levels from their start) 31 > 32%,
 28 > 28. With TURN_W 8 and no react (runs/_dC.log) it was 28 > 42% in the same time: at 4 a turn with the gun up earns what its hold loses. So armed10: stage 51 from armed8b, TURN_W 8,
 no anchor (as every expert before armed9 was trained), 150 min, then walktest against armed8b: what it keeps is measured there (runs/chain46.sh).
+
+### armed10 measured (stage 51 from armed8b, TURN_W 8, no anchor, 150 min, 883M steps; 2026-12-18): the reactions standing far quicker, three things lost; not kept yet
+In training the share of the turn told 28 > 62% (flat from 100 min), the stoop with the gun low 25 > 14. walktest against armed8b (runs/armed10_test.txt), old > new:
+Standing, a rifle lowered, to the first hit: 90 degrees 2.8 > 1.3 s, 135 4.1 > 1.9, 175 4.8 > 2.3 (the slowest tenth 6.9 > 2.6; never 20 > 0%). Left against right now even
+(175: 4.0/6.2 > 2.4/2.2). Rifle up 90: 2.1 > 1.1. Stopping from a walk or a run 175: 3.2 > 2.2, 3.1 > 2.3. Turns told 2.5-3.0 with a gun: the share 24-30 > 47-62%, 56-76 > 150-174
+degrees in the test's time. Stoop with a rifle carried 25-29 > 4-5 at a walk, standing 24 > 7. Cover the same (98-100% clear). Rifle shots standing 92 > 89%.
+Lost: (1) keeping its path at 1.0 m/s, someone at 90: never hits 20 > 56% (rifle), 35 > 76% (pistol), crouched at 0.8 16 > 55%; at 0.5 m/s it is quicker, so it is the case where
+the body may turn 0.5 rad only and the aim must be 1.07 off the front. Why is not known. (2) the pistol's hits: standing 85 > 64%, at 0.8 57 > 46, after a turn 93 > 71%.
+(3) stairs with a rifle: up a storey L9 crossed 61 > 22%, down L6 98 > 86%. Unarmed it walks worse (fell at 0.8 1 > 30%), which is the gait expert's to teach, not this one's.
