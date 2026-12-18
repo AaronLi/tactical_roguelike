@@ -450,6 +450,21 @@ export const Icons = (() => {
     if (!shotQ.some((q) => q.k === k)) { shotQ.push({ k, def, W, H, noMag }); if (!shooting) nextShot(); }
     return null;
   }
+  // the picture with a thin pale outline round the gun (its background is clear, so the outline follows the silhouette): a black gun
+  // on the screens' dark cells is otherwise a shadow. The silhouette, tinted, is laid down at each step round a ring, then the gun on it
+  function halo(im: ImageData): HTMLCanvasElement {
+    const W = im.width, H = im.height, mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+    const gun = mk(); gun.getContext('2d')!.putImageData(im, 0, 0);
+    const sil = mk(), s = sil.getContext('2d')!;
+    s.drawImage(gun, 0, 0); s.globalCompositeOperation = 'source-in'; s.fillStyle = 'rgb(205,218,236)'; s.fillRect(0, 0, W, H);
+    const out = mk(), g = out.getContext('2d')!;
+    for (const [r, a] of [[2, 0.14], [1, 0.4]] as const) {
+      g.globalAlpha = a;
+      for (let i = 0; i < 8; i++) { const t = (i * Math.PI) / 4; g.drawImage(sil, Math.round(Math.cos(t) * r), Math.round(Math.sin(t) * r)); }
+    }
+    g.globalAlpha = 1; g.drawImage(gun, 0, 0);
+    return out;
+  }
   function nextShot() {
     const T = THREE, q = shotQ[0];
     shooting = !!q;
@@ -461,18 +476,19 @@ export const Icons = (() => {
     if (!gScene) {
       gScene = new T.Scene();
       gScene.environment = G_R._envMap(); // (the module's studio: js/render.ts)
-      gScene.add(new T.HemisphereLight(0xe8eef5, 0x2a2622, Math.PI * 0.7));
-      const key = new T.DirectionalLight(0xffffff, Math.PI * 0.9); key.position.set(1.5, 2, 0.5); gScene.add(key);
-      const fill = new T.DirectionalLight(0xffffff, Math.PI * 0.35); fill.position.set(1, -0.5, -1); gScene.add(fill);
+      // lit brighter than the room, to stand off the screens' dark cells (a black gun still needs its outline: halo, below), the
+      // studio's reflection up for the metal
+      (gScene as any).environmentIntensity = 1.4;
+      gScene.add(new T.HemisphereLight(0xf2f5fa, 0x4a4540, Math.PI * 1.0));
+      const key = new T.DirectionalLight(0xffffff, Math.PI * 1.3); key.position.set(1.5, 2, 0.5); gScene.add(key);
+      const fill = new T.DirectionalLight(0xffffff, Math.PI * 0.6); fill.position.set(1, -0.5, -1); gScene.add(fill);
       gCam = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 20);
       shotSlot = BevyView.studioSlot();
     }
     gScene.add(group);
     frame(group, q.W, q.H);
     const ok = BevyView.studio(shotSlot, gScene, gCam!, q.W, q.H, (im) => {
-      const c = document.createElement('canvas'); c.width = q.W; c.height = q.H;
-      c.getContext('2d')!.putImageData(im, 0, 0);
-      shots.set(q.k, c);
+      shots.set(q.k, halo(im));
       drop(); shotQ.shift(); iconsReady(); nextShot();
     }, true);
     gScene.remove(group); // (walked: its picture's on its way)
@@ -515,9 +531,9 @@ export const Icons = (() => {
     // (a magazine or tube is drawn as full as it is: that's part of the key, to a round on small ones)
     const fill = it.k === 'mag' || (it.k as string) === 'tube' ? (it.cap ? Math.round(U.clamp(it.n / it.cap, 0, 1) * Math.min(it.cap, 40)) : it.n > 0 ? 1 : 0) + '/' + (it.cap || 0) : it.k === 'ammo' ? Math.ceil(fillOf(it) * 20) : it.n > 0 ? 1 : 0;
     const key = [it.k, it.k === 'gun' ? it.w.def.code + (it.w.noMag ? 'n' : '') : it.wid || it.key || it.gid || it.pid || it.mt || '', it.vid || '', it.am || '', fill, w, h, rot ? 1 : 0, it.face ? it.face.gid : '', it.nvg ? it.nvg.gid : ''].join('|');
+    gunWaits = false; // (before the cache: pending() answers for this call, and only finished pictures are kept)
     let url = cache.get(key);
     if (url) return url;
-    gunWaits = false;
     const nw = rot ? h : w, nh = rot ? w : h, src = draw(it, nw * CELL, nh * CELL);
     let out = src;
     if (rot) { out = document.createElement('canvas'); out.width = h * CELL; out.height = w * CELL; const g = out.getContext('2d')!; g.translate(out.width, 0); g.rotate(Math.PI / 2); g.drawImage(src, 0, 0); }
