@@ -12,7 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), D
 export async function shipData() {
   if (!fs.existsSync(DIST + 'spacedata.js')) throw new Error('dist/js/spacedata.js missing: run tsc first');
   const ctx = { THREE: { ...THREE_NS }, console, Math, JSON, Set, Map, Object, Array, Number, String, Boolean, Float32Array, Uint8Array, Uint32Array, Int32Array, Infinity, NaN, isFinite, parseInt, parseFloat, Error, Date, Symbol, Promise,
-    document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, createElement: () => ({ getContext: () => null, style: {} }) }, location: { search: '' }, navigator: { userAgent: 'node' }, addEventListener() {}, localStorage: null, setTimeout, clearTimeout };
+    document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, createElement: () => ({ getContext: () => null, style: {} }) }, location: { search: '' }, URLSearchParams, URL, navigator: { userAgent: 'node' }, addEventListener() {}, localStorage: null, setTimeout, clearTimeout };
   ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx; ctx.G = {};
   vm.createContext(ctx);
   await runScripts(ctx, DIST, ['util', 'data', 'spacedata']);
