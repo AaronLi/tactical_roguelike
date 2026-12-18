@@ -8,14 +8,28 @@ Writes runs/<name>/tests/<suite>.json (a checkpoint measured already, by the sam
 A suite: {"about", "terrain": "flat" or "tiles", "seconds", "from" (the second the numbers start), "walkers" (a cell), "gun": "kv47", "vary" or "old",
   "stage": {settings of the stage changed}, "show": [columns], "cells": [...]}. A cell (a list is each of its values; several lists, every combination):
   weapon  none, rifle, pistol            kg, recoil   the class's own by default (3.5 and 1.8; 1.0 and 1.5)
-  state   lowered, up (on an aim, no shot asked), shoot                  aim   [yaw, pitch] degrees from ahead, or "targets": a new one every 3 s
+  state   lowered, up (on an aim, no shot asked), shoot                  aim   [yaw, pitch] degrees from ahead (it goes round with the walker), "targets": a new
+  first   lowered or up: the gun until the last telling, state after       one every 3 s, or "led": into the turn told as the game leads one (0.65 rad, 0.1 down)
   fwd, side, turn (m/s, m/s right, rad/s left), crouch 0-1, lean -1 to 1; at: {"2": {"turn": 2.5}}  (told from 2 s on)
+  at: {"2": {"target": 135}}             someone to shoot appears 135 degrees round to the left of where the walker faces then, and stays there in the world.
+          From then the turn, the speed, the aim, the gun up and the shot asked are the game's own (GAME below, from js/walker.ts): standing (or "fwd": 0
+          with it: stopping) it is turned to face them; going on, it keeps its way, turned part of the way to them. The unarmed are only turned.
+  mirror  true: every other walker is told the other way round (turn, side, lean, the aim's yaw, the target's side): both sides in one row
   wound   {"part", "strength"}           push  {"t", "dv": [right, ahead], "body": "pelvis" or "chest"}
   cover   "right", "left" or "low" (the corner's open side), low 0-1: peeked from that crouch; the stage tells the walker when to come out
   reach   chest, belt, well, door, holster, gun, front: asked at 1 s       tile {"kind", "level"}
 It is measured at the checkpoint's own stage. What a cell tells is put in after the env's own timers and before the walker sees it, and it is
 checked each step that the env left it so. A walker that falls is counted once and no more. Each cell's walkers are in 4 blocks: the spread between
-them is how sure a number is."""
+them is how sure a number is. A stage without the inputs for some of a suite's cells is measured on the rest.
+
+Of a turn (the last telling's, or to a target): share: of the turn told the part made, as training logs it ("of the turn told": over 0.25 s, each decision
+a turn over 0.3 rad/s is told); turned: degrees round the way told in the 2 s after; t90: s to 90 degrees (never: the time there was); lr: the share to
+the left less the share to the right; stock, d_stock: cm the butt (a pistol: its grip) is from its place on the chest in those 2 s, and more than in the
+second before; bore: degrees between the bore and the aim told, the gun up, in those 2 s. Of a target, s from its appearing, the median of the walkers and
+the slowest tenth's (90): t_on the bore within the cell's "within" of the target itself, t_hit the first hit, t_face the body within 0.35 rad of where the
+game turns it (there the game tells no more turn); never there in the time: that time. never: the share with no hit (no shot asked: gun never on; unarmed:
+never faced). t_left, t_right, lr_s: that time's median with the target to the left and to the right, and their difference. slows: m/s along its way
+lost in the 2 s after, against the second before."""
 import argparse, glob, itertools, json, math, os, sys
 
 import torch
@@ -27,17 +41,26 @@ from .walkgpu import DT, EP_LEN, PMAG, STAGES
 from .walksetup import code, load, make_env
 
 HERE = os.path.dirname(os.path.abspath(__file__)); DIR = os.path.join(HERE, '..', 'walktests'); BLOCKS = 4
-CELL = dict(name=None, weapon='none', kg=None, recoil=None, state='lowered', aim=[0, 0], within=0.06, fwd=0.0, side=0.0, turn=0.0, crouch=0.0, lean=0.0, at=None, wound=None, push=None, cover=None, low=0.0, reach=None, tile=None)
+CELL = dict(name=None, weapon='none', kg=None, recoil=None, state='lowered', first=None, aim=[0, 0], within=0.06, fwd=0.0, side=0.0, turn=0.0, crouch=0.0, lean=0.0, at=None, mirror=False, wound=None, push=None, cover=None, low=0.0, reach=None, tile=None)
 SUITE = dict(about='', terrain='flat', seconds=9, walkers=96, gun='kv47', stage={}, show=None, cells=None, seed=1, radius=0.06); SUITE['from'] = 3
 TOLD = ('fwd', 'side', 'turn', 'crouch', 'lean')
+# the game's own telling of a walker with someone to shoot (js/walker.ts, follow): the turn 2.5 x how far round it has to come, to 2.5 rad/s (1.5 going over 1 m/s);
+# standing, none told within 0.35 rad; the aim at most 0.65 rad off its front while it has further than that to come round, 1.1 after; a turn with no one to
+# shoot led by the gun 0.65 rad, 0.1 down; going over 'slow' it faces its way, turned half the way to the target (0.5 at most), slower into a sharp turn
+GAME = dict(gain=2.5, rate=2.5, rate_going=1.5, near=0.35, reach=(0.65, 1.1), lead=(0.65, -0.1), slow=(0.55, 0.25), part=(0.5, 1.0), sharp=((1.2, 0.3), (0.6, 0.6)), back=0.8, sidle=0.6)
+AFTER = 2.0  # (s: what a turn costs is measured this long from its telling, against the second before)
 REACH = ('chest', 'belt', 'well', 'door', 'holster', 'gun', 'front')
 # each number: is more better (1), less (-1), or only shown (0); how much worse is worse at least, beyond twice the blocks' spread; its format
+# (2: the nearer nought the better)
 JUDGE = dict(fell=(-1, 0.03, '{:.0%}'), goes=(0, 0, '{:.2f}'), off=(-1, 0.06, '{:.2f}'), turns=(0, 0, '{:+.2f}'), turn_off=(-1, 0.1, '{:.2f}'), t90=(-1, 0.25, '{:.1f}s'),
              pelvis=(0, 0, '{:+.0f}'), chest=(0, 0, '{:+.0f}'), head=(0, 0, '{:+.0f}'), stoop=(-1, 3, '{:.0f}'), leans=(0, 0, '{:+.0f}'), height=(0, 0, '{:.2f}'),
              air=(0, 0, '{:.0%}'), steps=(0, 0, '{:.1f}'), effort=(-1, 0.05, '{:.2f}'),
              shots=(1, 0.3, '{:.1f}'), hit=(1, 0.05, '{:.0%}'), aim_off=(-1, 0.7, '{:.1f}'), unasked=(-1, 0.1, '{:.2f}'),
              on_leg=(0, 0, '{:.0%}'), too_little=(-1, 0.05, '{:.0%}'), clear=(1, 0.04, '{:.0%}'), seen=(-1, 0.03, '{:.0%}'),
-             reached=(1, 0.06, '{:.0%}'), in_s=(-1, 0.3, '{:.1f}s'), back=(1, 0.08, '{:.0%}'), crossed=(1, 0.06, '{:.0%}'))
+             reached=(1, 0.06, '{:.0%}'), in_s=(-1, 0.3, '{:.1f}s'), back=(1, 0.08, '{:.0%}'), crossed=(1, 0.06, '{:.0%}'),
+             share=(1, 0.05, '{:.0%}'), lr=(2, 0.08, '{:+.2f}'), turned=(1, 8, '{:.0f}'), stock=(-1, 1.0, '{:.1f}'), d_stock=(-1, 1.0, '{:+.1f}'), bore=(-1, 1.5, '{:.1f}'),
+             t_on=(-1, 0.2, '{:.1f}s'), t_on90=(-1, 0.4, '{:.1f}s'), t_hit=(-1, 0.2, '{:.1f}s'), t_hit90=(-1, 0.4, '{:.1f}s'), t_left=(0, 0, '{:.1f}s'), t_right=(0, 0, '{:.1f}s'), lr_s=(2, 0.3, '{:+.1f}s'),
+             never=(-1, 0.05, '{:.0%}'), t_face=(-1, 0.2, '{:.1f}s'), t_face90=(-1, 0.4, '{:.1f}s'), slows=(-1, 0.1, '{:+.2f}'))
 
 
 def stop(m): raise SystemExit('walktest: ' + m)
@@ -46,6 +69,8 @@ def stop(m): raise SystemExit('walktest: ' + m)
 def short(k, v):
     """A value as it goes in a cell's name."""
     if k in ('weapon', 'state', 'cover', 'reach'): return str(v)
+    if k == 'aim': return f'aim {v}'
+    if k == 'first': return f'{v} first'
     if k == 'tile': return f'{v["kind"]} L{v["level"]}'
     if k == 'wound': return f'{v["part"]} {v["strength"]:.0%}' if v else 'whole'
     if k == 'push': return f'push {v["dv"]}'
@@ -72,9 +97,17 @@ def expand(suite, name):
         tl = [dict(t=0.0, **{k: d[k] for k in TOLD})] + [dict(t=float(t), **v) for t, v in sorted((d['at'] or {}).items(), key=lambda x: float(x[0]))]
         for a, b in zip(tl, tl[1:]):
             for k in b:
-                if k not in TOLD + ('t',): say(f'"{k}" cannot be told later; {", ".join(TOLD)} can')
+                if k not in TOLD + ('t', 'target'): say(f'"{k}" cannot be told later; {", ".join(TOLD)} and target can')
             for k in TOLD: b.setdefault(k, a[k])
-        if d['state'] != 'lowered' and any(math.hypot(x['fwd'], x['side']) > 1.8 for x in tl): say('over 1.8 m/s the gun is carried: the stage lowers it')
+        if any('target' in x for x in tl[:-1]): say('a target appears at the last telling')
+        tg = d['target'] = tl[-1].pop('target', None)
+        if d['first'] not in (None, 'lowered', 'up') or (d['first'] and (len(tl) < 2 or d['weapon'] == 'none')): say('first is lowered or up, of a gun, until the last telling')
+        if any(x['state'] != 'lowered' and math.hypot(x['fwd'], x['side']) > 1.8 for x in [dict(x, state=d['first'] or d['state']) for x in tl[:-1]] + [dict(tl[-1], state=d['state'])]): say('over 1.8 m/s the gun is carried: the stage lowers it')
+        if d['aim'] == 'led' and (d['state'] != 'up' or tg is not None): say('a led aim is a gun up with no shot asked and no target')
+        if isinstance(d['aim'], str) and d['aim'] not in ('targets', 'led'): say('an aim is [yaw, pitch], "targets" or "led"')
+        if tg is not None and (not 0 < abs(tg) < 180 or any(x['turn'] or x['side'] or x['lean'] or x['fwd'] < 0 for x in tl) or d['aim'] == 'targets' or (d['weapon'] == 'none') != (d['state'] == 'lowered') or d['tile'] or d['cover'] or d['reach']):
+            say('a target is 0 to 180 degrees round (not 180: neither way is nearer), the walker standing or going ahead, its turns and its aim the game\'s; a gun is up or shoots at it')
+        if d['mirror'] and (d['wound'] or d['push'] or d['cover'] or d['reach'] or d['tile'] or d['aim'] == 'targets'): say('mirrored: turns, side-steps, leans, aims and targets')
         if (d['tile'] is not None) != (S['terrain'] == 'tiles'): say('a tile and terrain "tiles" go together')
         if d['tile'] and (d['tile']['kind'] not in KINDS_LONG[1:] or not 0 <= d['tile']['level'] <= 9 or any(x['turn'] for x in tl)): say('no such tile, or a turn told on one (the stage steers there)')
         if d['cover'] and (d['cover'] not in ('right', 'left', 'low') or any(x[k] for x in tl for k in TOLD)): say('cover is right, left or low, and tells the walker itself')
@@ -97,6 +130,16 @@ def wants(S, stage):
                        ('general gun', any(c['weapon'] != 'none' for c in C) and S['gun'] != 'old' and not st.get('guns')), ('running', any(x['fwd'] > 1.8 for c in C for x in c['told']) and not st.get('jog'))):
         if need: return f'its stage ({stage}) has no {what}'
     return ''
+
+
+def fit(S, stages):
+    """The suite with the cells these stages all have the inputs for, and why the rest are left out."""
+    keep, why = [], []
+    for c in S['cells']:
+        no = [w for w in (wants(dict(S, cells=[c]), s) for s in stages) if w]
+        if no: why += [x for x in no[:1] if x not in why]
+        else: keep.append(c)
+    return dict(S, cells=keep), why
 
 
 def ask(env, C, rep, rch, pis):
@@ -130,7 +173,7 @@ def run(pol, S, sname):
         if c['wound']: env.weaken(ix[:, None], c['wound']['part'], c['wound']['strength'])
     armed, pis = env.armed.clone(), env.pistol.clone(); cov = rep([bool(c['cover']) for c in C]); rch = rep([bool(c['reach']) for c in C])
     ready = (rep([c['state'] != 'lowered' for c in C]) | cov) & armed; want = rep([c['state'] == 'shoot' for c in C]) & armed; within = rep([float(c['within']) for c in C])
-    tgt = rep([c['aim'] == 'targets' for c in C]); ya, pa = (rep([0.0 if c['aim'] == 'targets' else math.radians(c['aim'][j]) for c in C]) for j in (0, 1))
+    tgt = rep([c['aim'] == 'targets' for c in C]); ya, pa = (rep([0.0 if isinstance(c['aim'], str) else math.radians(c['aim'][j]) for c in C]) for j in (0, 1))
     if bool(cov.any()):  # (the stage's own cover, its kind and side as told, begun hidden)
         env._cover_new(ar); env.cov_set[:] = True; side = rep([-1.0 if c['cover'] == 'left' else 1.0 for c in C])
         env.cov_kind[:] = torch.where(cov, rep([2 if c['cover'] == 'low' else 1 for c in C]), 0); env.cov_side[:] = side; env.cov_edge[:] = side * env.cov_edge.abs(); env.cov_low[:] = rep([float(c['low']) for c in C])
@@ -138,25 +181,48 @@ def run(pol, S, sname):
         env.want[:] = False; env.cov_since[:] = 0; env.twant[:] = (90 + 90 * torch.rand(N, device=dv)).long()
     t_last = rep([float(c['told'][-1]['t']) for c in C]); turn_last = rep([float(c['told'][-1]['turn']) for c in C]); turning = rep([bool(c['turn'] or c['at']) for c in C])
     aimt = None; up3 = env.ey.expand(N, 3); nan = float('nan'); B = env.bid
+    sg = torch.where(rep([bool(c['mirror']) for c in C]) & (ar % 2 == 1), -1.0, 1.0)  # (mirrored: every other walker told it the other way)
+    has_t = rep([c['target'] is not None for c in C]); bear = rep([math.radians(c['target'] or 0.0) for c in C]) * sg; led = rep([c['aim'] == 'led' for c in C])
+    low1 = rep([c['first'] == 'lowered' for c in C]); up1 = rep([c['first'] == 'up' for c in C]); ya = torch.where(led, 0.0, ya) * sg; pa = torch.where(led, 0.0, pa)
+    way_ = torch.where(has_t, bear, turn_last * sg).sign(); y_at = Z() + nan; G = dict(ev=has_t & False, to=Z(), tg=Z())
+    wrap = lambda a: torch.remainder(a + math.pi, 2 * math.pi) - math.pi; Gm = GAME
+
+    def game(w, yaw, ev):
+        """What the game tells those with a target (the bearing from where they faced when it appeared; the host taken to face it and to go on the way it went)."""
+        tg = y_at + bear; sp = w[:, 0]; going = sp > 0; path = going & (sp > Gm['slow'][0] + Gm['slow'][1] * (-(y_at - tg).cos()).clamp_min(0))
+        part = torch.where(path & armed & (sp < 1.8), (Gm['part'][0] * wrap(tg - y_at).clamp(-Gm['part'][1], Gm['part'][1])), torch.zeros_like(sp))
+        to = torch.where(path, y_at + part, tg); err = wrap(to - yaw); top = torch.where(going & (sp > 1), Gm['rate_going'], Gm['rate']); tr = (Gm['gain'] * err).clamp(-top, top)
+        s2 = torch.minimum(sp, torch.where(w[:, 3] > 0.3, 1.2 - 0.5 * w[:, 3], 3.0)) * torch.where(err.abs() > Gm['sharp'][0][0], Gm['sharp'][0][1], torch.where(err.abs() > Gm['sharp'][1][0], Gm['sharp'][1][1], 1.0))
+        al = wrap(y_at - yaw); f = (al.cos() * s2).clamp(-Gm['back'], 3.0); sd = (-al.sin() * s2).clamp(-Gm['sidle'], Gm['sidle']); sd = torch.where((sd.abs() > 0.05) & (f > 1.2), 0.5 * sd, sd)
+        stood = ~going & (err.abs() <= Gm['near']); cm = torch.stack([f, sd, tr], -1) * (~stood)[:, None].float()
+        reach = torch.where(err.abs() > Gm['near'], Gm['reach'][0], Gm['reach'][1]); o = wrap(tg - yaw)
+        G.update(ev=ev, to=to, tg=tg); return cm, torch.hypot(cm[:, 0], cm[:, 1]) <= 1.8, o.abs() < reach, -torch.minimum(torch.maximum(o, -reach), reach)
 
     def tell(t):
         """What each walker is told now; which of them the stage is telling (behind cover, reaching)."""
         nonlocal aimt
         w = torch.tensor([[next(x for x in reversed(c['told']) if t * DT >= x['t'] - 1e-9)[k] for k in TOLD] for c in C], device=dv, dtype=torch.float32).repeat_interleave(n, 0)
+        w[:, 1] *= sg; w[:, 2] *= sg; w[:, 4] *= sg; yaw = env._heading()[0]; aft = t * DT >= t_last - 1e-9; ev = has_t & aft; rd, wn, at = ready & ~(low1 & ~aft), want & ~((low1 | up1) & ~aft), None
+        if bool(ev.any()):
+            y_at[:] = torch.where(ev & y_at.isnan(), yaw, y_at); cg, slow_, inr, at = game(w, yaw, ev)
+            w[:, :3] = torch.where(ev[:, None], cg, w[:, :3]); rd = torch.where(ev, armed & slow_, rd); wn = torch.where(ev, want & slow_ & inr, wn)
         own = cov | (rch & (env.pick | env.hand_off | env.draw | (env.pick_grace > 0))); cm = torch.stack([w[:, 0], w[:, 1], env.cmd[:, 2] if tiles else w[:, 2]], -1)
         env.cmd[:] = torch.where(own[:, None], env.cmd, cm); env.still[:] = torch.where(own, env.still, (w[:, :3].abs().sum(-1) == 0).float())
         env.depth[:] = torch.where(own, env.depth, w[:, 3]); env.lean[:] = torch.where(own, env.lean, w[:, 4])
         for x in (env.tcmd, env.taim, env.tready): x[:] = 10 ** 6
         env.push_next[:] = 10 ** 9; env.twant[:] = torch.where(cov, env.twant, 10 ** 6); env.tol[:] = torch.where(cov, env.tol, within)
-        env.ready[:] = ready; env.want[:] = torch.where(cov, env.want, want)
+        env.ready[:] = rd; env.want[:] = torch.where(cov, env.want, wn)
         if not env.st.get('gait'): env.freq[:] = env.clock(env.cmd)
         yq = env._heading()[1]; way = lambda y, p: qrot(yq, torch.stack([y.sin() * p.cos(), p.sin(), -y.cos() * p.cos()], -1))
         if t % 180 == 0 or aimt is None: r = torch.rand(N, 2, device=dv) * 2 - 1; aimt = way(r[:, 0] * math.radians(60), r[:, 1] * math.radians(20))
-        env.aimw[:] = torch.where(cov[:, None], env.aimw, torch.where(tgt[:, None], aimt, way(ya, pa)))
+        ld = led & (w[:, 2] != 0); a1 = way(ya - w[:, 2].sign() * Gm['lead'][0] * ld, pa + Gm['lead'][1] * ld)  # (an aim's yaw is + to the right, a turn + to the left)
+        if at is not None: a1 = torch.where(ev[:, None], way(at, torch.zeros_like(at)), a1)
+        env.aimw[:] = torch.where(cov[:, None], env.aimw, torch.where(tgt[:, None], aimt, a1))
         return own
 
     T, T0 = int(S['seconds'] / DT), int(S['from'] / DT); live = torch.ones(N, dtype=torch.bool, device=dv); M = {}; bad = 0; prev = None
     cnt, fell, crossed, cum, back, shots, hits, una, asked, clr, clrn, see, seen = (Z() for _ in range(13)); t90 = Z() + nan; tgot = Z() + nan; got = torch.zeros(N, dtype=torch.bool, device=dv)
+    ye, sh, shn, sto, ston, sto0, ston0, bo, bon, v2, v2n, v0, v0n = (Z() for _ in range(13)); turned, t_on, t_hit, t_face = (Z() + nan for _ in range(4)); enz = env.enz.expand(N, 3)
     def add(k, x, m): M[k] = M.get(k, 0) + torch.where(m, x, torch.zeros_like(x))
     with torch.no_grad():
         for t in range(T):
@@ -174,15 +240,26 @@ def run(pol, S, sname):
             if bool(done.any()): ix = done.nonzero().squeeze(-1); first = live[ix]; crossed[ix[first]] = info['ep']['crossed'][first]
             ah = env._aim_h(aim0); off_ = torch.atan2(ah[:, 0], -ah[:, 2]).abs()  # (a target gone 80 degrees round is drawn anew by the env, with its own request; told again before it is seen)
             live = m; chk = m & ~own & ~rch  # (told one thing and scored on another is no measurement)
-            bad += int((chk & ((env.cmd[:, :2 if tiles else 3] != cmd[:, :2 if tiles else 3]).any(-1) | (env.depth != dep) | (env.lean != ln) | (env.ready != rdy) | ((env.want != wnt) & (off_ < 1.3)))).sum())
+            bad += int((chk & ((env.cmd[:, :2 if tiles else 3] != cmd[:, :2 if tiles else 3]).any(-1) | (env.depth != dep) | (env.lean != ln) | (env.ready != rdy) | (((env.want != wnt) | ((env.aimw != aim0).any(-1) & armed)) & (off_ < 1.3)))).sum())
             yaw, yq = env._heading(); iy = qconj(yq); dy = torch.remainder(yaw - y0 + math.pi, 2 * math.pi) - math.pi
-            cum = torch.where(m & (now >= t_last), cum + dy, cum); t90 = torch.where(t90.isnan() & (cum * turn_last.sign() >= math.pi / 2) & m, now - t_last, t90)
+            cum = torch.where(m & (now >= t_last), cum + dy, cum); t90 = torch.where(t90.isnan() & (cum * way_ >= math.pi / 2) & m, now - t_last, t90)
             g = (env.pick_got > 0) & ~got & rch & m; tgot = torch.where(g, now - 1, tgot); got |= g
+            # ---- a turn: the share of it made as training counts it, how far round in AFTER s, what it costs the gun's hold and the speed; a target: when the gun, a hit and the body got there
+            since = now + DT - t_last; aft = now >= t_last - 1e-9; tn = cmd[:, 2]; ye = ye + (dy / DT - ye) * (DT / 0.25); tm = m & aft & (tn.abs() > 0.3)
+            sh += torch.where(tm, (ye * tn.sign() / tn.abs().clamp_min(0.3)).clamp(-0.5, 1.0), Z()); shn += tm
+            turned = torch.where(turned.isnan() & m & (since >= AFTER - 1e-6), torch.rad2deg(cum * way_), turned)
+            w2 = m & aft & (since <= AFTER + 1e-6); w0 = m & ~aft & (now >= t_last - 1 - 1e-9); es = info['e_stock'] * 100; vp = -(env.qvel[:, 0] * y_at.sin() + env.qvel[:, 2] * y_at.cos()); vh = -(env.qvel[:, 0] * y0.sin() + env.qvel[:, 2] * y0.cos())
+            sto += torch.where(w2, es, Z()); ston += w2; sto0 += torch.where(w0, es, Z()); ston0 += w0; bo += torch.where(w2 & rdy, torch.rad2deg(info['e_shot']), Z()); bon += w2 & rdy
+            v2 += torch.where(w2 & has_t, vp, Z()); v2n += w2 & has_t; v0 += torch.where(w0, vh, Z()); v0n += w0
+            if bool(has_t.any()):
+                e = m & G['ev']; tv = torch.stack([-G['tg'].sin(), Z(), -G['tg'].cos()], -1); eb = torch.acos((qrot(env._gunq(), enz) * tv).sum(-1).clamp(-1, 1))
+                t_on = torch.where(t_on.isnan() & e & armed & (eb < within), since, t_on); t_hit = torch.where(t_hit.isnan() & e & info['hit'], since, t_hit)
+                t_face = torch.where(t_face.isnan() & e & (wrap(G['to'] - yaw).abs() <= Gm['near']), since, t_face)
             if bool(cov.any()):
                 late = m & cov & (env.cov_since > 60); clr += (late & env.want & env.cov_clear).float(); clrn += (late & env.want).float(); see += (late & ~env.want).float() * env.cov_expo; seen += (late & ~env.want).float()
             if t < T0: continue
             cnt += m; v = qrot(iy, env.qvel[:, 0:3]); s = cmd[:, :2].norm(dim=-1, keepdim=True); d = torch.where(s > 0, cmd[:, :2] / s.clamp_min(1e-6), torch.tensor([1.0, 0.0], device=dv))
-            add('goes', -v[:, 2] * d[:, 0] + v[:, 0] * d[:, 1], m); add('turns', dy / DT, m)
+            add('goes', -v[:, 2] * d[:, 0] + v[:, 0] * d[:, 1], m); add('turns', dy / DT * sg, m)  # (mirrored: + the way the cell says)
             for nm, b in (('pelvis', 'pelvis'), ('chest', 'chest'), ('head', 'neck')):
                 u = qrot(iy, qrot(env.xquat[:, B[b]], up3)); add(nm, torch.rad2deg(torch.atan2(-u[:, 2], u[:, 1])), m)
                 if nm == 'chest': add('leans', torch.rad2deg(torch.atan2(u[:, 0], u[:, 1])), m)
@@ -203,6 +280,20 @@ def run(pol, S, sname):
             if not c['tile']:
                 r.update({k: a(k) for k in ('goes', 'pelvis', 'chest', 'head', 'leans', 'height', 'effort')}, stoop=abs(a('chest') - a('pelvis')))
                 if not c['cover'] and not c['reach']: r.update(off=abs(a('goes') - sp), turns=a('turns'), turn_off=abs(a('turns') - last['turn']))
+                if last['turn'] or c['target'] is not None:
+                    L, Rt = way_[s] > 0, way_[s] < 0; per = lambda x, y, k=None: float(x[s].sum() / y[s].sum().clamp_min(1)) if k is None else float(x[s][k].sum() / y[s][k].sum().clamp_min(1))
+                    h = turned[s]; r.update(share=per(sh, shn), turned=float(h[~h.isnan()].mean()) if bool((~h.isnan()).any()) else 0.0)
+                    if c['mirror'] and not c['target']: r['lr'] = per(sh, shn, L) - per(sh, shn, Rt)
+                    if c['weapon'] != 'none': r.update(stock=per(sto, ston), d_stock=per(sto, ston) - per(sto0, ston0))
+                    if float(bon[s].sum()): r['bore'] = per(bo, bon)
+                if c['target'] is not None:
+                    cap = S['seconds'] - last['t']; tm_ = lambda x, k=None: torch.where(x[s].isnan(), torch.full_like(x[s], cap), x[s])[slice(None) if k is None else k]  # (never there: the time there was)
+                    qt = lambda x, p_: float(torch.quantile(x, p_)) if x.numel() else cap; main = t_face if c['weapon'] == 'none' else t_hit if c['state'] == 'shoot' else t_on
+                    r.update(t_face=qt(tm_(t_face), 0.5), t_face90=qt(tm_(t_face), 0.9), never=float(main[s].isnan().float().mean()))
+                    if c['weapon'] != 'none': r.update(t_on=qt(tm_(t_on), 0.5), t_on90=qt(tm_(t_on), 0.9))
+                    if c['state'] == 'shoot': r.update(t_hit=qt(tm_(t_hit), 0.5), t_hit90=qt(tm_(t_hit), 0.9))
+                    if c['mirror']: r.update(t_left=qt(tm_(main, L), 0.5), t_right=qt(tm_(main, Rt), 0.5)); r['lr_s'] = r['t_left'] - r['t_right']
+                    if c['told'][-2]['fwd'] > 0 and last['fwd'] > 0: r['slows'] = per(v0, v0n) - per(v2, v2n)
                 if sp > 0: r.update(air=a('air'), steps=a('steps'))
                 if last['turn']: h = t90[s]; r['t90'] = float(torch.where(h.isnan(), torch.full_like(h, S['seconds'] - last['t']), h).median())  # (never round: the time there was)
             if c['state'] == 'shoot': r.update(shots=q(shots) / max(q(asked) * DT, 1e-6), hit=q(hits) / max(q(shots), 1), aim_off=q(M['aim_off']) / max(q(asked), 1))
@@ -228,7 +319,7 @@ def same(r, p, S):
 
 def worse(k, o, c):
     """This number in the new cell (c) against the old (o): 1 worse, -1 better, 0 level."""
-    way, least, _ = JUDGE[k]; d = (o['mean'][k] - c['mean'][k]) * way; lim = max(least, 2 * math.hypot(o['spread'][k], c['spread'][k]))
+    way, least, _ = JUDGE[k]; d = abs(c['mean'][k]) - abs(o['mean'][k]) if way == 2 else (o['mean'][k] - c['mean'][k]) * way; lim = max(least, 2 * math.hypot(o['spread'][k], c['spread'][k]))
     return 0 if not way else 1 if d > lim else -1 if d < -lim else 0
 
 
@@ -259,8 +350,8 @@ def main():
     suites = {nm: expand(json.load(open(os.path.join(DIR, nm + '.json'), encoding='utf-8')), nm) for nm in names}  # (all of them read first: a fault in the last is told at once)
     pols = [load(p) for p in ([a.against] if a.against else []) + [a.ckpt]]; bad, good = [], 0
     for nm, S in suites.items():
-        no = [w for w in (wants(S, p.stage) for p in pols) if w]
-        if no: print(f'\n== {nm}: not measured, {no[0]}'); continue
+        S, no = fit(S, [p.stage for p in pols])
+        if not S['cells']: print(f'\n== {nm}: not measured, {no[0]}'); continue
         out = []
         for p in pols:
             f = os.path.join(os.path.dirname(p.path), 'tests', nm + '.json'); r = None
@@ -269,7 +360,9 @@ def main():
                 r = run(p, S, nm); os.makedirs(os.path.dirname(f), exist_ok=True); torch.cuda.empty_cache()
                 with open(f, 'w', encoding='utf-8') as fh: json.dump(r, fh, indent=1)
             out.append(r)
-        b, g = show(out[-1], out[0] if len(out) > 1 else None); bad += [(nm,) + x for x in b]; good += g; sys.stdout.flush()
+        b, g = show(out[-1], out[0] if len(out) > 1 else None); bad += [(nm,) + x for x in b]; good += g
+        if no: print(f'   (cells left out: {"; ".join(no)})')
+        sys.stdout.flush()
     if a.against:
         print(f'\n{len(bad)} worse, {good} better' + (':' if bad else ''))
         for s, c, k, x, y in bad: print(f'   {s}, {c}: {k} {x} > {y}')

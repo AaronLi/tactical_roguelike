@@ -1389,3 +1389,13 @@ Why, so far (15-minute trials of stage 47 from armed8b, runs/_d*.log): with the 
 aim -0.28; the turn's own +0.73), so the reward is against it; lowered it is +1.0 for it. Without the anchor the share rises (TURN_W 2: 28 > 32%; 8: 28 > 42%, the stoop 25 > 21); with it,
 it does not (8: 30 > 36%, and the same with the legs' and trunk's copy at 0 in a turn). The anchored runs also start at full pushes, the tight aim and the tiles half way: not yet told apart.
 (walktest: a stage with carry measured with it off.)
+
+### Responding to what is not in front (2026-12-17; the user's main goal for the turns)
+
+walktests/react.json (someone to shoot appears at 45-175 degrees, either side; stands or stops and turns), react_path.json (keeps going) and a smaller turn.json; the walker is told as
+js/walker.ts follow() tells it (walktest's GAME). Times from the event: the gun on, the first hit, the body facing; the median and the slowest tenth; who never hits in 7 s; left against right.
+student2, standing, a rifle lowered, to the first hit: 0.8 s at 45, 2.2 at 90, 3.6 at 135, 4.3 at 175 (the slowest tenth 6.8; 14% never). To the right far slower (175: 3.3 left, 5.6 right).
+Stopping from a walk it is quicker and even (90: 1.6 s; 175: 3.0). A pistol 1.6 / 3.0. Keeping its path at 1.0 m/s and someone at 90: 3.6 s, 21% never, the right 5.3 against 2.1; at 135
+the game's own follower never asks the shot (the body turned 0.5 rad at most, the aim 1.1 off the front at most). armed9 is no faster than armed8b anywhere. (runs/turnrework_*.txt.)
+No stage trains it: aims are drawn within 70 degrees of the front, the turn told is drawn apart from the aim, and stage 47's led aim has no shot asked. The game asks the shot in the turn,
+raises a carried gun for a turn on the spot, tells under 1 rad/s as the turn ends (a rifle's walker hardly moves at that), and up to 1.5 rad/s at a run (the stages 1.0).

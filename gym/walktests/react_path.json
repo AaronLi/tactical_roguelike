@@ -1,0 +1,8 @@
+{"about": "someone to shoot appears at 2 s, off the front (degrees, + left; mirrored), and the walker is to keep going the way it went, told as the game tells it",
+ "seconds": 9, "from": 2,
+ "show": ["fell", "t_on", "t_on90", "t_hit", "t_hit90", "never", "t_left", "t_right", "lr_s", "hit", "goes", "slows", "stock", "d_stock"],
+ "cells": [{"name": "walking 1.0, rifle lowered", "weapon": "rifle", "state": "shoot", "first": "lowered", "fwd": 1.0, "mirror": true, "at": [{"2": {"target": 45}}, {"2": {"target": 90}}, {"2": {"target": 135}}]},
+           {"name": "walking 1.0, rifle up", "weapon": "rifle", "state": "shoot", "first": "up", "fwd": 1.0, "mirror": true, "at": [{"2": {"target": 90}}]},
+           {"name": "walking 1.0, pistol lowered", "weapon": "pistol", "state": "shoot", "first": "lowered", "fwd": 1.0, "mirror": true, "at": [{"2": {"target": 90}}]},
+           {"name": "walking 0.5, rifle lowered", "weapon": "rifle", "state": "shoot", "first": "lowered", "fwd": 0.5, "mirror": true, "at": [{"2": {"target": 90}}, {"2": {"target": 175}}]},
+           {"name": "crouched at 0.8, rifle up", "weapon": "rifle", "state": "shoot", "first": "up", "fwd": 0.8, "crouch": 0.6, "mirror": true, "at": [{"2": {"target": 90}}]}]}

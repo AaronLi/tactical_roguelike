@@ -1,0 +1,11 @@
+{"about": "someone to shoot appears at 2 s, off the front (degrees, + left; mirrored: half to each side), told as the game tells it; standing, or stopping to turn",
+ "seconds": 9, "from": 2,
+ "show": ["fell", "t_on", "t_on90", "t_hit", "t_hit90", "never", "t_left", "t_right", "lr_s", "t_face", "t_face90", "hit", "stock", "d_stock"],
+ "cells": [{"name": "rifle lowered", "weapon": "rifle", "state": "shoot", "first": "lowered", "mirror": true, "at": [{"2": {"target": 45}}, {"2": {"target": 90}}, {"2": {"target": 135}}, {"2": {"target": 175}}]},
+           {"name": "rifle up", "weapon": "rifle", "state": "shoot", "first": "up", "mirror": true, "at": [{"2": {"target": 90}}, {"2": {"target": 175}}]},
+           {"name": "pistol lowered", "weapon": "pistol", "state": "shoot", "first": "lowered", "mirror": true, "at": [{"2": {"target": 90}}, {"2": {"target": 175}}]},
+           {"name": "crouched, rifle up", "weapon": "rifle", "state": "shoot", "first": "up", "crouch": 0.6, "mirror": true, "at": [{"2": {"target": 135}}]},
+           {"name": "walking 1.0, rifle lowered", "weapon": "rifle", "state": "shoot", "first": "lowered", "fwd": 1.0, "mirror": true, "at": [{"2": {"target": 90, "fwd": 0}}, {"2": {"target": 175, "fwd": 0}}]},
+           {"name": "running 2.5, rifle lowered", "weapon": "rifle", "state": "shoot", "first": "lowered", "fwd": 2.5, "mirror": true, "at": [{"2": {"target": 90, "fwd": 0}}, {"2": {"target": 175, "fwd": 0}}]},
+           {"name": "unarmed", "mirror": true, "at": [{"2": {"target": 175}}]},
+           {"name": "unarmed, running 2.5", "fwd": 2.5, "mirror": true, "at": [{"2": {"target": 175, "fwd": 0}}]}]}
