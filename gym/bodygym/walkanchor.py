@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from .walkgpu import GROUPS
 from .walksetup import load
 
-TURNING = (0.1, 0.1, 0.5); LOWERED = (0.5, 0.0, 0.1); RAISED = (1.0, 0.5, 1.0)  # (legs, trunk, arms)
+REACTING = (0.0, 0.0, 0.2); TURNING = (0.1, 0.1, 0.5); LOWERED = (0.5, 0.0, 0.1); RAISED = (1.0, 0.5, 1.0)  # (legs, trunk, arms)
 
 
 def parts(env):
@@ -36,7 +36,8 @@ class Anchor:
         e = self.env; tgt = self.p(obs); one = torch.ones(e.n, 3, device=e.dev); row = lambda m, r: torch.where(m[:, None], torch.tensor(r, device=e.dev), one)
         w = one
         if e.st.get('upright'): w = w * row(e.armed & ~e.ready & (e.cov_kind == 0), LOWERED) * row(e.armed & e.ready, RAISED)
-        if e.st.get('brisk'): w = w * row((e.cmd[:, 2].abs() > 0.3) & (e.cov_kind == 0) & (e.kind == 0), TURNING)
+        if e.st.get('react'): w = w * row(e.re_on, REACTING)
+        if e.st.get('brisk'): w = w * row(~getattr(e, 're_on', e.armed & False) & (e.cmd[:, 2].abs() > 0.3) & (e.cov_kind == 0) & (e.kind == 0), TURNING)
         tgt = tgt.clone(); tgt[:, e.AJ] = torch.where(e.want, tgt[:, e.AJ], tgt[:, e.AJ].clamp(max=-3.0))
         return tgt, w[:, self.part]
 

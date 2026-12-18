@@ -142,6 +142,7 @@ def main():
     ap.add_argument('--kick-ramp', type=float, default=250e6, help='steps of this run over which the kick grows to it')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--anchor', default='', help='the expert before this one: its actions copied (walkanchor.py), but where this stage asks for what it did badly')
+    ap.add_argument('--anchor-easy', type=int, default=0, help='1: the levels from their start, as without an anchor (a trial)')
     ap.add_argument('--beta', type=float, default=0.1, help="the copy's weight, nats of the action's noise")
     ap.add_argument('--leg-contacts', type=int, default=1, help='1: the legs touch each other (walker_hip.xml pairs); 0: they pass through (only the overlap cost)')
     a = ap.parse_args(); st_ = parse(a.st); consts = constants(a.set)  # (a name that is none stops it here)
@@ -201,7 +202,7 @@ def main():
         elif a.init and s.get('e_start') is not None: e_start = s['e_start'] - s['total']
         else: e_start = total
     anchor = Anchor(a.anchor, env) if a.anchor else None
-    if anchor:  # (what it could do already, from the start: full pushes, the aim's own tolerance, the tiles half way up, the episodes apart)
+    if anchor and not a.anchor_easy:  # (what it could do already, from the start: full pushes, the aim's own tolerance, the tiles half way up, the episodes apart)
         env.plevel[:] = 1.0; env.tlevel[:] = 1.0; env.level[:] = torch.where(env.kind > 0, torch.full_like(env.level, 5), env.level)
     env.set_stage(stage, assist)
     if a.st: override(env, **st_)
@@ -262,6 +263,7 @@ def main():
                 ret_var.update(disc[:, None])
                 rew_b[t] = r / ret_var.var.float().sqrt().clamp_min(1e-3).squeeze(); done_b[t] = done.float()
                 if 'ep' in info: eps.add(info['ep'])
+                if env.st.get('react'): ro = env.re_on; brisk['rn'] = brisk.get('rn', 0) + int(ro.sum()); brisk['ra'] = brisk.get('ra', 0) + int((ro & env.want).sum()); brisk['rh'] = brisk.get('rh', 0) + int((ro & info['hit']).sum()); brisk['rf'] = brisk.get('rf', 0) + int((ro & info['fell']).sum())
                 if env.st.get('brisk'): brisk['s'] += float(env.turn_share.sum()); brisk['n'] += int(env.told_turn.sum())
                 if env.st.get('upright'): lw = env.armed & ~env.ready & (env.cov_kind == 0); brisk['b'] += float(env.bend[lw].sum()); brisk['bn'] += int(lw.sum())
                 rv += float(info['r_vel']); rc += float(info['r_clock']); rl += float(info['level']); rm += float(info['lim'])
@@ -373,7 +375,7 @@ def main():
                   (f'ep {sm["len_s"]:.1f}s fall {sm["fall"]:.2f} surv10 {sm["surv10"]:.2f} surv20 {sm["surv20"]:.2f} verr {sm["verr"]:.2f} werr {sm["werr"]:.2f} cot {sm["cot"]:.2f} | ' if sm else '') +
                   f'std {std:.2f} kl {np.mean(kls):.4f} lr {lr:.1e} sym {np.mean(sls):.4f} r_vel {rv / S:.2f} r_clock {rc / S:.2f} tilt {rl / S:.3f} lim {rm / S:.3f}' +
                   (' | ' + ' '.join(f'{KINDS[k]} L{float(env.level[env.kind == k].float().mean()):.1f} x{sm["crossed"].get(k, 0):.2f}' for k in range(len(KINDS))) if env.terrain and sm else '') +
-                  (f' | off the anchor {np.mean(cls):.2f} nats' if cls else '') + (f' | of the turn told {brisk["s"] / max(brisk["n"], 1):.0%}' if brisk['n'] else '') + (f' | bent, the gun low, {math.degrees(brisk["b"] / max(brisk["bn"], 1)):.0f}d' if brisk['bn'] else '') +
+                  (f' | off the anchor {np.mean(cls):.2f} nats' if cls else '') + (f' | of the turn told {brisk["s"] / max(brisk["n"], 1):.0%}' if brisk['n'] else '') + (f' | someone not ahead: in reach {brisk["ra"] / brisk["rn"]:.0%} of the time, hits {60 * brisk["rh"] / brisk["rn"]:.2f}/s, falls {60 * brisk["rf"] / brisk["rn"]:.3f}/s' if brisk.get('rn') else '') + (f' | bent, the gun low, {math.degrees(brisk["b"] / max(brisk["bn"], 1)):.0f}d' if brisk['bn'] else '') +
                   (f' | energy x{env.energy_k:.2f} effort {sm["effort"]:.3f} ankle {sm["ankle"]:.2f} heel {sm["heel"]:.2f} head {sm["head"]:.2f} angmom {sm["angmom"]:.2f}' if sm else '') +
                   (f' | crouch herr {sm["herr"]:.3f} deep {sm["herr_deep"]:.3f} fall {sm["fall_crouch"]:.2f}' if sm and STAGES[stage].get('crouch') else '') +
                   (f' | push max {float(env.plevel.mean()) * STAGES[stage]["push"]:.2f} m/s' if STAGES[stage].get('push') else '') + (f' | lift {(1 - float(env.plevel.mean())) * 0.7:.2f} of its weight' if STAGES[stage].get('getup') else '') + (f' | picked up {env.pick_ok}/{env.pick_n} low items from {env.pick_low:.2f} m ({env.low_ok}/{env.low_n}) points on the body reached {env.reach_ok}/{env.reach_n} within {env.reach_r * 100:.0f} cm (the armed {env.reach_aok}/{env.reach_an} within {env.reach_ra * 100:.0f} cm) pistols brought to both hands {env.draw_ok}/{env.draw_n} holstered {env.hol_ok}/{env.hol_n} head off {env.look_deg:.0f}d' + (f' | cover: seen hidden {env.cov_log[0] / max(env.cov_log[1], 1):.2f} peeking {env.cov_log[2] / max(env.cov_log[3], 1):.2f} clear to shoot {env.cov_log[4] / max(env.cov_log[3], 1):.2f}' if STAGES[stage].get('cover') else '') + (f' | jog to {1.2 + (STAGES[stage]["jog"] - 1.2) * min(1.0, env.jog_level + 0.1):.2f} m/s, {env.jog_ratio:.2f} of the speed told' if STAGES[stage].get('jog') else '') if STAGES[stage].get('pick') else '') +

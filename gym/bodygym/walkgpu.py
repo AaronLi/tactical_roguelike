@@ -469,13 +469,23 @@ STAGES.append(dict(STAGES[45], name='stairspain', blend=0.0, long=0.5, pain=1.0,
 # upright: the armed's chest had 14 degrees more free tilt (meant for an aim up or down) and 40 degrees of bend: now only as the aim is up or
 #   down. The bend from the pelvis to the chest past 8 degrees (more crouched, aiming up or down) costs BEND a radian, the pelvis tipped back past 3
 #   TIP. And a lowered gun's butt may come down off the shoulder as far as DROP: held there with the bore 45 degrees down, it drew the chest after it.
-TURN_W, TURN_CLOCK, LED, BEND, TIP = 2.0, 0.2, 0.65, 3.0, 1.5
+TURN_W, TURN_CLOCK, LED, BEND, TIP = 8.0, 0.2, 0.65, 3.0, 1.5
 DROP = dict(rifle=0.12, pistol=0.2)  # (m)
 BRISK = dict(brisk=True, upright=True, turn=3.0)
 STAGES.append(dict(STAGES[38], name='armedturn', spin=0.3, flat=0.5, cornerlow=0.2, **BRISK))
 STAGES.append(dict(STAGES[37], name='gaitturn', spin=0.25, flat=0.4, runshare=0.5, armed=0.3, carry=1, lookpath=1, looksharp=1.0, lookdown=0.1, **BRISK))
 STAGES.append(dict(STAGES[41], name='studentturn', spin=0.25, flat=0.3, **BRISK))
 STAGES.append(dict(STAGES[46], name='stairspainturn', spin=0.25, **BRISK))
+# 51-52: someone to shoot who is not in front (the user's goal for the turns: to answer quickly what is not ahead). walktests/react.json: student2, standing, a rifle
+# lowered, takes 2.2 s to the first hit at 90 degrees, 4.3 at 175 (5.6 to the right), and one in seven never hits in 7 s; armed9 (stage 47) no sooner. No stage had it:
+# aims were drawn within 70 degrees of the front and the turn told apart from the aim. react: that share of the time an armed walker on the flat, not at a cover,
+# has someone 17-180 degrees round, either side, for 3-7 s, and is told as the game tells it (js/walker.ts follow(), REACT its numbers, as walktest's GAME): the turn
+# 2.5 x what is left (to 2.5 rad/s; 1.5 going over 1 m/s), the gun up, the aim held 0.65 rad toward it until it is within that, the shot asked from then; half stop to
+# turn, the rest keep their way (over 0.55 m/s the body turned half way at most, as the game's). TURN_W 8 (at 2 and at 4 a turn with the gun up earned no more than its hold lost: 1.3-1.5 a decision).
+# 51 the armed's (from 47), 52 the student's (from 49).
+REACT = dict(gain=2.5, rate=2.5, rate_going=1.5, near=0.35, reach=(0.65, 1.1), slow=(0.55, 0.25), part=(0.5, 1.0), sharp=((1.2, 0.3), (0.6, 0.6)), back=0.8, sidle=0.6)
+STAGES.append(dict(STAGES[47], name='armedreact', react=0.35))
+STAGES.append(dict(STAGES[49], name='studentreact', react=0.2))
 # (reach11-12, looked over by a second reader. pouch: the armed asked for the pouches themselves (a chest pouch and a belt pouch a
 # quarter each of their body requests, the magazine well a fifth: of the points round the body 2 in 100 were on a chest pouch and
 # under 1 on a belt pouch); 4-6 s for it, as a door's handle has (2-4 s was a walking unarmed hand's); a radius of their own
@@ -751,6 +761,7 @@ class WalkGpuEnv:
         else:
             self.kind = torch.zeros(n, dtype=L_, device=dv); self.level = torch.zeros(n, dtype=L_, device=dv)
         self.hold = False  # (True: the levels stay put, for tools)
+        self.re_on = torch.zeros(n, dtype=torch.bool, device=dv); self.re_tg, self.re_y0, self.re_sp, self.re_pitch = z(), z(), z(), z(); self.re_t = torch.zeros(n, dtype=torch.long, device=dv); self.re_shoot = torch.zeros(n, dtype=torch.bool, device=dv)
         self.yaw_ema = z(); self.led = z(); self.led_on = torch.zeros(n, dtype=torch.bool, device=dv)  # (brisk: the turn made over the last quarter second; the aim's lead into a turn)
         self.load_ema = torch.full((n, 2), 0.5, device=dv)  # (each foot's share of the weight, over about a second: _pain)
         self.zstart = z()
@@ -1092,6 +1103,35 @@ class WalkGpuEnv:
         lo, hi = math.log(RECOIL['pistol'][0]), math.log(RECOIL['pistol'][1]); self.recoil[idx] = torch.exp(lo + (hi - lo) * self._rand(k))
         self.cool[idx] = 0; self.since_shot[idx] = 10 ** 6; self.r_gun[idx] = 0; self.want[idx] = False; self.hit_aim[idx] = False; self.asked[idx] = 0
         self.draw[idx] = True; self.draw_n += k; self._aims(idx)
+
+    def _react(self):
+        """Stage 51: someone to shoot appears off the front; those who have one are told as the game's follower tells them (REACT)."""
+        n, R, big = self.n, REACT, 10 ** 6; yaw, yq = self._heading(); wrap = lambda a: torch.remainder(a + math.pi, 2 * math.pi) - math.pi
+        self.re_t -= 1; end = self.re_on & ((self.re_t <= 0) | (self.cov_kind > 0) | self.sc_on | self.pick)
+        self.re_on = self.re_on & ~end
+        for x in (self.tcmd, self.taim, self.twant, self.tready): x[:] = torch.where(end, 1, x)
+        sh = float(self.st['react']); p = sh / (1 - sh) / 5.0 * DT
+        new = ~self.re_on & ~end & self.armed & (self.cov_kind == 0) & ~self.sc_on & ~self.pick & ~self.hand_off & ~self.draw & (self.kind == 0) & (self._rand(n) < p)
+        r = self._rand(n, 6); sp0 = torch.hypot(self.cmd[:, 0], self.cmd[:, 1])
+        self.re_tg = torch.where(new, yaw + torch.where(r[:, 0] < 0.5, -1.0, 1.0) * (0.3 + (math.pi - 0.3) * r[:, 1]), self.re_tg); self.re_y0 = torch.where(new, yaw, self.re_y0)
+        self.re_sp = torch.where(new, torch.where(r[:, 2] < 0.5, torch.zeros_like(sp0), torch.where(r[:, 2] < 0.75, sp0.clamp(max=0.5), sp0)), self.re_sp)
+        self.re_pitch = torch.where(new, (r[:, 3] * 2 - 1) * 0.25, self.re_pitch); self.re_shoot = torch.where(new, r[:, 4] < 0.85, self.re_shoot)
+        self.re_t = torch.where(new, ((3 + 4 * r[:, 5]) / DT).long(), self.re_t); self.re_on = self.re_on | new
+        m = self.re_on
+        if not bool(m.any()): return
+        tg, y0, sp = self.re_tg, self.re_y0, self.re_sp; going = sp > 0; path = going & (sp > R['slow'][0] + R['slow'][1] * (-(y0 - tg).cos()).clamp_min(0))
+        part = torch.where(path & (sp < 1.8), R['part'][0] * wrap(tg - y0).clamp(-R['part'][1], R['part'][1]), torch.zeros_like(sp))
+        to = torch.where(path, y0 + part, tg); err = wrap(to - yaw); top = torch.where(going & (sp > 1), R['rate_going'], R['rate']); tr = (R['gain'] * err).clamp(-top, top)
+        ea = err.abs(); s2 = torch.minimum(sp, torch.where(self.depth > 0.3, 1.2 - 0.5 * self.depth, 3.0)) * torch.where(ea > R['sharp'][0][0], R['sharp'][0][1], torch.where(ea > R['sharp'][1][0], R['sharp'][1][1], 1.0))
+        al = wrap(y0 - yaw); f = (al.cos() * s2).clamp(-R['back'], 3.0); sd = (-al.sin() * s2).clamp(-R['sidle'], R['sidle']); sd = torch.where((sd.abs() > 0.05) & (f > 1.2), 0.5 * sd, sd)
+        stood = ~going & (ea <= R['near']); cm = torch.stack([f, sd, tr], -1) * (~stood)[:, None].float()
+        reach = torch.where(ea > R['near'], R['reach'][0], R['reach'][1]); o = wrap(tg - yaw); inr = o.abs() < reach; at = -torch.minimum(torch.maximum(o, -reach), reach)
+        slow = torch.hypot(cm[:, 0], cm[:, 1]) <= 1.8; pa = torch.where(inr, self.re_pitch, torch.zeros_like(at))
+        self.cmd = torch.where(m[:, None], cm, self.cmd); self.still = torch.where(m, (cm.abs().sum(-1) == 0).float(), self.still); self.lean = torch.where(m, torch.zeros_like(self.lean), self.lean)
+        self.ready = torch.where(m, slow, self.ready); self.want = torch.where(m, self.re_shoot & slow & inr, self.want); self.led_on = self.led_on & ~m
+        self.aimw = torch.where(m[:, None], qrot(yq, torch.stack([at.sin() * pa.cos(), pa.sin(), -at.cos() * pa.cos()], -1)), self.aimw)
+        for x in (self.tcmd, self.taim, self.twant, self.tready): x[:] = torch.where(m, big, x)
+        if not self.st.get('gait'): self.freq = torch.where(m, self.clock(self.cmd), self.freq)
 
     def _aims(self, idx):
         """New aim targets for these walkers: a direction in the world, within 70 degrees either side of where the walker
@@ -1539,7 +1579,7 @@ class WalkGpuEnv:
         # told to stand each time, the unarmed all but stopped walking: told 0.8 m/s on the flat, walk28 went 0.46 and walk30 0.16)
         self.tpick[idx] = torch.where(self._rand(k) < (0.0 if self.st.get('often') else 0.4), torch.full((k,), 10 ** 9, device=dv), (60 + 300 * self._rand(k)).long())
         if self.st.get('scen') and self.terrain: self._scen_reset(idx)
-        self.load_ema[idx] = 0.5; self.yaw_ema[idx] = 0.0
+        self.load_ema[idx] = 0.5; self.yaw_ema[idx] = 0.0; self.re_on[idx] = False
 
     def like(self, stage):
         """For tools on another stage's env: the holds and the shooting as the checkpoint's stage has them."""
@@ -2402,6 +2442,7 @@ class WalkGpuEnv:
             ld = self.led_on & self.armed & (self.cov_kind == 0) & ~self.sc_on & (self.kind == 0)
             yl = qrot(self._heading()[1], torch.stack([self.led.sin(), torch.zeros_like(self.led), -self.led.cos()], -1))
             if not self.hold: self.aimw = torch.where(ld[:, None], yl, self.aimw); self.want = self.want & ~ld
+        if self.st.get('react') and not self.hold: self._react()
         if self.st.get('pick'):
             self._picks()
             # (never a shot asked for with a reach, or with the hand not yet back on the gun: reach7-11 were asked for both at once)

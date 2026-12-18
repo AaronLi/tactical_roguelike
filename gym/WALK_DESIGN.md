@@ -1399,3 +1399,8 @@ Stopping from a walk it is quicker and even (90: 1.6 s; 175: 3.0). A pistol 1.6 
 the game's own follower never asks the shot (the body turned 0.5 rad at most, the aim 1.1 off the front at most). armed9 is no faster than armed8b anywhere. (runs/turnrework_*.txt.)
 No stage trains it: aims are drawn within 70 degrees of the front, the turn told is drawn apart from the aim, and stage 47's led aim has no shot asked. The game asks the shot in the turn,
 raises a carried gun for a turn on the spot, tells under 1 rad/s as the turn ends (a rifle's walker hardly moves at that), and up to 1.5 rad/s at a run (the stages 1.0).
+
+Stage 51 (armedreact; 52 the student's): someone to shoot 17-180 degrees round, told as the game's follower tells it (walkgpu.py at REACT), 35% of an armed walker's time on the flat.
+15-minute trials from armed8b (runs/_rA.log, _rB.log; TURN_W 4): without the anchor the share of the turn told 32 > 36%, the stoop 30 > 22; with it (the levels from their start) 31 > 32%,
+28 > 28. With TURN_W 8 and no react (runs/_dC.log) it was 28 > 42% in the same time: at 4 a turn with the gun up earns what its hold loses. So armed10: stage 51 from armed8b, TURN_W 8,
+no anchor (as every expert before armed9 was trained), 150 min, then walktest against armed8b: what it keeps is measured there (runs/chain46.sh).
